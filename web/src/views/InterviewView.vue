@@ -1034,7 +1034,7 @@ function difficultyClass(difficulty) {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page interview-page">
     <AlertBox :tone="notice.tone" :message="notice.message" />
 
     <template v-if="phase === 'loading'">
@@ -1383,12 +1383,13 @@ function difficultyClass(difficulty) {
 <style scoped>
 /* ==== AI 求职面试官 · Ink & Signal：深色面试间 ==== */
 .page {
-  --room-line: rgba(247, 243, 234, 0.12);
-  --room-line-soft: rgba(247, 243, 234, 0.075);
-  --room-line-strong: rgba(247, 243, 234, 0.22);
-  --room-ink: rgba(247, 243, 234, 0.72);
-  --room-muted: rgba(247, 243, 234, 0.48);
-  --room-faint: rgba(247, 243, 234, 0.32);
+  --room-solid: #F7F3EA;
+  --room-line: color-mix(in srgb, var(--room-solid) 12%, transparent);
+  --room-line-soft: color-mix(in srgb, var(--room-solid) 7.5%, transparent);
+  --room-line-strong: color-mix(in srgb, var(--room-solid) 22%, transparent);
+  --room-ink: color-mix(in srgb, var(--room-solid) 72%, transparent);
+  --room-muted: color-mix(in srgb, var(--room-solid) 48%, transparent);
+  --room-faint: color-mix(in srgb, var(--room-solid) 32%, transparent);
   display: block;
   gap: 0;
   box-sizing: border-box;
@@ -1427,7 +1428,7 @@ function difficultyClass(difficulty) {
 .page :deep(.alert) {
   border-radius: 10px;
   border-color: var(--room-line);
-  background: rgba(247, 243, 234, 0.06);
+  background: color-mix(in srgb, var(--room-solid) 6%, transparent);
   color: var(--room-ink);
   font-size: 12.5px;
 }
@@ -1547,7 +1548,7 @@ function difficultyClass(difficulty) {
 }
 
 .head-timer {
-  color: rgba(247, 243, 234, 0.62);
+  color: color-mix(in srgb, var(--room-solid) 62%, transparent);
 }
 
 .head-meta.head-timer.timer-answer,
@@ -1577,8 +1578,8 @@ function difficultyClass(difficulty) {
 }
 
 .pill-btn:hover:not(:disabled) {
-  border-color: rgba(247, 243, 234, 0.4);
-  background: rgba(247, 243, 234, 0.05);
+  border-color: color-mix(in srgb, var(--room-solid) 40%, transparent);
+  background: color-mix(in srgb, var(--room-solid) 5%, transparent);
   color: var(--cream);
 }
 
@@ -1630,7 +1631,7 @@ function difficultyClass(difficulty) {
 }
 
 .head-mode.mode-chip-text {
-  color: rgba(247, 243, 234, 0.6);
+  color: color-mix(in srgb, var(--room-solid) 60%, transparent);
 }
 
 .mode-chip::before {
@@ -1650,7 +1651,7 @@ function difficultyClass(difficulty) {
 }
 
 .mode-chip-text {
-  color: rgba(247, 243, 234, 0.66);
+  color: color-mix(in srgb, var(--room-solid) 66%, transparent);
 }
 
 /* ---- 主体两栏 ---- */
@@ -2119,7 +2120,7 @@ function difficultyClass(difficulty) {
 .conversation::-webkit-scrollbar-thumb,
 .room-side::-webkit-scrollbar-thumb {
   border-radius: 3px;
-  background: rgba(247, 243, 234, 0.16);
+  background: color-mix(in srgb, var(--room-solid) 16%, transparent);
 }
 
 .subtitle-bar::-webkit-scrollbar {
@@ -2132,7 +2133,7 @@ function difficultyClass(difficulty) {
   padding: 24px 26px;
   border: 1px solid var(--room-line);
   border-radius: 18px;
-  background: linear-gradient(180deg, rgba(247, 243, 234, 0.05), rgba(247, 243, 234, 0.02));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--room-solid) 5%, transparent), color-mix(in srgb, var(--room-solid) 2%, transparent));
 }
 
 .q-meta {
@@ -2185,7 +2186,7 @@ function difficultyClass(difficulty) {
 .q-kbd {
   display: inline-block;
   margin-left: 6px;
-  color: rgba(247, 243, 234, 0.55);
+  color: color-mix(in srgb, var(--room-solid) 55%, transparent);
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.04em;
@@ -2202,7 +2203,7 @@ function difficultyClass(difficulty) {
   padding: 3px 9px;
   border: 1px solid var(--room-line);
   border-radius: 999px;
-  color: rgba(247, 243, 234, 0.58);
+  color: color-mix(in srgb, var(--room-solid) 58%, transparent);
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.06em;
@@ -2243,9 +2244,9 @@ function difficultyClass(difficulty) {
 }
 
 .msg-user .msg-avatar {
-  border-color: rgba(247, 243, 234, 0.18);
-  background: rgba(247, 243, 234, 0.08);
-  color: rgba(247, 243, 234, 0.75);
+  border-color: color-mix(in srgb, var(--room-solid) 18%, transparent);
+  background: color-mix(in srgb, var(--room-solid) 8%, transparent);
+  color: color-mix(in srgb, var(--room-solid) 75%, transparent);
 }
 
 .msg-body {
@@ -2265,7 +2266,7 @@ function difficultyClass(difficulty) {
 
 .msg-text {
   margin: 0;
-  color: rgba(247, 243, 234, 0.86);
+  color: color-mix(in srgb, var(--room-solid) 86%, transparent);
   font-size: 14.5px;
   line-height: 1.75;
   overflow-wrap: anywhere;
@@ -2273,7 +2274,7 @@ function difficultyClass(difficulty) {
 }
 
 .msg-ai .msg-text {
-  color: rgba(247, 243, 234, 0.92);
+  color: color-mix(in srgb, var(--room-solid) 92%, transparent);
 }
 
 /* ---- 重录提示 ---- */
@@ -2297,7 +2298,7 @@ function difficultyClass(difficulty) {
   padding: 12px 14px 10px;
   border: 1px solid var(--room-line);
   border-radius: 16px;
-  background: rgba(247, 243, 234, 0.045);
+  background: color-mix(in srgb, var(--room-solid) 4.5%, transparent);
   transition: border-color 0.15s ease;
 }
 
@@ -2327,7 +2328,7 @@ function difficultyClass(difficulty) {
 }
 
 .compose textarea::placeholder {
-  color: rgba(247, 243, 234, 0.3);
+  color: color-mix(in srgb, var(--room-solid) 30%, transparent);
 }
 
 .compose-head {
@@ -2399,14 +2400,14 @@ function difficultyClass(difficulty) {
   border: 1px solid var(--room-line);
   border-radius: 10px;
   background: transparent;
-  color: rgba(247, 243, 234, 0.7);
+  color: color-mix(in srgb, var(--room-solid) 70%, transparent);
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .tool-btn:hover:not(:disabled) {
   border-color: var(--room-line-strong);
-  background: rgba(247, 243, 234, 0.05);
+  background: color-mix(in srgb, var(--room-solid) 5%, transparent);
   color: var(--cream);
 }
 
@@ -2484,7 +2485,7 @@ function difficultyClass(difficulty) {
 
 .kbd-line {
   margin: 8px 0 0;
-  color: rgba(247, 243, 234, 0.28);
+  color: color-mix(in srgb, var(--room-solid) 28%, transparent);
   font-family: var(--mono);
   font-size: 9.5px;
   letter-spacing: 0.12em;
@@ -2551,7 +2552,7 @@ function difficultyClass(difficulty) {
   padding: 14px 16px 15px;
   border: 1px solid var(--room-line-soft);
   border-radius: 14px;
-  background: rgba(247, 243, 234, 0.025);
+  background: color-mix(in srgb, var(--room-solid) 2.5%, transparent);
 }
 
 .side-title {
@@ -2600,7 +2601,7 @@ function difficultyClass(difficulty) {
   height: 3px;
   margin-bottom: 10px;
   border-radius: 999px;
-  background: rgba(247, 243, 234, 0.1);
+  background: color-mix(in srgb, var(--room-solid) 10%, transparent);
 }
 
 .prog-fill {
@@ -2623,8 +2624,8 @@ function difficultyClass(difficulty) {
   align-items: center;
   gap: 8px;
   padding: 5px 0;
-  border-bottom: 1px solid rgba(247, 243, 234, 0.045);
-  color: rgba(247, 243, 234, 0.4);
+  border-bottom: 1px solid color-mix(in srgb, var(--room-solid) 4.5%, transparent);
+  color: color-mix(in srgb, var(--room-solid) 40%, transparent);
   font-size: 12px;
 }
 
@@ -2657,7 +2658,7 @@ function difficultyClass(difficulty) {
 }
 
 .prog-row.is-todo {
-  color: rgba(247, 243, 234, 0.4);
+  color: color-mix(in srgb, var(--room-solid) 40%, transparent);
 }
 
 .side-foot {
@@ -2675,7 +2676,7 @@ function difficultyClass(difficulty) {
 }
 
 .signal-empty-title {
-  color: rgba(247, 243, 234, 0.55);
+  color: color-mix(in srgb, var(--room-solid) 55%, transparent);
   font-size: 12.5px;
 }
 
@@ -2765,7 +2766,7 @@ function difficultyClass(difficulty) {
   padding: 4px 6px;
   border: 1px solid var(--room-line);
   border-radius: 8px;
-  background: rgba(247, 243, 234, 0.06);
+  background: color-mix(in srgb, var(--room-solid) 6%, transparent);
   color: var(--cream);
   font-size: 12px;
 }
@@ -2782,7 +2783,7 @@ function difficultyClass(difficulty) {
 
 .tools-body .btn:hover:not(:disabled) {
   border-color: var(--room-line-strong);
-  background: rgba(247, 243, 234, 0.05);
+  background: color-mix(in srgb, var(--room-solid) 5%, transparent);
   color: var(--cream);
 }
 
@@ -2828,9 +2829,9 @@ function difficultyClass(difficulty) {
   padding: 10px 18px;
   border: 1px solid var(--room-line);
   border-radius: 10px;
-  background: rgba(12, 24, 33, 0.92);
-  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.6);
-  color: rgba(247, 243, 234, 0.85);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
   font-size: 12.5px;
   text-align: center;
   transform: translateX(-50%);
@@ -2950,7 +2951,7 @@ function difficultyClass(difficulty) {
 }
 
 .room-btn-ghost:hover:not(:disabled) {
-  border-color: rgba(247, 243, 234, 0.4);
+  border-color: color-mix(in srgb, var(--room-solid) 40%, transparent);
   color: var(--cream);
 }
 
