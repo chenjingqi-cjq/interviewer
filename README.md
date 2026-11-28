@@ -115,16 +115,17 @@ docker compose ps
 
 ## 许可证与 open-core
 
-本项目采用 **AGPL-3.0** 作为核心开源许可证；商业授权与 open-core 边界见：
+**核心项目免费开源，采用 AGPL-3.0。** 另一部分私有附加内容不公开，需要的人联系作者后单独提供，默认免费，见：
 
 - [`LICENSE`](LICENSE)
-- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md)
+- [`PRIVATE-ADDON.md`](PRIVATE-ADDON.md)
 - [`OPEN-CORE.md`](OPEN-CORE.md)
+- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md)（仅在未来需要闭源再分发/商业托管时可选）
 - [`CLA.md`](CLA.md)
 - [`CONTACT.md`](CONTACT.md)
 - [`TRADEMARK.md`](TRADEMARK.md)
 
-核心代码（`backend/`、`web/`、`frontend/`、`miniprogram/`、`skills/`）以 AGPL-3.0 发布。学校多租户、企业 SSO、私有题库/公司包、高级运营分析等企业能力应放在独立仓库或独立服务中，不得直接 import 核心 AGPL 代码后闭源分发。外部贡献需先接受 CLA，否则不能进入可商业双授权的核心。
+核心代码（`backend/`、`web/`、`frontend/`、`miniprogram/`、`skills/`）以 AGPL-3.0 发布。学校多租户、企业 SSO、私有题库/公司包、高级运营分析等放在独立私有仓库/独立服务中，通过 API 与核心通信；不要把 AGPL 核心复制进私有部分后闭源分发。外部贡献需先接受 CLA，否则不能进入可商业再授权的核心。
 
 ## 源码获取（AGPL §13）
 
