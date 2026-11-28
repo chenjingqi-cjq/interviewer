@@ -4,6 +4,8 @@
 不打印任何令牌内容；结束后把冒烟数据删干净，回到迁移基线。
 """
 import json
+import os
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -13,6 +15,15 @@ import uuid
 BASE = "http://127.0.0.1:8010"
 TOKEN = {"v": ""}
 FAILS = []
+ADMIN_USERNAME = os.environ.get("SMOKE_ADMIN_USERNAME", "local")
+ADMIN_PASSWORD = (
+    os.environ.get("SMOKE_ADMIN_PASSWORD")
+    or os.environ.get("DEFAULT_ADMIN_PASSWORD")
+    or ""
+).strip()
+if not ADMIN_PASSWORD:
+    print("请设置 SMOKE_ADMIN_PASSWORD 或 DEFAULT_ADMIN_PASSWORD 后再跑冒烟")
+    sys.exit(2)
 
 
 def raw_call(method, path, payload=None, multipart=None, timeout=180):
@@ -70,7 +81,7 @@ def call(method, path, payload=None, expect=(200,), multipart=None, quiet=False,
 
 
 print("health=", json.dumps(raw_call("GET", "/api/health")[2].decode("utf-8", "replace"))[:180])
-auth, _ = call("POST", "/api/auth/login", {"username": "local", "password": "local123"}, quiet=True)
+auth, _ = call("POST", "/api/auth/login", {"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}, quiet=True)
 TOKEN["v"] = (auth or {}).get("token") or ""
 
 resumes, _ = call("GET", "/api/resumes", quiet=True)

@@ -4,6 +4,8 @@ WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+ARG VITE_SOURCE_CODE_URL=""
+ENV VITE_SOURCE_CODE_URL=$VITE_SOURCE_CODE_URL
 RUN npm run build
 
 # 阶段 2：FastAPI 运行镜像，同时托管 API 与前端构建产物
