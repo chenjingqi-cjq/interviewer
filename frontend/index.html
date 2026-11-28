@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="AI面试官">
+  <title>AI 求职面试官</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="container header-inner">
+        <a class="brand" href="#/home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v7A2.5 2.5 0 0 1 17.5 15H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 12.5z" fill="currentColor"/>
+              <circle cx="9" cy="9" r="1.35" fill="#fff"/>
+              <circle cx="12" cy="9" r="1.35" fill="#fff"/>
+              <circle cx="15" cy="9" r="1.35" fill="#fff"/>
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>AI 求职面试官</strong>
+            <small>简历筛选 · 模拟面试 · 复盘报告</small>
+          </span>
+        </a>
+        <nav class="nav" aria-label="主导航">
+          <a class="nav-link" data-nav="home" href="#/home">首页</a>
+          <a class="nav-link" data-nav="jobs" href="#/jobs">岗位库</a>
+          <a class="nav-link" data-nav="new" href="#/upload">新建面试</a>
+          <a class="nav-link" data-nav="batch" href="#/batches">批量筛选</a>
+          <a class="nav-link" data-nav="history" href="#/history">历史记录</a>
+        </nav>
+        <div class="header-tools">
+          <select id="font-scale" class="tool-select" aria-label="字号">
+            <option value="normal">标准字</option>
+            <option value="large">大字号</option>
+            <option value="xlarge">特大字</option>
+          </select>
+          <select id="display-mode" class="tool-select" aria-label="显示模式">
+            <option value="standard">标准屏</option>
+            <option value="large">大屏</option>
+          </select>
+          <button id="contrast-toggle" class="tool-btn" type="button" aria-pressed="false">高对比</button>
+          <button id="fullscreen-btn" class="tool-btn" type="button">全屏</button>
+          <div id="header-user" class="header-user"></div>
+        </div>
+      </div>
+    </header>
+
+    <main id="app-main" class="container app-main" aria-live="polite">
+      <div class="loading">加载中…</div>
+    </main>
+
+    <div id="onboarding" class="onboarding hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+      <div class="onboarding-card">
+        <div class="onboarding-head">
+          <span class="onboarding-step-label">第 <span id="onboarding-step-num">1</span> / 3 步</span>
+          <button id="onboarding-skip" class="btn btn-ghost btn-small" type="button">跳过引导</button>
+        </div>
+        <h2 id="onboarding-title" class="onboarding-title"></h2>
+        <p id="onboarding-desc" class="onboarding-desc"></p>
+        <div class="onboarding-dots" aria-hidden="true">
+          <span class="dot active"></span><span class="dot"></span><span class="dot"></span>
+        </div>
+        <div class="actions">
+          <button id="onboarding-prev" class="btn btn-secondary" type="button">上一步</button>
+          <button id="onboarding-next" class="btn btn-primary" type="button">下一步</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="app-footer">
+      <div class="container footer-inner">
+        <p>评分与结论仅用于面试练习参考，不构成真实录用判断。数据保存在部署本产品的服务器数据库中。</p>
+        <nav class="footer-links" aria-label="法律信息">
+          <a href="#/legal/terms">用户协议</a>
+          <span aria-hidden="true">·</span>
+          <a href="#/legal/privacy">隐私政策</a>
+          <span aria-hidden="true">·</span>
+          <a href="#/legal/compliance">合规声明</a>
+        </nav>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

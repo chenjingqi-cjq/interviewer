@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+python-multipart
+PyMySQL
+pypdf
+python-docx
+reportlab

@@ -1,0 +1,44 @@
+<view class="container">
+  <view class="list-head">
+    <text class="section-title">面试记录</text>
+    <text class="muted">共 {{total}} 场</text>
+  </view>
+
+  <block wx:if="{{items.length}}">
+    <view
+      class="card interview-card"
+      wx:for="{{items}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      data-status="{{item.status}}"
+      bindtap="openInterview"
+    >
+      <view class="interview-main">
+        <view class="interview-title">{{item.job_title}}</view>
+        <view class="interview-tags">
+          <text class="tag {{item.statusClass}}">{{item.statusText}}</text>
+          <text class="tag tag-primary" wx:if="{{item.modeLabel}}">{{item.modeLabel}}</text>
+        </view>
+        <view class="interview-meta">
+          <text>{{item.timeText}}</text>
+          <text wx:if="{{item.questionTotal}}"> · 共 {{item.questionTotal}} 题</text>
+        </view>
+      </view>
+      <view class="interview-score {{item.hasScore ? 'score-' + item.levelTone : 'muted'}}">
+        <text class="score-num">{{item.scoreText}}</text>
+        <text class="score-level" wx:if="{{item.hasScore}}">{{item.levelText}}</text>
+      </view>
+    </view>
+  </block>
+
+  <view class="empty" wx:elif="{{loading && !loaded}}">加载中…</view>
+  <view class="empty" wx:elif="{{loaded && !items.length && !error}}">暂无面试记录，去 Web 端开始第一次模拟面试吧</view>
+
+  <view class="error-text" wx:if="{{error}}">{{error}}</view>
+
+  <view class="load-more" wx:if="{{items.length}}">
+    <text wx:if="{{loading}}">加载中…</text>
+    <text wx:elif="{{hasMore}}" bindtap="loadMore">上拉加载更多</text>
+    <text wx:else>没有更多了</text>
+  </view>
+</view>

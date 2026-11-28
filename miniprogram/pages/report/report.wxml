@@ -1,0 +1,83 @@
+<view class="container" wx:if="{{!loading && !error && report}}">
+  <view class="card summary-card">
+    <view class="summary-top">
+      <view class="summary-score score-{{levelTone}}">
+        <text class="big-score">{{scoreText}}</text>
+        <text class="score-unit">分</text>
+      </view>
+      <view class="summary-badge">
+        <text class="tag {{levelClass}}">{{levelLabel}}</text>
+        <text class="tag {{verdictClass}} verdict-tag" wx:if="{{verdictText}}">{{verdictText}}</text>
+      </view>
+    </view>
+    <view class="summary-title">{{jobTitle}}</view>
+    <view class="summary-meta">{{metaText}}</view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">能力维度</view>
+    <view class="dim-item" wx:for="{{dims}}" wx:key="key">
+      <view class="dim-head">
+        <text class="dim-name">{{item.label}}</text>
+        <text class="dim-value score-{{item.tone}}">{{item.scoreText}}</text>
+      </view>
+      <view class="bar-track">
+        <view class="bar-fill bg-{{item.tone}}" style="width: {{item.pct}}%"></view>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!dims.length}}">暂无维度数据</view>
+  </view>
+
+  <view class="card" wx:if="{{strengths.length || weaknesses.length}}">
+    <view class="card-title">表现分析</view>
+    <view class="analysis-block" wx:if="{{strengths.length}}">
+      <view class="analysis-label analysis-good">优势</view>
+      <view class="analysis-item" wx:for="{{strengths}}" wx:key="*this">· {{item}}</view>
+    </view>
+    <view class="analysis-block" wx:if="{{weaknesses.length}}">
+      <view class="analysis-label analysis-weak">短板</view>
+      <view class="analysis-item" wx:for="{{weaknesses}}" wx:key="*this">· {{item}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{suggestions.length}}">
+    <view class="card-title">改进建议</view>
+    <view class="suggestion-item" wx:for="{{suggestions}}" wx:key="*this">
+      <text class="suggestion-index">{{index + 1}}</text>
+      <text class="suggestion-text">{{item}}</text>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{knowledgePoints.length}}">
+    <view class="card-title">薄弱知识点</view>
+    <view class="knowledge-item" wx:for="{{knowledgePoints}}" wx:key="name">
+      <view class="dim-head">
+        <text class="dim-name">{{item.name}}</text>
+        <text class="muted">{{item.scoreText}} 分 · {{item.levelText}}</text>
+      </view>
+      <view class="bar-track">
+        <view class="bar-fill bg-{{item.tone}}" style="width: {{item.pct}}%"></view>
+      </view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{questions.length}}">
+    <view class="card-title">逐题回顾</view>
+    <view class="question-item" wx:for="{{questions}}" wx:key="idx">
+      <view class="question-head">
+        <text class="question-index">第 {{item.idx}} 题</text>
+        <text class="tag {{item.scoreClass}}">{{item.scoreText}}</text>
+      </view>
+      <view class="question-text">{{item.text}}</view>
+    </view>
+  </view>
+
+  <button class="btn btn-outline back-btn" bindtap="goBack">返回</button>
+</view>
+
+<view class="state-view" wx:elif="{{loading}}">报告加载中…</view>
+
+<view class="state-view" wx:else>
+  <view class="error-text">{{error || '报告不存在或尚未生成'}}</view>
+  <button class="btn btn-outline back-btn" bindtap="goBack">返回</button>
+</view>

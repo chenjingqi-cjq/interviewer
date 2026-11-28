@@ -1,0 +1,2451 @@
+"""面试会话、逐题作答、报告与删除接口。"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from ..db import IntegrityError, db_session, dumps, loads
+from ..models import error_response
+from ..services import analytics as analytics_service
+from ..services import (
+    coach,
+    company_packs,
+    content_guard,
+    interviewer,
+    question_bank,
+    report_worker,
+    wrong_book,
+)
+from ..services.cascade import purge_interviews, purge_recordings
+from ..services.audit import write_audit
+from ..services.interviewer import (
+    DIMENSIONS,
+    QUESTION_DIMENSION_LABELS,
+)
+from ..services.job_domain import detect_domain, domain_label
+from ..services.settings import as_int, get_setting
+from ..services.training import DUE_CLAUSE
+from .auth import current_user
+
+router = APIRouter(prefix="/api/interviews", tags=["interviews"])
+
+
+class CreateInterviewRequest(BaseModel):
+    resume_id: int
+    jd_text: str = ""
+    question_count: int = 6
+    mode: str = "normal"
+    difficulty: str = "adaptive"
+    duration_minutes: int = 0
+    job_title: str = ""
+    settings: dict | None = None
+    confirm_notice: bool = False
+    client_token: str | None = None
+    focus_knowledge: str | None = None
+
+
+class FeedbackRequest(BaseModel):
+    rating: str = "accurate"
+    categories: list[str] = []
+    message: str = ""
+    satisfaction: int | None = None
+
+
+class AnswerRequest(BaseModel):
+    answer: str = ""
+    follow_up_answer: str | None = None
+    follow_up2_answer: str | None = None
+    timeout: bool = False
+
+
+class FinishRequest(BaseModel):
+    env_events: list[dict] | None = None
+
+
+# 面试模式预设：题量与预计时长，题目内部仍按 30s 准备 / 180s 作答 / 90s 追问计时。
+MODE_PRESETS = {
+    "quick": {"label": "快速", "question_count": 5, "duration_minutes": 10},
+    "standard": {"label": "标准", "question_count": 8, "duration_minutes": 20},
+    "deep": {"label": "深度", "question_count": 12, "duration_minutes": 35},
+    "practice": {"label": "专项练习", "question_count": 6, "duration_minutes": 10},
+}
+LEGACY_MODES = {"normal": "标准", "stress": "压力"}
+DIFFICULTIES = {"basic": "初级", "mid": "中级", "hard": "高级", "adaptive": "自适应"}
+PREP_SECONDS = 30
+ANSWER_SECONDS = 180
+FOLLOWUP_SECONDS = 90
+TIMEOUT_ANSWER = "（超时未作答）"
+
+# 面试设置（全部为选项，前端不提供自由输入）。
+VOICE_PRESETS = {
+    "female_warm": {"label": "女声 · 温和", "pitch": 1.0, "rate": 0.95},
+    "female_bright": {"label": "女声 · 明亮", "pitch": 1.12, "rate": 1.05},
+    "male_calm": {"label": "男声 · 沉稳", "pitch": 0.85, "rate": 0.95},
+    "male_energetic": {"label": "男声 · 有力", "pitch": 0.92, "rate": 1.08},
+}
+RATE_OPTIONS = (0.85, 1.0, 1.15)
+PREP_OPTIONS = (15, 30, 45)
+ANSWER_OPTIONS = (120, 180, 300)
+FOLLOWUP_OPTIONS = (60, 90, 120)
+
+DEFAULT_SETTINGS = {
+    "voice": "female_warm",
+    "rate": 1.0,
+    "subtitles": True,
+    "dynamic_followup": True,
+    "video_recording": False,
+    "strict_timing": True,
+    "prep_seconds": PREP_SECONDS,
+    "answer_seconds": ANSWER_SECONDS,
+    "followup_seconds": FOLLOWUP_SECONDS,
+    "company_pack": "",
+}
+
+CATEGORY_LABELS = coach.CATEGORY_LABELS
+
+NOTICE_ITEMS = [
+    {"key": "device", "text": "建议使用 Chrome / Edge，并允许麦克风与摄像头权限；未开启视频录制时，摄像头仅本地预览。"},
+    {"key": "privacy", "text": "简历与作答内容保存在部署本产品的服务器数据库中，不会上传或传输给第三方。"},
+    {"key": "retry", "text": "同一道题可重录一次，重录以最后一次提交为准；跳过需二次确认。"},
+    {"key": "scoring", "text": "评分由规则引擎与 AI 综合生成，仅用于练习参考，不构成录用结论。"},
+]
+
+# 自适应难度档位（升一档 / 降一档按此顺序）。
+DIFFICULTY_ORDER = ("basic", "mid", "hard")
+# 同岗位 24 小时创建次数上限（专项练习模式不计数也不受限）。
+INTERVIEW_RATE_LIMIT = 3
+RATE_LIMIT_WINDOW_HOURS = 24
+# 环境事件白名单：仅提示，不影响评分。
+ENV_EVENT_TYPES = {"back_switch", "face_missing", "multi_person"}
+ENV_EVENT_MAX_COUNT = 50
+# 重录次数上限：按模式区分，练习模式允许更多次打磨。
+RETAKE_LIMITS = {"quick": 1, "standard": 1, "deep": 1, "practice": 3}
+# 面试过期规则：24 小时无活动自动收尾；创建后 30 分钟未作答视为放弃。
+INTERVIEW_STALE_HOURS = 24
+INTERVIEW_ABANDON_MINUTES = 30
+# 分享链接有效期（天）。
+SHARE_TTL_DAYS = 7
+SKIP_FEEDBACK = {
+    "strengths": [],
+    "improvements": ["本题主动跳过，计 0 分"],
+    "summary": "未作答（主动跳过）",
+}
+# 训练计划任务模板：按 7 天轮换，嵌入知识点名。
+TRAINING_TASK_TEMPLATES = [
+    "第 {day} 天：复习「{kp}」核心概念，用自己的话写 3 条要点",
+    "第 {day} 天：完成一道「{kp}」专项练习题，并记录易错点",
+    "第 {day} 天：整理「{kp}」常见面试追问与应对思路",
+    "第 {day} 天：模拟作答一道「{kp}」面试题并录音复盘",
+    "第 {day} 天：阅读「{kp}」相关资料，输出一份对比笔记",
+    "第 {day} 天：把「{kp}」知识点讲给他人听，检验表达是否清晰",
+    "第 {day} 天：复盘本周「{kp}」学习成果，制定下周巩固计划",
+]
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _sanitize_fields(*values: str) -> list[str] | None:
+    """敏感词检查：命中拦截词返回 None，命中脱敏词返回替换后的文本。"""
+    sanitized: list[str] = []
+    for value in values:
+        checked = content_guard.check_text(value or "")
+        if checked["blocked"]:
+            return None
+        sanitized.append(checked["masked_text"])
+    return sanitized
+
+
+def _normalize_settings(raw: dict | None) -> dict:
+    """把前端提交的设置收敛到白名单选项，非法值回退默认值。"""
+    source = raw if isinstance(raw, dict) else {}
+    settings = dict(DEFAULT_SETTINGS)
+    voice = str(source.get("voice") or "")
+    if voice in VOICE_PRESETS:
+        settings["voice"] = voice
+    try:
+        rate = float(source.get("rate", settings["rate"]))
+    except (TypeError, ValueError):
+        rate = settings["rate"]
+    settings["rate"] = rate if rate in RATE_OPTIONS else 1.0
+    for key in ("subtitles", "dynamic_followup", "video_recording", "strict_timing"):
+        if key in source:
+            settings[key] = bool(source[key])
+    for key, options in (
+        ("prep_seconds", PREP_OPTIONS),
+        ("answer_seconds", ANSWER_OPTIONS),
+        ("followup_seconds", FOLLOWUP_OPTIONS),
+    ):
+        try:
+            value = int(source.get(key, settings[key]))
+        except (TypeError, ValueError):
+            value = settings[key]
+        settings[key] = value if value in options else DEFAULT_SETTINGS[key]
+    pack_id = str(source.get("company_pack") or "").strip()[:64]
+    settings["company_pack"] = pack_id if company_packs.get_pack(pack_id) else ""
+    return settings
+
+
+def _settings_of(row) -> dict:
+    if row is None or "settings_json" not in row.keys():
+        return dict(DEFAULT_SETTINGS)
+    stored = loads(row["settings_json"], {}) or {}
+    merged = dict(DEFAULT_SETTINGS)
+    if isinstance(stored, dict):
+        merged.update({key: value for key, value in stored.items() if key in DEFAULT_SETTINGS})
+    return merged
+
+
+def _resolve_config(payload: CreateInterviewRequest) -> tuple[dict | None, object]:
+    """解析模式 / 难度 / 题量 / 时长 / 设置，创建与预览共用同一套规则。"""
+    mode = (payload.mode or "standard").strip()
+    if mode in MODE_PRESETS:
+        preset = MODE_PRESETS[mode]
+        if mode == "practice":
+            question_count = max(5, min(12, int(payload.question_count or preset["question_count"])))
+            duration_minutes = int(payload.duration_minutes or preset["duration_minutes"])
+            if duration_minutes not in (10, 20, 35):
+                return None, error_response(
+                    "INVALID_ARGUMENT", "专项练习时长仅支持 10 / 20 / 35 分钟", 422
+                )
+        else:
+            question_count = preset["question_count"]
+            if mode == "quick" and payload.question_count:
+                question_count = max(
+                    3, min(preset["question_count"], int(payload.question_count))
+                )
+            duration_minutes = preset["duration_minutes"]
+    elif mode in LEGACY_MODES:
+        if not 5 <= int(payload.question_count) <= 8:
+            return None, error_response("INVALID_ARGUMENT", "question_count 需在 5–8 之间", 422)
+        question_count = int(payload.question_count)
+        duration_minutes = int(payload.duration_minutes or 20)
+    else:
+        return None, error_response(
+            "INVALID_ARGUMENT", "mode 仅支持 quick / standard / deep / practice", 422
+        )
+
+    difficulty = (payload.difficulty or "adaptive").strip()
+    if difficulty not in DIFFICULTIES:
+        return None, error_response(
+            "INVALID_ARGUMENT", "difficulty 仅支持 basic / mid / hard / adaptive", 422
+        )
+
+    settings = _normalize_settings(payload.settings)
+    return (
+        {
+            "mode": mode,
+            "mode_label": MODE_PRESETS.get(mode, {}).get("label")
+            or LEGACY_MODES.get(mode, mode),
+            "question_count": question_count,
+            "duration_minutes": duration_minutes,
+            "difficulty": difficulty,
+            "difficulty_label": DIFFICULTIES[difficulty],
+            "settings": settings,
+        },
+        None,
+    )
+
+
+def _plan_questions(
+    resume_row, payload: CreateInterviewRequest, config: dict, rewrite: bool,
+    user_id: int | None = None,
+) -> tuple[list[dict], str, str]:
+    """生成面试题目（预览不调用改写，创建时按原流程改写）。"""
+    parsed = loads(resume_row["parsed_json"], {}) or {}
+    resume_domain = (
+        (resume_row["domain"] if "domain" in resume_row.keys() else None) or "it"
+    )
+    if (payload.job_title or "").strip() or (payload.jd_text or "").strip():
+        domain = detect_domain(payload.job_title, payload.jd_text)
+    else:
+        domain = resume_domain
+    focus_knowledge = (payload.focus_knowledge or "").strip()[:80]
+    pack = company_packs.get_pack((config.get("settings") or {}).get("company_pack"))
+    if rewrite:
+        questions, engine = interviewer.generate_questions(
+            parsed,
+            payload.jd_text,
+            config["question_count"],
+            domain=domain,
+            mode=config["mode"],
+            difficulty=config["difficulty"],
+            focus_knowledge=focus_knowledge,
+            user_id=user_id,
+            company_pack=pack,
+        )
+    else:
+        questions, engine = interviewer.preview_questions(
+            parsed,
+            payload.jd_text,
+            config["question_count"],
+            domain=domain,
+            mode=config["mode"],
+            difficulty=config["difficulty"],
+            focus_knowledge=focus_knowledge,
+            user_id=user_id,
+            company_pack=pack,
+        )
+    return questions, engine, domain
+
+
+def _focus_summary(
+    payload: CreateInterviewRequest, questions: list[dict]
+) -> tuple[str | None, int]:
+    """提取聚焦知识点与命中题数，并从题目字典上摘除内部 focus 标记。"""
+    focus = ((payload.focus_knowledge or "").strip()[:80]) or None
+    matched = sum(1 for question in questions if question.pop("focus", None))
+    return focus, matched
+
+
+def _format_distribution(questions: list[dict]) -> list[dict]:
+    categories: dict[str, int] = {}
+    for question in questions:
+        key = question.get("category") or "technical"
+        categories[key] = categories.get(key, 0) + 1
+    return [
+        {"key": key, "label": CATEGORY_LABELS.get(key, key), "count": count}
+        for key, count in sorted(categories.items(), key=lambda item: -item[1])
+    ]
+
+
+def _format_dimension_distribution(questions: list[dict]) -> list[dict]:
+    counts: dict[str, int] = {}
+    for question in questions:
+        key = interviewer.question_dimension(question)
+        counts[key] = counts.get(key, 0) + 1
+    return [
+        {
+            "key": key,
+            "label": name,
+            "count": counts.get(key, 0),
+        }
+        for key, name in DIMENSIONS
+    ]
+
+
+def _feedback_dict(row) -> dict | None:
+    """读取题目反馈，并为改进建议补充作答原文证据（improvement_items）。"""
+    feedback = loads(row["feedback_json"], None)
+    if not isinstance(feedback, dict):
+        return feedback
+    improvements = feedback.get("improvements")
+    if isinstance(improvements, list):
+        feedback["improvement_items"] = coach.attach_improvement_evidence(
+            improvements, row["answer_text"] or ""
+        )
+    return feedback
+
+
+def _retake_history(row, include_answer: bool = False) -> list[dict]:
+    """重录历史：报告默认脱敏，只保留分数/反馈；本人题目接口可带原文。"""
+    keys = row.keys()
+    if "retake_history_json" not in keys:
+        return []
+    raw = loads(row["retake_history_json"], [])
+    if not isinstance(raw, list):
+        return []
+    items = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        items.append(
+            {
+                "attempt": int(item.get("attempt") or index + 1),
+                "answer_score": item.get("answer_score"),
+                "started_at": item.get("started_at"),
+                "retaken_at": item.get("retaken_at"),
+                "feedback": item.get("feedback") if isinstance(item.get("feedback"), dict) else {},
+                "answer_text": (item.get("answer_text") or "") if include_answer else None,
+            }
+        )
+    return items
+
+
+def _report_question_items(
+    question_rows, recording_durations: dict[int, int] | None = None
+) -> list[dict]:
+    """报告逐题反馈（脱敏版）：不含作答原文与追问内容，改进建议附证据片段。"""
+    recording_durations = recording_durations or {}
+    items = []
+    for row in question_rows:
+        feedback = loads(row["feedback_json"], None)
+        if not isinstance(feedback, dict):
+            feedback = {}
+        improvements = [
+            str(tip).strip()
+            for tip in (feedback.get("improvements") or [])
+            if str(tip).strip()
+        ]
+        duration_ms = int(recording_durations.get(int(row["idx"]), 0) or 0) * 1000
+        items.append(
+            {
+                "idx": row["idx"],
+                "text": row["text"],
+                "category": row["category"],
+                "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+                "dimension": row["dimension"],
+                "dimension_label": QUESTION_DIMENSION_LABELS.get(
+                    row["dimension"], "综合能力"
+                ),
+                "difficulty": row["difficulty"],
+                "score": row["answer_score"],
+                "skipped": bool(row["skipped"]),
+                "recording_duration_ms": duration_ms or None,
+                "strengths": [
+                    str(text) for text in (feedback.get("strengths") or []) if str(text).strip()
+                ],
+                "improvements": improvements,
+                "improvement_items": coach.attach_improvement_evidence(
+                    improvements, row["answer_text"] or "", duration_ms
+                ),
+                "retake_history": _retake_history(row, include_answer=False),
+            }
+        )
+    return items
+
+
+def _question_dict(row) -> dict:
+    follow_up = None
+    if row["follow_up_text"]:
+        follow_up = {
+            "text": row["follow_up_text"],
+            "dimension": row["dimension"],
+            "answer": row["follow_up_answer"],
+            "score": row["follow_up_score"],
+        }
+    keys = row.keys()
+    follow_up2 = None
+    if "follow_up2_text" in keys and row["follow_up2_text"]:
+        follow_up2 = {
+            "text": row["follow_up2_text"],
+            "dimension": row["dimension"],
+            "answer": row["follow_up2_answer"],
+            "score": row["follow_up2_score"],
+        }
+    return {
+        "idx": row["idx"],
+        "text": row["text"],
+        "category": row["category"],
+        "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+        "dimension": row["dimension"],
+        "dimension_label": QUESTION_DIMENSION_LABELS.get(row["dimension"], "综合能力"),
+        "difficulty": row["difficulty"],
+        "hint": row["hint"],
+        "skill_tags": loads(row["skill_tags"], []) or [],
+        "domain": (row["domain"] if "domain" in row.keys() else None) or "it",
+        "answer_text": row["answer_text"],
+        "answer_score": row["answer_score"],
+        "skipped": bool(row["skipped"]) if "skipped" in keys else False,
+        "retake_count": (row["retake_count"] if "retake_count" in keys else 0) or 0,
+        "retake_history": _retake_history(row, include_answer=True),
+        "feedback": _feedback_dict(row),
+        "follow_up": follow_up,
+        "follow_up_score": row["follow_up_score"],
+        "follow_up2": follow_up2,
+        "engine": row["engine"],
+        "started_at": row["started_at"] if "started_at" in keys else None,
+    }
+
+
+def _public_question(row) -> dict:
+    keys = row.keys()
+    return {
+        "idx": row["idx"],
+        "text": row["text"],
+        "category": row["category"],
+        "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+        "dimension": row["dimension"],
+        "dimension_label": QUESTION_DIMENSION_LABELS.get(row["dimension"], "综合能力"),
+        "difficulty": row["difficulty"],
+        "hint": row["hint"],
+        "domain": (row["domain"] if "domain" in keys else None) or "it",
+        "started_at": row["started_at"] if "started_at" in keys else None,
+    }
+
+
+def _interview_dict(row) -> dict:
+    keys = row.keys()
+    return {
+        "id": row["id"],
+        "interview_id": row["id"],
+        "resume_id": row["resume_id"],
+        "job_title": row["job_title"],
+        "jd_text": row["jd_text"],
+        "mode": row["mode"],
+        "mode_label": MODE_PRESETS.get(row["mode"], {}).get("label")
+        or LEGACY_MODES.get(row["mode"], row["mode"]),
+        "difficulty": (row["difficulty"] if "difficulty" in keys else None) or "adaptive",
+        "duration_minutes": (row["duration_minutes"] if "duration_minutes" in keys else None) or 20,
+        "prep_seconds": (row["prep_seconds"] if "prep_seconds" in keys else None) or PREP_SECONDS,
+        "answer_seconds": (row["answer_seconds"] if "answer_seconds" in keys else None) or ANSWER_SECONDS,
+        "followup_seconds": (row["followup_seconds"] if "followup_seconds" in keys else None)
+        or FOLLOWUP_SECONDS,
+        "status": row["status"],
+        "question_total": row["question_total"],
+        "current_index": row["current_index"],
+        "engine": row["engine"],
+        "created_at": row["created_at"],
+        "finished_at": row["finished_at"],
+        "settings": _settings_of(row),
+        "domain": (row["domain"] if "domain" in keys else None) or "it",
+    }
+
+
+def _answered_count(questions) -> int:
+    return sum(1 for question in questions if question["answer_score"] is not None)
+
+
+def _env_event_counts(interview) -> dict[str, int]:
+    keys = interview.keys() if interview is not None else ()
+    if interview is None or "env_events_json" not in keys:
+        return {}
+    events = loads(interview["env_events_json"], []) or []
+    counts: dict[str, int] = {}
+    for event in events:
+        if isinstance(event, dict) and event.get("type"):
+            key = str(event["type"])
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _difficulty_changes(interview) -> list[dict]:
+    keys = interview.keys() if interview is not None else ()
+    if interview is None or "difficulty_changes_json" not in keys:
+        return []
+    return loads(interview["difficulty_changes_json"], []) or []
+
+
+def _parse_ts(value) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _last_active_of(interview) -> datetime | None:
+    """最后活动时间：无记录时回退创建时间。"""
+    keys = interview.keys() if interview is not None else ()
+    raw = (interview["last_active_at"] if "last_active_at" in keys else None) or (
+        interview["created_at"] if interview is not None else None
+    )
+    return _parse_ts(raw)
+
+
+def _has_any_answer(question_rows) -> bool:
+    return any((row["answer_text"] or "").strip() for row in question_rows)
+
+
+def _touch_active(conn, interview_id: int) -> None:
+    conn.execute(
+        "UPDATE interviews SET last_active_at = ? WHERE id = ?",
+        (_now(), interview_id),
+    )
+
+
+def _mark_expired(conn, interview, question_rows, with_report: bool) -> None:
+    """过期收尾：按已答题生成报告（可选）并置 expired。"""
+    if with_report:
+        existing = conn.execute(
+            "SELECT 1 FROM reports WHERE interview_id = ? LIMIT 1", (interview["id"],)
+        ).fetchone()
+        if not existing:
+            _generate_report(conn, interview, question_rows)
+    conn.execute(
+        "UPDATE interviews SET status = 'expired', finished_at = ? WHERE id = ?",
+        (_now(), interview["id"]),
+    )
+
+
+def _expire_if_stale(conn, interview, question_rows) -> bool:
+    """惰性过期判定：命中则置 expired 并返回 True。供写路径复用。"""
+    if interview["status"] != "ongoing":
+        return False
+    now = datetime.now()
+    created = _parse_ts(interview["created_at"])
+    last_active = _last_active_of(interview) or created
+    has_answer = _has_any_answer(question_rows)
+    if (
+        not has_answer
+        and interview["current_index"] == 1
+        and created is not None
+        and now - created > timedelta(minutes=INTERVIEW_ABANDON_MINUTES)
+    ):
+        _mark_expired(conn, interview, question_rows, with_report=False)
+        return True
+    if last_active is not None and now - last_active > timedelta(
+        hours=INTERVIEW_STALE_HOURS
+    ):
+        _mark_expired(conn, interview, question_rows, with_report=has_answer)
+        return True
+    return False
+
+
+def _sweep_expired(conn, user_id: int | None = None) -> None:
+    """惰性扫描进行中面试：超时未活动或放弃未开始的置 expired。"""
+    if user_id is None:
+        rows = conn.execute(
+            "SELECT * FROM interviews WHERE status = 'ongoing'"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM interviews WHERE status = 'ongoing' AND user_id = ?",
+            (user_id,),
+        ).fetchall()
+    for row in rows:
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (row["id"],)
+        ).fetchall()
+        _expire_if_stale(conn, row, question_rows)
+
+
+def _generate_report(conn, interview, question_rows) -> None:
+    """按已答题生成首版报告：finish 与过期收尾共用。"""
+    questions = [_question_dict(item) for item in question_rows]
+    report = interviewer.build_report(dict(interview), questions)
+    extra = _report_extra(conn, interview, questions, report["dimension_scores"])
+    report["extra"].update(extra)
+    _ensure_training_plans(
+        conn,
+        interview["id"],
+        report["extra"],
+        interview["user_id"] if "user_id" in interview.keys() else None,
+    )
+    wrong_book.upsert_from_questions(
+        conn,
+        interview["user_id"] if "user_id" in interview.keys() else None,
+        interview["id"],
+        questions,
+    )
+    conn.execute(
+        "INSERT INTO reports (interview_id, total_score, dimension_scores_json, "
+        "strengths_json, weaknesses_json, suggestions_json, hire_verdict, engine, "
+        "created_at, version, is_current, extra_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)",
+        (
+            interview["id"],
+            report["total_score"],
+            dumps(report["dimension_scores"]),
+            dumps(report["strengths"]),
+            dumps(report["weaknesses"]),
+            dumps(report["suggestions"]),
+            report["hire_verdict"],
+            report["engine"],
+            _now(),
+            dumps(report["extra"]),
+        ),
+    )
+
+
+def _training_plan_groups(conn, interview_id: int) -> list[dict]:
+    """按知识点分组返回训练计划（保持生成时的薄弱优先顺序）。"""
+    rows = conn.execute(
+        f"SELECT *, {DUE_CLAUSE} AS is_due FROM training_plans "
+        "WHERE interview_id = ? ORDER BY id",
+        (interview_id,),
+    ).fetchall()
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(row["knowledge_point"], []).append(
+            {
+                "id": row["id"],
+                "day_index": row["day_index"],
+                "task_text": row["task_text"],
+                "status": row["status"],
+                "done_at": row["done_at"],
+                "is_due": bool(row["is_due"]),
+            }
+        )
+    return [
+        {"knowledge_point": name, "days": tasks} for name, tasks in groups.items()
+    ]
+
+
+def _report_dict(
+    row, answered_count: int, question_total: int, interview=None, conn=None
+) -> dict:
+    payload = {
+        "id": row["id"],
+        "interview_id": row["interview_id"],
+        "total_score": row["total_score"],
+        "dimension_scores": loads(row["dimension_scores_json"], {}) or {},
+        "strengths": loads(row["strengths_json"], []) or [],
+        "weaknesses": loads(row["weaknesses_json"], []) or [],
+        "suggestions": loads(row["suggestions_json"], []) or [],
+        "hire_verdict": row["hire_verdict"],
+        "answered_count": answered_count,
+        "question_total": question_total,
+        "engine": row["engine"],
+        "created_at": row["created_at"],
+        "version": (row["version"] if "version" in row.keys() else 1) or 1,
+        "is_current": bool(row["is_current"] if "is_current" in row.keys() else 1),
+        "extra": loads(row["extra_json"], {}) if "extra_json" in row.keys() else {},
+        "difficulty_changes": _difficulty_changes(interview),
+        "env_events": _env_event_counts(interview),
+        "training_plan": [],
+    }
+    if conn is not None and interview is not None:
+        payload["training_plan"] = _training_plan_groups(conn, interview["id"])
+    return payload
+
+
+def _decorate_report(conn, row, interview, question_rows) -> dict:
+    """补齐六维、岗位匹配、知识点、参考答案、反馈与重新生成资格。"""
+    questions = [_question_dict(item) for item in question_rows]
+    payload = _report_dict(
+        row,
+        _answered_count(question_rows),
+        interview["question_total"],
+        interview=interview,
+        conn=conn,
+    )
+    extra = payload.get("extra") or {}
+    missing_dims = [
+        key for key, _name in DIMENSIONS if key not in payload["dimension_scores"]
+    ]
+    resume_row = conn.execute(
+        "SELECT * FROM resumes WHERE id = ?", (interview["resume_id"],)
+    ).fetchone()
+    parsed = (loads(resume_row["parsed_json"], {}) if resume_row else {}) or {}
+    domain = (interview["domain"] if "domain" in interview.keys() else None) or "it"
+
+    # 历史报告只有五维或缺少扩展信息时，按现有题目即时补算，保证雷达图六维完整。
+    if missing_dims or not extra.get("job_match"):
+        recomputed = interviewer.build_report(dict(interview), questions)
+        if missing_dims:
+            payload["dimension_scores"] = recomputed["dimension_scores"]
+            payload["strengths"] = recomputed["strengths"]
+            payload["weaknesses"] = recomputed["weaknesses"]
+            payload["suggestions"] = recomputed["suggestions"]
+        base_extra = extra or recomputed["extra"]
+        base_extra.update(
+            coach.build_extra(
+                parsed,
+                interview["jd_text"] or "",
+                questions,
+                payload["dimension_scores"],
+            )
+        )
+        payload["extra"] = base_extra
+
+    extra = payload["extra"] or {}
+    payload["dimension_labels"] = extra.get("dimension_labels") or {
+        key: name for key, name in DIMENSIONS
+    }
+    payload["dimension_names"] = [name for _key, name in DIMENSIONS]
+    payload["job_match"] = extra.get("job_match") or {}
+    payload["knowledge_points"] = extra.get("knowledge_points") or []
+    recording_rows = conn.execute(
+        "SELECT question_index, duration FROM recordings WHERE interview_id = ?",
+        (interview["id"],),
+    ).fetchall()
+    recording_durations = {
+        int(item["question_index"]): int(item["duration"] or 0)
+        for item in recording_rows
+    }
+    payload["questions"] = _report_question_items(question_rows, recording_durations)
+    payload["references"] = {
+        str(question["idx"]): coach.build_reference(question, domain)
+        for question in questions
+    }
+
+    # 报告模块开关：缺失字段默认全开，关闭后不输出对应模块。
+    modules = {
+        **interviewer.DEFAULT_REPORT_MODULES,
+        **(extra.get("modules") or {}),
+    }
+    payload["modules"] = modules
+    if not modules.get("questions", True):
+        payload["questions"] = []
+        payload["references"] = {}
+    if not modules.get("knowledge_points", True):
+        payload["knowledge_points"] = []
+    if not modules.get("suggestions", True):
+        payload["suggestions"] = []
+
+    feedback_rows = conn.execute(
+        "SELECT * FROM report_feedback WHERE interview_id = ? ORDER BY id DESC",
+        (interview["id"],),
+    ).fetchall()
+    payload["feedback"] = [
+        {
+            "id": item["id"],
+            "rating": item["rating"],
+            "categories": loads(item["categories_json"], []),
+            "message": item["message"],
+            "satisfaction": (
+                item["satisfaction"] if "satisfaction" in item.keys() else None
+            ),
+            "created_at": item["created_at"],
+        }
+        for item in feedback_rows
+    ]
+
+    version_rows = conn.execute(
+        "SELECT version FROM reports WHERE interview_id = ?", (interview["id"],)
+    ).fetchall()
+    versions = [int(item["version"] or 1) for item in version_rows]
+    max_version = max(versions or [1])
+    regenerated = any(value > 1 for value in versions)
+    try:
+        age_days = (datetime.now() - datetime.fromisoformat(row["created_at"])).days
+    except (TypeError, ValueError):
+        age_days = 999
+    allowed = not regenerated and age_days <= 7
+    reason = (
+        ""
+        if allowed
+        else ("已使用过一次重新生成" if regenerated else "超过 7 天，无法重新生成")
+    )
+    payload["regenerate"] = {
+        "allowed": allowed,
+        "reason": reason,
+        "next_version": max_version + 1,
+    }
+    return payload
+
+
+def _report_extra(conn, interview, questions, dimension_scores) -> dict:
+    resume_row = conn.execute(
+        "SELECT * FROM resumes WHERE id = ?", (interview["resume_id"],)
+    ).fetchone()
+    parsed = (loads(resume_row["parsed_json"], {}) if resume_row else {}) or {}
+    return coach.build_extra(
+        parsed, interview["jd_text"] or "", questions, dimension_scores
+    )
+
+
+def _duplicate_interview_response(conn, row) -> dict:
+    """幂等命中：按既有会话还原与创建成功一致的响应结构。"""
+    data = _interview_dict(row)
+    question_rows = conn.execute(
+        "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (row["id"],)
+    ).fetchall()
+    current = None
+    if row["status"] == "ongoing":
+        current = next(
+            (item for item in question_rows if item["idx"] == row["current_index"]), None
+        )
+        if current is None or current["answer_score"] is not None:
+            current = next(
+                (item for item in question_rows if item["answer_score"] is None), None
+            )
+    data["difficulty_label"] = DIFFICULTIES.get(data["difficulty"], "自适应")
+    data["blueprint"] = loads(row["blueprint_json"], {}) or {}
+    data["domain_label"] = domain_label(data["domain"])
+    data["current_question"] = _public_question(current) if current else None
+    data["duplicated"] = True
+    return data
+
+
+@router.post("")
+def create_interview(
+    payload: CreateInterviewRequest, user: dict = Depends(current_user)
+):
+    guarded = _sanitize_fields(
+        payload.job_title, payload.jd_text, payload.focus_knowledge or ""
+    )
+    if guarded is None:
+        return error_response(
+            "CONTENT_BLOCKED", "提交内容包含敏感词，请修改后重试", 422
+        )
+    payload.job_title, payload.jd_text, payload.focus_knowledge = guarded
+
+    config, error = _resolve_config(payload)
+    if error is not None:
+        return error
+
+    with db_session() as conn:
+        if user.get("is_guest"):
+            existing_count = conn.execute(
+                "SELECT COUNT(*) FROM interviews WHERE user_id = ?", (user["id"],)
+            ).fetchone()[0]
+            if existing_count >= 1:
+                return error_response(
+                    "GUEST_LIMIT_REACHED", "游客仅可体验 1 次面试，请登录后继续练习", 409
+                )
+
+        # 每日面试上限：由运营后台「系统参数」配置，0 表示不限制。
+        daily_limit = as_int(get_setting(conn, "max_interviews_per_day"), 10)
+        if daily_limit > 0:
+            cutoff_24h = (
+                datetime.now() - timedelta(hours=24)
+            ).isoformat(timespec="seconds")
+            daily_count = conn.execute(
+                "SELECT COUNT(*) FROM interviews WHERE user_id = ? AND created_at >= ?",
+                (user["id"], cutoff_24h),
+            ).fetchone()[0]
+            if daily_count >= daily_limit:
+                return error_response(
+                    "DAILY_LIMIT_REACHED",
+                    f"每日最多创建 {daily_limit} 场面试，请明日再试",
+                    429,
+                )
+
+        client_token = (payload.client_token or "").strip()
+        if client_token:
+            existing = conn.execute(
+                "SELECT * FROM interviews WHERE client_token = ? AND user_id = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (client_token, user["id"]),
+            ).fetchone()
+            if existing:
+                return _duplicate_interview_response(conn, existing)
+
+        # 同岗位 24 小时创建限次：专项练习不计数也不受限。
+        if config["mode"] != "practice":
+            cutoff = (
+                datetime.now() - timedelta(hours=RATE_LIMIT_WINDOW_HOURS)
+            ).isoformat(timespec="seconds")
+            recent = conn.execute(
+                "SELECT COUNT(*) AS c FROM interviews WHERE job_title = ? "
+                "AND created_at >= ? AND mode != 'practice' AND user_id = ?",
+                (payload.job_title, cutoff, user["id"]),
+            ).fetchone()["c"]
+            if recent >= INTERVIEW_RATE_LIMIT:
+                return error_response(
+                    "INTERVIEW_RATE_LIMITED",
+                    "同岗位 24 小时内最多创建 3 次，请次日再练或选择专项练习",
+                    409,
+                )
+
+        resume_row = conn.execute(
+            "SELECT * FROM resumes WHERE id = ? AND user_id = ?",
+            (payload.resume_id, user["id"]),
+        ).fetchone()
+        if not resume_row:
+            return error_response("NOT_FOUND", "简历不存在", 404)
+
+        questions, engine, domain = _plan_questions(
+            resume_row, payload, config, True, user["id"]
+        )
+        if not questions:
+            return error_response("INTERNAL_ERROR", "题目生成失败，请稍后重试", 500)
+        focus_knowledge, focus_matched = _focus_summary(payload, questions)
+
+        settings = config["settings"]
+        created_at = _now()
+        blueprint = {
+            "mode": config["mode"],
+            "mode_label": config["mode_label"],
+            "difficulty": config["difficulty"],
+            "difficulty_label": config["difficulty_label"],
+            "question_count": len(questions),
+            "duration_minutes": config["duration_minutes"],
+            "prep_seconds": settings["prep_seconds"],
+            "answer_seconds": settings["answer_seconds"],
+            "followup_seconds": settings["followup_seconds"],
+            "settings": settings,
+            "categories": _format_distribution(questions),
+            "dimensions": _format_dimension_distribution(questions),
+            "scoring_dimensions": [
+                {"key": key, "label": name} for key, name in DIMENSIONS
+            ],
+            "notice_confirmed": bool(payload.confirm_notice),
+            "focus_knowledge": focus_knowledge,
+            "focus_matched": focus_matched,
+            "created_at": created_at,
+        }
+        try:
+            cursor = conn.execute(
+                "INSERT INTO interviews (user_id, resume_id, job_title, jd_text, mode, "
+                "difficulty, duration_minutes, prep_seconds, answer_seconds, "
+                "followup_seconds, blueprint_json, settings_json, status, question_total, "
+                "current_index, client_token, engine, created_at, domain) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ongoing', ?, 1, ?, ?, ?, ?)",
+                (
+                    user["id"],
+                    payload.resume_id,
+                    payload.job_title,
+                    payload.jd_text,
+                    config["mode"],
+                    config["difficulty"],
+                    config["duration_minutes"],
+                    settings["prep_seconds"],
+                    settings["answer_seconds"],
+                    settings["followup_seconds"],
+                    dumps(blueprint),
+                    dumps(settings),
+                    len(questions),
+                    client_token or None,
+                    engine,
+                    created_at,
+                    domain,
+                ),
+            )
+        except IntegrityError:
+            # 唯一索引兜底：并发重复提交时返回已创建的面试，保证幂等。
+            if client_token:
+                existing = conn.execute(
+                    "SELECT * FROM interviews WHERE client_token = ? AND user_id = ? "
+                    "ORDER BY id DESC LIMIT 1",
+                    (client_token, user["id"]),
+                ).fetchone()
+                if existing:
+                    return _duplicate_interview_response(conn, existing)
+            raise
+        interview_id = cursor.lastrowid
+        for index, question in enumerate(questions, start=1):
+            conn.execute(
+                "INSERT INTO questions (interview_id, idx, text, category, dimension, "
+                "difficulty, hint, skill_tags, bank_id, engine, domain, started_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    interview_id,
+                    index,
+                    question["text"],
+                    question["category"],
+                    question["dimension"],
+                    question["difficulty"],
+                    question["hint"],
+                    dumps(question["skill_tags"]),
+                    # 存抽题内部 id（题库条目是 10000+行号），跨场次轮换按这个口径比对；
+                    # 老数据里存的是题库行号，而题库行又是静态题的副本，指同一道题，不影响降权。
+                    question.get("id"),
+                    engine,
+                    domain,
+                    created_at if index == 1 else None,
+                ),
+            )
+
+    analytics_service.record_event(
+        user["id"],
+        "interview_created",
+        {"job_title": payload.job_title, "mode": config["mode"]},
+        interview_id=interview_id,
+    )
+
+    return {
+        "interview_id": interview_id,
+        "resume_id": payload.resume_id,
+        "job_title": payload.job_title,
+        "status": "ongoing",
+        "mode": config["mode"],
+        "mode_label": config["mode_label"],
+        "difficulty": config["difficulty"],
+        "difficulty_label": config["difficulty_label"],
+        "duration_minutes": config["duration_minutes"],
+        "prep_seconds": settings["prep_seconds"],
+        "answer_seconds": settings["answer_seconds"],
+        "followup_seconds": settings["followup_seconds"],
+        "settings": settings,
+        "blueprint": blueprint,
+        "question_total": len(questions),
+        "current_index": 1,
+        "engine": engine,
+        "domain": domain,
+        "domain_label": domain_label(domain),
+        "current_question": {
+            "idx": 1,
+            "text": questions[0]["text"],
+            "category": questions[0]["category"],
+            "category_label": CATEGORY_LABELS.get(
+                questions[0]["category"], questions[0]["category"]
+            ),
+            "dimension": questions[0]["dimension"],
+            "dimension_label": QUESTION_DIMENSION_LABELS.get(
+                questions[0]["dimension"], "综合能力"
+            ),
+            "difficulty": questions[0]["difficulty"],
+            "hint": questions[0]["hint"],
+            "domain": domain,
+            "started_at": created_at,
+        },
+    }
+
+
+@router.post("/preview")
+def preview_interview(
+    payload: CreateInterviewRequest, user: dict = Depends(current_user)
+):
+    """面试蓝图预览：不创建记录，确认后由前端再调用创建接口。"""
+    config, error = _resolve_config(payload)
+    if error is not None:
+        return error
+
+    with db_session() as conn:
+        resume_row = conn.execute(
+            "SELECT * FROM resumes WHERE id = ? AND user_id = ?",
+            (payload.resume_id, user["id"]),
+        ).fetchone()
+        if not resume_row:
+            return error_response("NOT_FOUND", "简历不存在", 404)
+        questions, _engine, domain = _plan_questions(
+            resume_row, payload, config, False, user["id"]
+        )
+
+    if not questions:
+        return error_response("INTERNAL_ERROR", "题目规划失败，请稍后重试", 500)
+    focus_knowledge, focus_matched = _focus_summary(payload, questions)
+
+    settings = config["settings"]
+    return {
+        "blueprint": {
+            "mode": config["mode"],
+            "mode_label": config["mode_label"],
+            "difficulty": config["difficulty"],
+            "difficulty_label": config["difficulty_label"],
+            "question_count": len(questions),
+            "duration_minutes": config["duration_minutes"],
+            "prep_seconds": settings["prep_seconds"],
+            "answer_seconds": settings["answer_seconds"],
+            "followup_seconds": settings["followup_seconds"],
+            "categories": _format_distribution(questions),
+            "dimensions": _format_dimension_distribution(questions),
+            "scoring_dimensions": [
+                {"key": key, "label": name} for key, name in DIMENSIONS
+            ],
+            "settings": settings,
+            "focus_knowledge": focus_knowledge,
+            "focus_matched": focus_matched,
+        },
+        "questions": [
+            {
+                "idx": index,
+                "category": question["category"],
+                "category_label": CATEGORY_LABELS.get(
+                    question["category"], question["category"]
+                ),
+                "dimension_label": QUESTION_DIMENSION_LABELS.get(
+                    question["dimension"], "综合能力"
+                ),
+                "difficulty": question["difficulty"],
+                "text": question["text"],
+            }
+            for index, question in enumerate(questions, start=1)
+        ],
+        "notice": NOTICE_ITEMS,
+        "domain": domain,
+        "domain_label": domain_label(domain),
+    }
+
+
+@router.get("")
+def list_interviews(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    job_title: str = Query(""),
+    status: str = Query(""),
+    min_score: int | None = Query(None, ge=0, le=100),
+    max_score: int | None = Query(None, ge=0, le=100),
+    days: int = Query(0, ge=0, le=365),
+    user: dict = Depends(current_user),
+):
+    """面试列表：支持岗位、状态、分数区间与最近天数筛选。"""
+    where: list[str] = ["i.user_id = ?"]
+    params: list[object] = [user["id"]]
+    if job_title.strip():
+        where.append("i.job_title LIKE ?")
+        params.append(f"%{job_title.strip()}%")
+    if status.strip() in ("ongoing", "finished", "expired"):
+        where.append("i.status = ?")
+        params.append(status.strip())
+    if days:
+        cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        where.append("i.created_at >= ?")
+        params.append(cutoff)
+    # 分数筛选下沉到 SQL，避免先全量取数再在内存里过滤。
+    if min_score is not None:
+        where.append("r.total_score IS NOT NULL AND r.total_score >= ?")
+        params.append(min_score)
+    if max_score is not None:
+        where.append("r.total_score IS NOT NULL AND r.total_score <= ?")
+        params.append(max_score)
+    where_sql = " AND ".join(where)
+
+    with db_session() as conn:
+        _sweep_expired(conn, user["id"])
+        offset = (page - 1) * page_size
+        base = (
+            "FROM interviews i LEFT JOIN reports r ON r.id = ("
+            "SELECT MAX(r2.id) FROM reports r2 "
+            "WHERE r2.interview_id = i.id AND r2.is_current = 1) "
+            f"WHERE {where_sql}"
+        )
+        total = int(
+            conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
+        )
+        rows = conn.execute(
+            "SELECT i.*, r.id AS report_id, r.total_score AS total_score, "
+            f"r.hire_verdict AS hire_verdict {base} "
+            "ORDER BY i.created_at DESC, i.id DESC LIMIT ? OFFSET ?",
+            (*params, page_size, offset),
+        ).fetchall()
+        # 已答题数：一次性按页内面试编号聚合，避免逐行查询（N+1）。
+        answered: dict[int, int] = {}
+        ids = [int(row["id"]) for row in rows]
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            for count_row in conn.execute(
+                "SELECT interview_id, COUNT(*) AS cnt FROM questions "
+                f"WHERE interview_id IN ({placeholders}) AND answer_score IS NOT NULL "
+                "GROUP BY interview_id",
+                ids,
+            ).fetchall():
+                answered[int(count_row["interview_id"])] = int(count_row["cnt"])
+
+    items = []
+    for row in rows:
+        item = _interview_dict(row)
+        item["answered_count"] = answered.get(int(row["id"]), 0)
+        item["report_id"] = row["report_id"]
+        item["total_score"] = row["total_score"]
+        item["hire_verdict"] = row["hire_verdict"]
+        items.append(item)
+
+    return {
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "total_pages": (total + page_size - 1) // page_size,
+    }
+
+
+def _timing(row, current_row) -> dict:
+    keys = row.keys()
+    prep = int((row["prep_seconds"] if "prep_seconds" in keys else None) or PREP_SECONDS)
+    answer_seconds = int(
+        (row["answer_seconds"] if "answer_seconds" in keys else None) or ANSWER_SECONDS
+    )
+    followup = int(
+        (row["followup_seconds"] if "followup_seconds" in keys else None) or FOLLOWUP_SECONDS
+    )
+    duration = int((row["duration_minutes"] if "duration_minutes" in keys else None) or 20)
+    started_at = current_row["started_at"] if current_row is not None else None
+    timing = {
+        "prep_seconds": prep,
+        "answer_seconds": answer_seconds,
+        "followup_seconds": followup,
+        "duration_minutes": duration,
+        "started_at": started_at,
+    }
+    if not started_at:
+        timing.update({"phase": "idle", "remaining_seconds": prep})
+        return timing
+    try:
+        elapsed = int((datetime.now() - datetime.fromisoformat(started_at)).total_seconds())
+    except ValueError:
+        elapsed = 0
+    elapsed = max(0, elapsed)
+    if elapsed < prep:
+        phase, remaining = "prep", prep - elapsed
+    elif elapsed < prep + answer_seconds:
+        phase, remaining = "answer", prep + answer_seconds - elapsed
+    else:
+        phase, remaining = "expired", 0
+    timing.update({"phase": phase, "remaining_seconds": remaining, "elapsed_seconds": elapsed})
+    return timing
+
+
+@router.get("/job-titles")
+def list_job_titles(user: dict = Depends(current_user)):
+    """历史出现过的岗位名：筛选框要全量选项，只取当前页会漏掉其他页的岗位。"""
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT job_title, COUNT(*) AS cnt FROM interviews "
+            "WHERE user_id = ? AND TRIM(job_title) <> '' "
+            "GROUP BY job_title ORDER BY MAX(created_at) DESC, job_title LIMIT 200",
+            (user["id"],),
+        ).fetchall()
+    return {
+        "items": [
+            {"job_title": str(row["job_title"]).strip(), "count": int(row["cnt"])}
+            for row in rows
+        ]
+    }
+
+
+@router.get("/insights/weak-points")
+def weak_knowledge_points(
+    limit: int = Query(5, ge=1, le=20),
+    user: dict = Depends(current_user),
+):
+    """跨面试薄弱知识点排行：按平均掌握度升序，并给出前后半程变化。"""
+    with db_session() as conn:
+        interviews = conn.execute(
+            "SELECT id, created_at FROM interviews WHERE status IN ('finished', 'expired') "
+            "AND user_id = ? ORDER BY created_at ASC, id ASC",
+            (user["id"],),
+        ).fetchall()
+        snapshots = []
+        for item in interviews:
+            question_rows = conn.execute(
+                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+                (item["id"],),
+            ).fetchall()
+            points = coach.build_knowledge_points(
+                [_question_dict(row) for row in question_rows]
+            )
+            if points:
+                snapshots.append(points)
+
+    buckets: dict[str, list[int]] = {}
+    earliest: dict[str, int] = {}
+    latest: dict[str, int] = {}
+    for points in snapshots:
+        for point in points:
+            name = point["name"]
+            buckets.setdefault(name, []).append(
+                int(point["score"]) * int(point["count"])
+            )
+            buckets[name].append(int(point["count"]))
+            if name not in earliest:
+                earliest[name] = int(point["score"])
+            latest[name] = int(point["score"])
+
+    items = []
+    for name, values in buckets.items():
+        weights = values[1::2]
+        scores = values[0::2]
+        total = sum(weights)
+        if not total:
+            continue
+        average = round(sum(scores) / total)
+        items.append(
+            {
+                "name": name,
+                "score": average,
+                "count": total,
+                "level": coach.score_level(average),
+                "delta": latest.get(name, average) - earliest.get(name, average),
+            }
+        )
+    items.sort(key=lambda item: (item["score"], -item["count"], item["name"]))
+    return {"items": items[:limit], "total": len(items)}
+
+
+@router.get("/insights/trend")
+def score_trend(
+    job_title: str = Query(""),
+    limit: int = Query(10, ge=1, le=30),
+    user: dict = Depends(current_user),
+):
+    """最近 N 次同岗位（或全部已完成）面试的总分与六维趋势。"""
+    where = ["status IN ('finished', 'expired')", "user_id = ?"]
+    params: list[object] = [user["id"]]
+    if job_title.strip():
+        where.append("job_title LIKE ?")
+        params.append(f"%{job_title.strip()}%")
+    with db_session() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM interviews WHERE {' AND '.join(where)} "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        points = []
+        for row in reversed(rows):
+            report_row = conn.execute(
+                "SELECT total_score, dimension_scores_json FROM reports "
+                "WHERE interview_id = ? AND is_current = 1 ORDER BY id DESC LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+            if not report_row:
+                continue
+            points.append(
+                {
+                    "interview_id": row["id"],
+                    "job_title": row["job_title"],
+                    "created_at": row["created_at"],
+                    "total_score": report_row["total_score"],
+                    "dimension_scores": loads(report_row["dimension_scores_json"], {}) or {},
+                }
+            )
+    return {
+        "items": points,
+        "job_title": job_title.strip(),
+        "dimension_labels": dict(DIMENSIONS),
+    }
+
+
+@router.get("/compare")
+def compare_interviews(
+    left_id: int = Query(..., ge=1),
+    right_id: int = Query(..., ge=1),
+    user: dict = Depends(current_user),
+):
+    """两次面试对比：总分、六维与知识点变化。"""
+    if left_id == right_id:
+        return error_response("INVALID_ARGUMENT", "请选择两次不同的面试", 422)
+    with db_session() as conn:
+        payloads = []
+        for interview_id in (left_id, right_id):
+            interview = conn.execute(
+                "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+                (interview_id, user["id"]),
+            ).fetchone()
+            if not interview:
+                return error_response("NOT_FOUND", f"面试 {interview_id} 不存在", 404)
+            report_row = conn.execute(
+                "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+                "ORDER BY id DESC LIMIT 1",
+                (interview_id,),
+            ).fetchone()
+            if not report_row:
+                return error_response(
+                    "NOT_FOUND", f"面试 {interview_id} 尚未生成报告", 404
+                )
+            question_rows = conn.execute(
+                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+                (interview_id,),
+            ).fetchall()
+            payloads.append(
+                {
+                    "interview": _interview_dict(interview),
+                    "report": _decorate_report(
+                        conn, report_row, interview, question_rows
+                    ),
+                }
+            )
+
+    left, right = payloads
+    snapshots = []
+    for pair in payloads:
+        report = pair["report"]
+        snapshots.append(
+            {
+                "total_score": report["total_score"],
+                "dimension_scores": report["dimension_scores"],
+                "dimension_labels": report["dimension_labels"],
+                "knowledge_points": report["knowledge_points"],
+            }
+        )
+    comparison = coach.compare_snapshots(snapshots[0], snapshots[1])
+    return {
+        "left": {
+            "id": left["interview"]["id"],
+            "job_title": left["interview"]["job_title"],
+            "mode_label": left["interview"]["mode_label"],
+            "created_at": left["interview"]["created_at"],
+            "total_score": left["report"]["total_score"],
+            "dimension_scores": left["report"]["dimension_scores"],
+        },
+        "right": {
+            "id": right["interview"]["id"],
+            "job_title": right["interview"]["job_title"],
+            "mode_label": right["interview"]["mode_label"],
+            "created_at": right["interview"]["created_at"],
+            "total_score": right["report"]["total_score"],
+            "dimension_scores": right["report"]["dimension_scores"],
+        },
+        "comparison": comparison,
+    }
+
+
+@router.get("/{interview_id}")
+def get_interview(interview_id: int, user: dict = Depends(current_user)):
+    with db_session() as conn:
+        _sweep_expired(conn, user["id"])
+        row = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not row:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+
+        current = None
+        if row["status"] == "ongoing" and 1 <= row["current_index"] <= row["question_total"]:
+            current = next(
+                (item for item in question_rows if item["idx"] == row["current_index"]), None
+            )
+            # 当前题首次被读取时开始计时，刷新后可据此恢复倒计时。
+            if current is not None and not current["started_at"]:
+                started_at = _now()
+                conn.execute(
+                    "UPDATE questions SET started_at = ? WHERE id = ?",
+                    (started_at, current["id"]),
+                )
+                current = conn.execute(
+                    "SELECT * FROM questions WHERE id = ?", (current["id"],)
+                ).fetchone()
+
+    data = _interview_dict(row)
+    data["answered_count"] = _answered_count(question_rows)
+    data["questions"] = [_question_dict(item) for item in question_rows]
+    data["current_question"] = _public_question(current) if current else None
+    data["timing"] = _timing(row, current)
+    data["blueprint"] = loads(row["blueprint_json"], {}) or {}
+    return data
+
+
+@router.post("/{interview_id}/skip")
+def skip_question(interview_id: int, user: dict = Depends(current_user)):
+    """跳过当前题：计 0 分并推进到下一题；全部处理完时提示可结束面试。"""
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        if interview["status"] == "finished":
+            return error_response("INTERVIEW_FINISHED", "面试已结束，无法跳过题目", 409)
+        if interview["status"] == "expired":
+            return error_response("INTERVIEW_EXPIRED", "面试已过期，无法跳过题目", 409)
+
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+        if _expire_if_stale(conn, interview, question_rows):
+            return error_response("INTERVIEW_EXPIRED", "面试已过期，无法跳过题目", 409)
+        _touch_active(conn, interview_id)
+        current = next(
+            (item for item in question_rows if item["idx"] == interview["current_index"]),
+            None,
+        )
+        if current is None or current["answer_score"] is not None:
+            # 兜底：当前指针异常时，定位第一道未作答的题。
+            current = next(
+                (item for item in question_rows if item["answer_score"] is None), None
+            )
+        if current is None:
+            question_rows = conn.execute(
+                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+                (interview_id,),
+            ).fetchall()
+            return {
+                "answered_count": _answered_count(question_rows),
+                "question_total": interview["question_total"],
+                "all_done": True,
+                "question": None,
+                "skipped_count": sum(
+                    1 for item in question_rows if item["skipped"] == 1
+                ),
+            }
+
+        conn.execute(
+            "UPDATE questions SET skipped = 1, answer_score = 0, feedback_json = ? "
+            "WHERE id = ?",
+            (dumps(SKIP_FEEDBACK), current["id"]),
+        )
+        next_row = next(
+            (
+                item for item in question_rows
+                if item["idx"] > current["idx"] and item["answer_score"] is None
+            ),
+            None,
+        )
+        next_index = next_row["idx"] if next_row else current["idx"] + 1
+        conn.execute(
+            "UPDATE interviews SET current_index = ? WHERE id = ?",
+            (next_index, interview_id),
+        )
+        if next_row is not None:
+            conn.execute(
+                "UPDATE questions SET started_at = ? WHERE id = ?",
+                (_now(), next_row["id"]),
+            )
+
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+        next_question = next(
+            (item for item in question_rows if item["idx"] == next_index), None
+        )
+        return {
+            "answered_count": _answered_count(question_rows),
+            "question_total": interview["question_total"],
+            "all_done": all(item["answer_score"] is not None for item in question_rows),
+            "question": _public_question(next_question) if next_question else None,
+            "skipped_count": sum(1 for item in question_rows if item["skipped"] == 1),
+        }
+
+
+@router.post("/{interview_id}/retake")
+def retake_question(interview_id: int, user: dict = Depends(current_user)):
+    """重录当前可重录题：最近一道已提交作答的题。次数按模式受限，重置作答与追问。"""
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        if interview["status"] == "finished":
+            return error_response("INTERVIEW_FINISHED", "面试已结束，无法重录", 409)
+        if interview["status"] == "expired":
+            return error_response("INTERVIEW_EXPIRED", "面试已过期，无法重录", 409)
+
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+        if _expire_if_stale(conn, interview, question_rows):
+            return error_response("INTERVIEW_EXPIRED", "面试已过期，无法重录", 409)
+
+        target = next(
+            (
+                item
+                for item in reversed(question_rows)
+                if (item["answer_text"] or "").strip()
+            ),
+            None,
+        )
+        if target is None:
+            return error_response(
+                "RETAKE_UNAVAILABLE", "当前没有可重录的已提交题目", 409
+            )
+        limit = RETAKE_LIMITS.get(interview["mode"], 1)
+        keys = target.keys()
+        retake_count = int(
+            (target["retake_count"] if "retake_count" in keys else 0) or 0
+        )
+        if retake_count >= limit:
+            return error_response(
+                "RETAKE_LIMIT_REACHED", f"本题最多可重录 {limit} 次", 409
+            )
+
+        now = _now()
+        history = _retake_history(target, include_answer=True)
+        history.append(
+            {
+                "attempt": retake_count + 1,
+                "answer_score": target["answer_score"],
+                "started_at": target["started_at"],
+                "retaken_at": now,
+                "feedback": loads(target["feedback_json"], {}) or {},
+                "answer_text": target["answer_text"] or "",
+            }
+        )
+        history = history[-5:]
+        conn.execute(
+            "UPDATE questions SET answer_text = NULL, answer_score = NULL, "
+            "feedback_json = NULL, follow_up_text = NULL, follow_up_answer = NULL, "
+            "follow_up_score = NULL, follow_up2_text = NULL, follow_up2_answer = NULL, "
+            "follow_up2_score = NULL, skipped = 0, retake_history_json = ?, "
+            "retake_count = retake_count + 1, started_at = ? WHERE id = ?",
+            (dumps(history), now, target["id"]),
+        )
+        conn.execute(
+            "UPDATE interviews SET current_index = ?, last_active_at = ? WHERE id = ?",
+            (target["idx"], now, interview_id),
+        )
+        updated = conn.execute(
+            "SELECT * FROM questions WHERE id = ?", (target["id"],)
+        ).fetchone()
+
+    analytics_service.record_event(
+        user["id"],
+        "interview_retry",
+        {"idx": target["idx"]},
+        interview_id=interview_id,
+    )
+    return {
+        "question": _public_question(updated),
+        "retake_count": retake_count + 1,
+        "retake_limit": limit,
+    }
+
+
+def _maybe_replace_for_adaptive(
+    conn, interview, question_rows, next_question, score: int
+) -> list[dict]:
+    """自适应难度：按刚得分升降下一题档位，并从同方向题库补题替换。"""
+    current = next_question["difficulty"]
+    if current not in DIFFICULTY_ORDER:
+        return []
+    position = DIFFICULTY_ORDER.index(current)
+    if score >= 80:
+        target = position + 1
+    elif score < 60:
+        target = position - 1
+    else:
+        return []
+    target = max(0, min(len(DIFFICULTY_ORDER) - 1, target))
+    new_difficulty = DIFFICULTY_ORDER[target]
+    if new_difficulty == current:
+        return []
+
+    used_ids = {
+        row["bank_id"]
+        for row in question_rows
+        if "bank_id" in row.keys() and row["bank_id"] is not None
+    }
+    domain = (interview["domain"] if "domain" in interview.keys() else None) or "it"
+    resume_row = conn.execute(
+        "SELECT parsed_json FROM resumes WHERE id = ?", (interview["resume_id"],)
+    ).fetchone()
+    parsed = (loads(resume_row["parsed_json"], {}) if resume_row else {}) or {}
+    replacement = question_bank.pick_replacement(
+        domain,
+        new_difficulty,
+        used_ids,
+        prefer_category=next_question["category"],
+        parsed=parsed,
+        user_id=interview["user_id"],
+    )
+    if replacement is None:
+        return []
+
+    conn.execute(
+        "UPDATE questions SET text = ?, category = ?, dimension = ?, difficulty = ?, "
+        "hint = ?, skill_tags = ?, bank_id = ? WHERE id = ?",
+        (
+            replacement["text"],
+            replacement["category"],
+            replacement["dimension"],
+            replacement["difficulty"],
+            replacement["hint"],
+            dumps(replacement["skill_tags"]),
+            replacement["id"],
+            next_question["id"],
+        ),
+    )
+    changes = loads(interview["difficulty_changes_json"], []) or []
+    changes.append(
+        {
+            "after_idx": next_question["idx"],
+            "from": current,
+            "to": new_difficulty,
+            "reason": int(score),
+        }
+    )
+    conn.execute(
+        "UPDATE interviews SET difficulty_changes_json = ? WHERE id = ?",
+        (dumps(changes), interview["id"]),
+    )
+    return changes
+
+
+@router.post("/{interview_id}/answers")
+def submit_answer(
+    interview_id: int, payload: AnswerRequest, user: dict = Depends(current_user)
+):
+    guarded = _sanitize_fields(
+        payload.answer, payload.follow_up_answer or "", payload.follow_up2_answer or ""
+    )
+    if guarded is None:
+        return error_response(
+            "CONTENT_BLOCKED", "作答内容包含敏感词，请修改后重试", 422
+        )
+    payload.answer, payload.follow_up_answer, payload.follow_up2_answer = guarded
+
+    answer_first_props: dict | None = None
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        if interview["status"] == "finished":
+            return error_response("INTERVIEW_FINISHED", "面试已结束，无法继续作答", 409)
+        if interview["status"] == "expired":
+            return error_response("INTERVIEW_EXPIRED", "面试已过期，无法继续作答", 409)
+
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+        if _expire_if_stale(conn, interview, question_rows):
+            return error_response("INTERVIEW_EXPIRED", "面试已过期，无法继续作答", 409)
+        _touch_active(conn, interview_id)
+        pending = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? AND follow_up_text IS NOT NULL "
+            "AND follow_up_score IS NULL ORDER BY idx DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        pending2 = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? AND follow_up2_text IS NOT NULL "
+            "AND follow_up2_score IS NULL ORDER BY idx DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+
+        current = next(
+            (
+                item for item in question_rows
+                if item["idx"] == interview["current_index"]
+            ),
+            None,
+        )
+
+        follow_up2_answer = (payload.follow_up2_answer or "").strip()
+        if pending2 is not None and (follow_up2_answer or payload.timeout):
+            timed_out = payload.timeout and len(re.sub(r"\s+", "", follow_up2_answer)) < 20
+            if timed_out:
+                follow_up2_answer = follow_up2_answer or TIMEOUT_ANSWER
+                result = {
+                    "score": 0,
+                    "strengths": [],
+                    "improvements": ["作答超时，本轮追问按 0 分计入"],
+                    "engine": "timeout",
+                }
+            else:
+                if len(re.sub(r"\s+", "", follow_up2_answer)) < 20:
+                    return error_response(
+                        "ANSWER_TOO_SHORT", "回答太简短，请补充更多细节（至少 20 字）", 422
+                    )
+                follow_up2_question = dict(pending2)
+                follow_up2_question["text"] = pending2["follow_up2_text"]
+                result = interviewer.evaluate_answer(
+                    follow_up2_question, follow_up2_answer, interview["mode"]
+                )
+            conn.execute(
+                "UPDATE questions SET follow_up2_answer = ?, follow_up2_score = ?, "
+                "engine = ? WHERE id = ?",
+                (follow_up2_answer, result["score"], result["engine"], pending2["id"]),
+            )
+            return {
+                "score": result["score"],
+                "strengths": result["strengths"],
+                "improvements": result["improvements"],
+                "follow_up": None,
+                "next_question": _public_question(current) if current else None,
+                "engine": result["engine"],
+                "follow_up2_score": result["score"],
+                "mode": "follow_up2",
+            }
+
+        follow_up_answer = (payload.follow_up_answer or "").strip()
+        if pending is not None and (follow_up_answer or payload.timeout):
+            timed_out = payload.timeout and len(re.sub(r"\s+", "", follow_up_answer)) < 20
+            if timed_out:
+                follow_up_answer = follow_up_answer or TIMEOUT_ANSWER
+                result = {
+                    "score": 0,
+                    "strengths": [],
+                    "improvements": ["作答超时，本轮追问按 0 分计入"],
+                    "engine": "timeout",
+                }
+            else:
+                if len(re.sub(r"\s+", "", follow_up_answer)) < 20:
+                    return error_response(
+                        "ANSWER_TOO_SHORT", "回答太简短，请补充更多细节（至少 20 字）", 422
+                    )
+                follow_up_question = dict(pending)
+                follow_up_question["text"] = pending["follow_up_text"]
+                result = interviewer.evaluate_answer(
+                    follow_up_question, follow_up_answer, interview["mode"]
+                )
+            # 压力模式：第一轮追问仍偏弱时追加第二轮质疑型追问（超时不再追问）。
+            follow_up2 = None
+            if (
+                not timed_out
+                and _settings_of(interview).get("dynamic_followup", True)
+                and interview["mode"] == "stress"
+                and result["score"] < 75
+                and not pending["follow_up2_text"]
+            ):
+                follow_up2 = interviewer.build_second_follow_up(
+                    dict(pending), follow_up_answer
+                )
+            conn.execute(
+                "UPDATE questions SET follow_up_answer = ?, follow_up_score = ?, "
+                "follow_up2_text = ?, engine = ? WHERE id = ?",
+                (
+                    follow_up_answer,
+                    result["score"],
+                    follow_up2["text"] if follow_up2 else None,
+                    result["engine"],
+                    pending["id"],
+                ),
+            )
+            return {
+                "score": result["score"],
+                "strengths": result["strengths"],
+                "improvements": result["improvements"],
+                "follow_up": None,
+                "follow_up2": follow_up2,
+                "next_question": _public_question(current) if current else None,
+                "engine": result["engine"],
+                "follow_up_score": result["score"],
+                "mode": "follow_up",
+            }
+
+        answer = (payload.answer or "").strip()
+        current = next(
+            (item for item in question_rows if item["idx"] == interview["current_index"]), None
+        )
+        if current is None:
+            return error_response(
+                "INTERVIEW_FINISHED", "所有题目已答完，请结束面试", 409
+            )
+
+        timed_out = payload.timeout and len(re.sub(r"\s+", "", answer)) < 20
+        if timed_out:
+            answer = answer or TIMEOUT_ANSWER
+            result = {
+                "score": 0,
+                "strengths": [],
+                "improvements": ["作答超时，本题按 0 分计入"],
+                "follow_up": None,
+                "engine": "timeout",
+            }
+        else:
+            if len(re.sub(r"\s+", "", answer)) < 20:
+                return error_response(
+                    "ANSWER_TOO_SHORT", "回答太简短，请补充更多细节（至少 20 字）", 422
+                )
+            question = dict(current)
+            question["skill_tags"] = loads(current["skill_tags"], []) or []
+            result = interviewer.evaluate_answer(question, answer, interview["mode"])
+
+        # 关闭「动态追问」后不再生成新追问，已生成的旧追问仍可作答。
+        if not _settings_of(interview).get("dynamic_followup", True):
+            result["follow_up"] = None
+
+        feedback = {
+            "strengths": result["strengths"],
+            "improvements": result["improvements"],
+        }
+        answered_before = any(
+            item["answer_score"] is not None for item in question_rows
+        )
+        conn.execute(
+            "UPDATE questions SET answer_text = ?, answer_score = ?, feedback_json = ?, "
+            "follow_up_text = ?, engine = ? WHERE id = ?",
+            (
+                answer,
+                result["score"],
+                dumps(feedback),
+                result["follow_up"]["text"] if result["follow_up"] else None,
+                result["engine"],
+                current["id"],
+            ),
+        )
+        if not answered_before:
+            latency_ms = None
+            if current["started_at"]:
+                try:
+                    latency_ms = int(
+                        (
+                            datetime.now()
+                            - datetime.fromisoformat(current["started_at"])
+                        ).total_seconds()
+                        * 1000
+                    )
+                except (TypeError, ValueError):
+                    latency_ms = None
+            answer_first_props = (
+                {"latency_ms": latency_ms} if latency_ms is not None else {}
+            )
+        next_index = interview["current_index"] + 1
+        conn.execute(
+            "UPDATE interviews SET current_index = ? WHERE id = ?",
+            (next_index, interview_id),
+        )
+        next_question = next(
+            (item for item in question_rows if item["idx"] == next_index), None
+        )
+        # 自适应难度：按刚得分升降下一题档位并补题替换。
+        difficulty_changes: list[dict] = []
+        if (
+            interview["difficulty"] == "adaptive"
+            and next_question is not None
+            and next_question["answer_score"] is None
+        ):
+            difficulty_changes = _maybe_replace_for_adaptive(
+                conn, interview, question_rows, next_question, result["score"]
+            )
+            if difficulty_changes:
+                next_question = conn.execute(
+                    "SELECT * FROM questions WHERE id = ?", (next_question["id"],)
+                ).fetchone()
+        # 进入下一题时立即开始计时，刷新或重进会话都能据此恢复倒计时。
+        if next_question is not None:
+            conn.execute(
+                "UPDATE questions SET started_at = ? WHERE id = ?",
+                (_now(), next_question["id"]),
+            )
+            next_question = conn.execute(
+                "SELECT * FROM questions WHERE id = ?", (next_question["id"],)
+            ).fetchone()
+
+    if answer_first_props is not None:
+        analytics_service.record_event(
+            user["id"],
+            "answer_first",
+            answer_first_props,
+            interview_id=interview_id,
+        )
+
+    return {
+        "score": result["score"],
+        "strengths": result["strengths"],
+        "improvements": result["improvements"],
+        "follow_up": result["follow_up"],
+        "next_question": _public_question(next_question) if next_question else None,
+        "difficulty_changes": difficulty_changes,
+        "engine": result["engine"],
+    }
+
+
+def _sanitize_env_events(events) -> list[dict]:
+    """校验环境事件：类型白名单、at_seconds 必须为数字，最多保留 50 条。"""
+    sanitized: list[dict] = []
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        at_seconds = event.get("at_seconds")
+        if event_type not in ENV_EVENT_TYPES:
+            continue
+        if isinstance(at_seconds, bool) or not isinstance(at_seconds, (int, float)):
+            continue
+        sanitized.append({"type": event_type, "at_seconds": at_seconds})
+        if len(sanitized) >= ENV_EVENT_MAX_COUNT:
+            break
+    return sanitized
+
+
+def _ensure_training_plans(
+    conn, interview_id: int, extra: dict, user_id: int | None
+) -> None:
+    """按薄弱知识点 Top3 生成 7 天训练计划；该面试已有计划则跳过。"""
+    existing = conn.execute(
+        "SELECT 1 FROM training_plans WHERE interview_id = ? LIMIT 1", (interview_id,)
+    ).fetchone()
+    if existing:
+        return
+    points = [
+        item for item in (extra.get("knowledge_points") or [])
+        if int(item.get("count") or 0) > 0 and (item.get("name") or "").strip()
+    ]
+    points.sort(
+        key=lambda item: (item.get("score", 0), -item.get("count", 0), item.get("name", ""))
+    )
+    created_at = _now()
+    for point in points[:3]:
+        name = point["name"].strip()
+        for day in range(1, 8):
+            conn.execute(
+                "INSERT INTO training_plans (user_id, interview_id, knowledge_point, "
+                "day_index, task_text, status, done_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, NULL, ?)",
+                (
+                    user_id,
+                    interview_id,
+                    name,
+                    day,
+                    TRAINING_TASK_TEMPLATES[day - 1].format(day=day, kp=name),
+                    created_at,
+                ),
+            )
+
+
+@router.post("/{interview_id}/finish")
+def finish_interview(
+    interview_id: int,
+    payload: FinishRequest | None = None,
+    user: dict = Depends(current_user),
+):
+    """结束面试并异步生成报告：立即返回 generating，前端轮询 report/status。"""
+    created_new = False
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+        existing = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if existing:
+            status = existing["status"] if "status" in existing.keys() else "ready"
+            if status == "ready":
+                return _decorate_report(conn, existing, interview, question_rows)
+            if status == "generating":
+                return {"status": "generating", "interview_id": interview_id}
+            # failed：允许重新触发生成。
+            conn.execute(
+                "UPDATE reports SET status = 'generating' WHERE id = ?",
+                (existing["id"],),
+            )
+            report_id = existing["id"]
+        else:
+            env_events = _sanitize_env_events(payload.env_events if payload else None)
+            conn.execute(
+                "UPDATE interviews SET env_events_json = ? WHERE id = ?",
+                (dumps(env_events), interview_id),
+            )
+            interview = conn.execute(
+                "SELECT * FROM interviews WHERE id = ?", (interview_id,)
+            ).fetchone()
+            cursor = conn.execute(
+                "INSERT INTO reports (interview_id, total_score, dimension_scores_json, "
+                "strengths_json, weaknesses_json, suggestions_json, hire_verdict, "
+                "engine, created_at, version, is_current, extra_json, status) "
+                "VALUES (?, 0, '{}', '[]', '[]', '[]', '', '', ?, 1, 1, '{}', "
+                "'generating')",
+                (interview_id, _now()),
+            )
+            report_id = int(cursor.lastrowid)
+            created_new = True
+        finished_at = _now()
+        conn.execute(
+            "UPDATE interviews SET status = 'finished', finished_at = ? WHERE id = ?",
+            (finished_at, interview_id),
+        )
+
+    # 占位行事务已提交，后台线程可安全读取。
+    report_worker.start_report_generation(interview_id, report_id, user["id"])
+    if created_new:
+        analytics_service.record_event(
+            user["id"],
+            "interview_finished",
+            {"job_title": interview["job_title"]},
+            interview_id=interview_id,
+        )
+    return {"status": "generating", "interview_id": interview_id}
+
+
+@router.get("/{interview_id}/report/status")
+def report_status(interview_id: int, user: dict = Depends(current_user)):
+    """报告生成进度：状态以 reports.status 为准，进度取自 worker 内存字典。"""
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT id FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        row = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if not row:
+            return error_response("NOT_FOUND", "报告尚未生成，请先结束面试", 404)
+        status = row["status"] if "status" in row.keys() else "ready"
+
+    if status == "generating":
+        progress = report_worker.get_progress(interview_id) or {
+            "progress": 0,
+            "estimated_seconds": report_worker.ESTIMATED_SECONDS,
+        }
+        return {
+            "status": "generating",
+            "progress": progress["progress"],
+            "estimated_seconds": progress["estimated_seconds"],
+        }
+    if status == "ready":
+        return {"status": "ready", "progress": 100, "estimated_seconds": 0}
+    return {"status": status, "progress": None, "estimated_seconds": None}
+
+
+@router.get("/{interview_id}/report.pdf")
+def get_report_pdf(interview_id: int, user: dict = Depends(current_user)):
+    try:
+        from ..services.report_pdf import build_report_pdf
+    except ImportError:
+        return error_response(
+            "PDF_UNAVAILABLE", "PDF 组件未安装，请安装 reportlab 后重试", 501
+        )
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        report = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if not report:
+            return error_response("NOT_FOUND", "报告尚未生成，请先结束面试", 404)
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+            (interview_id,),
+        ).fetchall()
+        report_data = _report_dict(
+            report,
+            _answered_count(question_rows),
+            interview["question_total"],
+            interview=interview,
+            conn=conn,
+        )
+
+    report_data["created_at"] = report["created_at"]
+    questions = [_question_dict(item) for item in question_rows]
+    pdf_bytes = build_report_pdf(dict(interview), report_data, questions)
+    analytics_service.record_event(
+        user["id"],
+        "report_exported",
+        {"format": "pdf"},
+        interview_id=interview_id,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="interview_{interview_id}_report.pdf"'
+        },
+    )
+
+
+@router.get("/{interview_id}/report")
+def get_report(interview_id: int, user: dict = Depends(current_user)):
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        row = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if not row:
+            return error_response("NOT_FOUND", "报告尚未生成，请先结束面试", 404)
+        status = row["status"] if "status" in row.keys() else "ready"
+        if status != "ready":
+            return {"status": status, "interview_id": interview_id}
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+            (interview_id,),
+        ).fetchall()
+        payload = _decorate_report(conn, row, interview, question_rows)
+
+    analytics_service.record_event(
+        user["id"], "report_viewed", {}, interview_id=interview_id
+    )
+    return payload
+
+
+@router.post("/{interview_id}/report/regenerate")
+def regenerate_report(interview_id: int, user: dict = Depends(current_user)):
+    """重新生成报告：同一面试 7 天内限 1 次，保留旧版本可追溯。"""
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        current = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if not current:
+            return error_response("NOT_FOUND", "报告尚未生成，请先结束面试", 404)
+
+        versions = conn.execute(
+            "SELECT version FROM reports WHERE interview_id = ?", (interview_id,)
+        ).fetchall()
+        if any(int(item["version"] or 1) > 1 for item in versions):
+            return error_response("REPORT_REGENERATED", "该报告已重新生成过一次", 409)
+        try:
+            age_days = (
+                datetime.now() - datetime.fromisoformat(current["created_at"])
+            ).days
+        except (TypeError, ValueError):
+            age_days = 999
+        if age_days > 7:
+            return error_response("REPORT_EXPIRED", "报告超过 7 天，无法重新生成", 409)
+
+        question_rows = conn.execute(
+            "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
+        ).fetchall()
+        questions = [_question_dict(item) for item in question_rows]
+        report = interviewer.build_report(dict(interview), questions)
+        extra = _report_extra(conn, interview, questions, report["dimension_scores"])
+        report["extra"].update(extra)
+        wrong_book.upsert_from_questions(
+            conn, interview["user_id"], interview_id, questions
+        )
+        created_at = _now()
+        conn.execute("UPDATE reports SET is_current = 0 WHERE interview_id = ?", (interview_id,))
+        next_version = max(int(item["version"] or 1) for item in versions) + 1
+        conn.execute(
+            "INSERT INTO reports (interview_id, total_score, dimension_scores_json, "
+            "strengths_json, weaknesses_json, suggestions_json, hire_verdict, engine, "
+            "created_at, version, is_current, extra_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            (
+                interview_id,
+                report["total_score"],
+                dumps(report["dimension_scores"]),
+                dumps(report["strengths"]),
+                dumps(report["weaknesses"]),
+                dumps(report["suggestions"]),
+                report["hire_verdict"],
+                report["engine"],
+                created_at,
+                next_version,
+                dumps(report["extra"]),
+            ),
+        )
+        saved = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        return _decorate_report(conn, saved, interview, question_rows)
+
+
+FEEDBACK_RATINGS = {"accurate", "partly", "inaccurate"}
+FEEDBACK_CATEGORIES = {
+    "score_high",
+    "score_low",
+    "suggestion_vague",
+    "question_irrelevant",
+    "other",
+}
+
+
+@router.post("/{interview_id}/report/feedback")
+def submit_report_feedback(
+    interview_id: int, payload: FeedbackRequest, user: dict = Depends(current_user)
+):
+    if payload.rating not in FEEDBACK_RATINGS:
+        return error_response("INVALID_ARGUMENT", "rating 仅支持 accurate / partly / inaccurate", 422)
+    if payload.satisfaction is not None and not 1 <= payload.satisfaction <= 5:
+        return error_response("INVALID_ARGUMENT", "satisfaction 需在 1–5 之间", 422)
+    categories = [item for item in payload.categories if item in FEEDBACK_CATEGORIES]
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT id FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        report = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if not report:
+            return error_response("NOT_FOUND", "报告尚未生成，请先结束面试", 404)
+        created_at = _now()
+        cursor = conn.execute(
+            "INSERT INTO report_feedback (interview_id, report_id, rating, "
+            "categories_json, message, satisfaction, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                interview_id,
+                report["id"],
+                payload.rating,
+                dumps(categories),
+                (payload.message or "").strip()[:500],
+                payload.satisfaction,
+                created_at,
+            ),
+        )
+    return {
+        "id": cursor.lastrowid,
+        "rating": payload.rating,
+        "categories": categories,
+        "message": (payload.message or "").strip()[:500],
+        "satisfaction": payload.satisfaction,
+        "created_at": created_at,
+    }
+
+
+@router.post("/{interview_id}/share")
+def create_share(interview_id: int, user: dict = Depends(current_user)):
+    """生成报告分享链接：仅已结束/已过期且有报告；有效未撤销链接幂等复用。"""
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        if interview["status"] not in ("finished", "expired"):
+            return error_response(
+                "INTERVIEW_NOT_FINISHED", "面试尚未结束，暂不能分享报告", 409
+            )
+        report = conn.execute(
+            "SELECT * FROM reports WHERE interview_id = ? AND is_current = 1 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if not report:
+            return error_response("NOT_FOUND", "报告尚未生成，无法分享", 404)
+
+        now = datetime.now()
+        existing = conn.execute(
+            "SELECT * FROM shares WHERE interview_id = ? AND revoked = 0 "
+            "ORDER BY id DESC LIMIT 1",
+            (interview_id,),
+        ).fetchone()
+        if existing:
+            expires_at = _parse_ts(existing["expires_at"])
+            if expires_at is not None and expires_at > now:
+                return {
+                    "token": existing["token"],
+                    "url": f"#/share/{existing['token']}",
+                    "expires_at": existing["expires_at"],
+                    "reused": True,
+                }
+
+        token = secrets.token_urlsafe(16)
+        expires_at = (now + timedelta(days=SHARE_TTL_DAYS)).isoformat(timespec="seconds")
+        conn.execute(
+            "INSERT INTO shares (interview_id, token, created_at, expires_at, revoked) "
+            "VALUES (?, ?, ?, ?, 0)",
+            (interview_id, token, _now(), expires_at),
+        )
+        return {
+            "token": token,
+            "url": f"#/share/{token}",
+            "expires_at": expires_at,
+            "reused": False,
+        }
+
+
+@router.delete("/{interview_id}/share")
+def revoke_share(interview_id: int, user: dict = Depends(current_user)):
+    """撤销该面试全部有效分享链接。"""
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT id FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        cursor = conn.execute(
+            "UPDATE shares SET revoked = 1 WHERE interview_id = ? AND revoked = 0",
+            (interview_id,),
+        )
+    return {"revoked": cursor.rowcount}
+
+
+@router.delete("")
+def delete_all_interviews(user: dict = Depends(current_user)):
+    """清空当前用户的全部面试记录，保留简历等数据。"""
+    with db_session() as conn:
+        interview_ids = [
+            int(row["id"])
+            for row in conn.execute(
+                "SELECT id FROM interviews WHERE user_id = ?", (user["id"],)
+            ).fetchall()
+        ]
+        count = len(interview_ids)
+        purge_interviews(conn, interview_ids)
+        # 兜底：面试行已不在、只剩录像的行也要连文件一起清掉。
+        purge_recordings(conn, "user_id = ?", (user["id"],))
+    return {"deleted": count}
+
+
+@router.delete("/{interview_id}")
+def delete_interview(interview_id: int, user: dict = Depends(current_user)):
+    with db_session() as conn:
+        interview = conn.execute(
+            "SELECT id FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not interview:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        purge_interviews(conn, [interview_id])
+    write_audit(user["id"], "interview_delete", "interview", interview_id, {})
+    return Response(status_code=204)

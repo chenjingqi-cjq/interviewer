@@ -1,0 +1,83 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { useRoute } from "vue-router";
+import AppHeader from "@/components/AppHeader.vue";
+import AppFooter from "@/components/AppFooter.vue";
+import BackToTop from "@/components/BackToTop.vue";
+import ConsentModal from "@/components/ConsentModal.vue";
+import LegalGate from "@/components/LegalGate.vue";
+import { useAuthStore } from "@/stores/auth.js";
+import { useUiStore } from "@/stores/ui.js";
+
+const route = useRoute();
+const auth = useAuthStore();
+const ui = useUiStore();
+const isExamMode = computed(() => route.meta.examMode === true);
+// 登录页为独立版式，不展示顶部导航。
+const showHeader = computed(() => !isExamMode.value && route.name !== "login");
+
+// 协议门禁：与原生版一致，业务页在未同意时整页替换为确认卡片，
+// 公开页（登录 / 分享 / 法律文件）不受影响。
+const showLegalGate = computed(
+  () =>
+    auth.isLoggedIn &&
+    route.meta.public !== true &&
+    auth.legal !== null &&
+    auth.legal.accepted === false,
+);
+
+async function bootstrap() {
+  ui.initDisplay();
+  if (auth.isLoggedIn) {
+    auth.refreshMe().catch(() => {
+      // 令牌失效时由请求层统一跳转登录页。
+    });
+  }
+  await ui.syncRecordingsRetention();
+}
+
+function onLegalRequired() {
+  // 业务接口被后端以 TERMS_REQUIRED 拦截（legal 缓存或服务端降级放行时兜底）：
+  // 重置协议状态，路由守卫与门禁卡片会重新确认。
+  auth.resetLegal();
+  auth.ensureLegalAccepted().catch(() => {});
+}
+
+onMounted(() => {
+  bootstrap();
+  window.addEventListener("legal-consent-required", onLegalRequired);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("legal-consent-required", onLegalRequired);
+});
+
+watch(
+  () => [auth.isLoggedIn, route.fullPath],
+  () => {
+    ui.refreshUnreadCount(auth.isLoggedIn);
+  },
+  { immediate: true },
+);
+</script>
+
+<template>
+  <div class="app-shell" :class="{ 'exam-mode': isExamMode }">
+    <AppHeader v-if="showHeader" :compact="showLegalGate" />
+
+    <main id="app-main" class="container app-main" aria-live="polite">
+      <LegalGate v-if="showLegalGate" />
+      <RouterView v-else />
+    </main>
+
+    <ConsentModal />
+    <BackToTop v-if="!isExamMode" />
+    <AppFooter v-if="!isExamMode && !auth.hasAdminAccess" />
+  </div>
+</template>
+
+<style scoped>
+.app-shell.exam-mode #app-main {
+  max-width: none;
+}
+</style>
