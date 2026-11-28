@@ -9,6 +9,7 @@
 - [x] 加入 `LICENSE-COMMERCIAL.md`、`NOTICE`
 - [x] 加入 `OPEN-CORE.md`，明确核心/企业版边界
 - [x] 加入 `CLA.md`，外部贡献先签 CLA
+- [x] 明确当前是个人项目：作者自己的代码不需要 CLA；仅未来外部贡献需要
 - [x] 加入 `TRADEMARK.md`，明确代码许可不授予品牌
 - [x] 加入 `THIRD_PARTY_NOTICES.md`，保留 Nayuki QR 的 MIT 声明
 - [ ] 填写 `NOTICE`、`LICENSE-COMMERCIAL.md` 中的版权方/商业联系
