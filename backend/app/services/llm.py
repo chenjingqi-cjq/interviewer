@@ -1,0 +1,212 @@
+"""OpenAI 兼容 LLM 适配层；任何失败统一抛 LLMFallback 交由规则引擎降级。"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import socket
+import time
+import urllib.error
+import urllib.request
+
+from . import ai_log
+
+logger = logging.getLogger("app.llm")
+
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_TIMEOUT = 30.0
+
+
+class LLMFallback(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def api_key() -> str:
+    return (os.getenv("LLM_API_KEY") or "").strip()
+
+
+def base_url() -> str:
+    return (os.getenv("LLM_BASE_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+
+
+def model_name() -> str:
+    return (os.getenv("LLM_MODEL") or DEFAULT_MODEL).strip()
+
+
+def timeout_seconds() -> float:
+    try:
+        value = float(os.getenv("LLM_TIMEOUT_SECONDS") or DEFAULT_TIMEOUT)
+        return value if value > 0 else DEFAULT_TIMEOUT
+    except ValueError:
+        return DEFAULT_TIMEOUT
+
+
+def demo_mode() -> bool:
+    """演示模式开关：DEMO_MODE 为 1/true/yes 时强制走规则引擎，无外网也能完成面试与报告。"""
+    return (os.getenv("DEMO_MODE") or "").strip().lower() in {"1", "true", "yes"}
+
+
+def is_enabled() -> bool:
+    # 演示模式下一律视为未启用 LLM，由规则引擎兜底。
+    if demo_mode():
+        return False
+    return bool(api_key())
+
+
+def engine_name() -> str:
+    return "llm" if is_enabled() else "fallback"
+
+
+def log_fallback(stage: str, reason: str) -> None:
+    logger.warning("llm_fallback stage=%s reason=%s", stage, reason)
+
+
+def _extract_json(content: str) -> dict:
+    text = content.strip()
+    if text.startswith("```"):
+        # 去掉常见的 markdown 代码围栏
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text[4:]
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise LLMFallback("invalid_json")
+    try:
+        data = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        raise LLMFallback("invalid_json")
+    if not isinstance(data, dict):
+        raise LLMFallback("invalid_json")
+    return data
+
+
+# 调用方 stage 到审计 scene 的映射；未命中时沿用 stage 原值。
+_STAGE_TO_SCENE = {
+    "answer_scoring": "scoring",
+    "question_generation": "question",
+    "report_summary": "report",
+    "screening": "screening",
+    "blueprint": "blueprint",
+    "followup": "followup",
+    "diagnosis": "diagnosis",
+}
+
+
+def _scene_of(stage: str) -> str:
+    return _STAGE_TO_SCENE.get(stage, stage or "unknown")
+
+
+def complete_json(
+    system: str,
+    user: str,
+    schema_hint: str,
+    stage: str = "llm",
+    prompt_version: str = "",
+    interview_id: int | None = None,
+) -> dict:
+    """调用 chat/completions 并解析为 JSON 对象；失败抛 LLMFallback。
+
+    统一埋点：每次进入（含降级规则引擎）写一条 ai_call_logs，
+    输入/输出摘要截断 200 字符，日志失败不影响主流程。
+    """
+    scene = _scene_of(stage)
+    key = api_key()
+    if not key:
+        ai_log.log_ai_call(
+            scene,
+            model="fallback",
+            prompt_version=prompt_version,
+            input_summary=user,
+            output_summary="rule_engine",
+            status="success",
+            interview_id=interview_id,
+        )
+        raise LLMFallback("missing_LLM_API_KEY")
+
+    payload = {
+        "model": model_name(),
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": system},
+            {
+                "role": "user",
+                "content": f"{user}\n\n请严格输出 JSON，结构要求：{schema_hint}\n不要输出 JSON 以外的任何内容。",
+            },
+        ],
+    }
+    request = urllib.request.Request(
+        f"{base_url()}/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}",
+        },
+        method="POST",
+    )
+    started = time.perf_counter()
+
+    def _latency() -> int:
+        return int((time.perf_counter() - started) * 1000)
+
+    def _failed(reason: str) -> LLMFallback:
+        ai_log.log_ai_call(
+            scene,
+            model=model_name(),
+            prompt_version=prompt_version,
+            input_summary=user,
+            output_summary=reason,
+            latency_ms=_latency(),
+            status="failed",
+            interview_id=interview_id,
+        )
+        return LLMFallback(reason)
+
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_seconds()) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raise _failed(f"http_{exc.code}")
+    except (socket.timeout, TimeoutError):
+        raise _failed("timeout")
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, (socket.timeout, TimeoutError)):
+            raise _failed("timeout")
+        raise _failed("network_error")
+    except Exception:
+        raise _failed("request_failed")
+
+    try:
+        data = json.loads(raw)
+        content = data["choices"][0]["message"]["content"]
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+        raise _failed("invalid_response")
+
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "") if isinstance(part, dict) else str(part) for part in content
+        )
+    if not isinstance(content, str) or not content.strip():
+        raise _failed("empty_content")
+
+    usage = data.get("usage") if isinstance(data, dict) else None
+    tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+    if isinstance(tokens, bool) or not isinstance(tokens, int):
+        tokens = None
+    ai_log.log_ai_call(
+        scene,
+        model=model_name(),
+        prompt_version=prompt_version,
+        input_summary=user,
+        output_summary=content,
+        latency_ms=_latency(),
+        tokens=tokens,
+        status="success",
+        interview_id=interview_id,
+    )
+    return _extract_json(content)

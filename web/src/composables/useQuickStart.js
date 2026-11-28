@@ -1,0 +1,95 @@
+/**
+ * 极速体验（3 题 / 约 3 分钟 / 纯文字作答）的统一启动逻辑。
+ *
+ * 首页 Hero 与 /prepare?quick=1 共用同一份实现：未登录时先创建一次性游客会话，
+ * 再用内置示例简历发起面试，全程不需要上传文件、摄像头或麦克风。
+ */
+import { ref } from "vue";
+import { createInterview, loginAsGuest, uploadResume } from "@/api/index.js";
+import { track } from "@/utils/track.js";
+import { useAuthStore } from "@/stores/auth.js";
+
+export const QUICK_JOBS = ["后端开发工程师", "产品经理"];
+
+/** 极速体验用的内置简历文本，按岗位给出足够撑起追问的关键词。 */
+export function quickResumeText(jobTitle) {
+  if (jobTitle === "产品经理") {
+    return [
+      "姓名：极速体验用户",
+      `求职意向：${jobTitle}`,
+      "技能：需求分析与用户调研，能从访谈中提炼真实痛点",
+      "技能：熟练撰写 PRD 与流程图，推动设计、研发按期交付",
+      "项目：主导某工具类产品 0-1 上线，活跃用户 3 个月增长 40%",
+      "技能：数据驱动迭代，能看懂埋点与漏斗并定位流失环节",
+    ].join("\n");
+  }
+  return [
+    "姓名：极速体验用户",
+    `求职意向：${jobTitle}`,
+    "技能：熟练使用 Java 与 Spring Boot，具备微服务拆分与接口设计经验",
+    "技能：熟悉 MySQL 索引优化与 Redis 缓存，能定位慢查询瓶颈",
+    "项目：负责订单系统重构，接口平均响应从 320ms 降到 90ms",
+    "技能：了解消息队列与分布式一致性，能处理高并发场景",
+  ].join("\n");
+}
+
+export function useQuickStart() {
+  const auth = useAuthStore();
+  const busy = ref(false);
+  const error = ref("");
+
+  /**
+   * 发起一场极速面试。
+   * @param {string} jobTitle 岗位名称
+   * @param {{ source?: string }} options 埋点来源
+   * @returns {Promise<object|null>} 成功返回创建结果，失败返回 null 并写入 error
+   */
+  async function startQuick(jobTitle, { source = "quick" } = {}) {
+    if (busy.value) return null;
+    busy.value = true;
+    error.value = "";
+    try {
+      if (!auth.isLoggedIn) {
+        const guest = await loginAsGuest({ agree_terms: true });
+        if (!guest || !guest.token) throw new Error("游客会话创建失败，请稍后重试");
+        auth.setSession(guest.token, guest.user || null);
+      }
+      const file = new File([quickResumeText(jobTitle)], "quick-start.txt", { type: "text/plain" });
+      const form = new FormData();
+      form.append("file", file);
+      form.append("job_title", jobTitle);
+      form.append("jd_text", "");
+      const resume = await uploadResume(form);
+      const created = await createInterview({
+        resume_id: resume.id,
+        job_title: jobTitle,
+        jd_text: "",
+        mode: "quick",
+        difficulty: "adaptive",
+        question_count: 3,
+        duration_minutes: 10,
+        settings: {
+          voice: "female_warm",
+          rate: 1,
+          subtitles: true,
+          dynamic_followup: false,
+          video_recording: false,
+          strict_timing: false,
+          prep_seconds: 15,
+          answer_seconds: 120,
+          followup_seconds: 60,
+        },
+        confirm_notice: true,
+      });
+      track("quick_start", { source });
+      return created;
+    } catch (err) {
+      error.value = (err && err.message) || "启动失败，请稍后重试";
+      return null;
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  return { jobs: QUICK_JOBS, busy, error, startQuick };
+}

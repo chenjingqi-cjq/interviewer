@@ -1,0 +1,62 @@
+# ---- secrets ----
+.env
+.env.*
+!.env.example
+!**/.env.example
+certs/
+**/*.pem
+**/*.key
+
+# ---- runtime data / recordings / backups ----
+backend/data/
+backend/recordings/
+data/
+*.sql.bak
+
+# ---- python ----
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+backend/.venv/
+
+# ---- node / frontend build ----
+node_modules/
+web/dist/
+frontend/dist/
+miniprogram/node_modules/
+coverage/
+.nyc_output/
+
+# ---- logs / temp ----
+*.log
+*.tmp
+*.bak
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- generated quality report (keep golden_set.json) ----
+backend/eval/last_report*.json
+
+# ---- binaries / deliverables (use Git LFS or release assets if needed) ----
+deliverables/
+AI求职面试官-*.pdf
+AI求职面试官-*.docx
+AI求职面试官-*.mp4
+*.mp4
+*.pptx
+*.pdf
+*.zip
+*.7z
+*.rar
+
+# ---- IDE / screenshots ----
+.trae/
+.screenshots/
+.idea/
+.vscode/
+project.private.config.json

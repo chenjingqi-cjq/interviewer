@@ -1,0 +1,25 @@
+{
+  "name": "AI 求职面试官",
+  "short_name": "AI 求职面试官",
+  "description": "简历筛选、模拟面试与复盘报告",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F5F0E4",
+  "theme_color": "#F4512C",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

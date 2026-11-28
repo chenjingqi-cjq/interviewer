@@ -1,0 +1,37 @@
+# 版本控制
+.git
+.gitignore
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.venv
+venv
+
+# 环境变量（docker-compose 通过 env_file 读取 backend/.env，不打进镜像）
+.env
+backend/.env
+
+# 数据与证书（运行时挂载，不进镜像）
+data/
+backend/data/
+certs/
+
+# Node 构建依赖与本地产物（镜像内重新 npm ci / build）
+node_modules
+web/node_modules
+web/dist
+
+# IDE / Agent
+.trae/
+.vscode/
+.idea/
+
+# 归档
+archive/
+
+# 小程序（不进 Web 镜像）
+miniprogram/

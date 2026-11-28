@@ -1,0 +1,162 @@
+"""报告异步生成 worker：后台线程构建报告并维护内存进度。"""
+
+from __future__ import annotations
+
+import logging
+import threading
+
+from ..db import db_session, dumps
+from . import content_guard, interviewer, wrong_book
+
+logger = logging.getLogger("app.services.report_worker")
+
+# 内存进度：{interview_id: {"progress": 0-100, "estimated_seconds": N|None}}。
+# 进程重启后进度丢失，status 接口回退读 reports.status，不影响正确性。
+_PROGRESS: dict[int, dict] = {}
+_PROGRESS_LOCK = threading.Lock()
+
+# 经验值：LLM 引擎下单次报告生成约 15 秒，fallback 引擎远快于此。
+ESTIMATED_SECONDS = 15
+
+
+def get_progress(interview_id: int) -> dict | None:
+    with _PROGRESS_LOCK:
+        entry = _PROGRESS.get(interview_id)
+        return dict(entry) if entry is not None else None
+
+
+def _set_progress(interview_id: int, progress: int, estimated_seconds) -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS[interview_id] = {
+            "progress": progress,
+            "estimated_seconds": estimated_seconds,
+        }
+
+
+def _clear_progress(interview_id: int) -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS.pop(interview_id, None)
+
+
+def _build_report_content(conn, interview, question_rows) -> dict:
+    """复用 interviews 模块的报告构建逻辑（含 fallback 引擎路径）。
+
+    懒加载避免与 api.interviews 的循环导入；训练计划按知识点 Top3 生成，
+    与同步路径保持一致。
+    """
+    from ..api import interviews as interviews_api
+
+    questions = [interviews_api._question_dict(item) for item in question_rows]
+    report = interviewer.build_report(dict(interview), questions)
+    extra = interviews_api._report_extra(
+        conn, interview, questions, report["dimension_scores"]
+    )
+    report["extra"].update(extra)
+    interviews_api._ensure_training_plans(
+        conn,
+        interview["id"],
+        report["extra"],
+        interview["user_id"] if "user_id" in interview.keys() else None,
+    )
+    wrong_book.upsert_from_questions(
+        conn,
+        interview["user_id"] if "user_id" in interview.keys() else None,
+        interview["id"],
+        questions,
+    )
+    return report
+
+
+def _notify_once(conn, user_id: int, interview_id: int, job_title: str) -> None:
+    """「报告已生成」通知只写一次：按用户 + 链接判重。"""
+    from ..api.notifications import notify
+
+    exists = conn.execute(
+        "SELECT 1 FROM notifications WHERE user_id = ? AND type = 'report_ready' "
+        "AND link = ? LIMIT 1",
+        (user_id, f"#/report/{interview_id}"),
+    ).fetchone()
+    if exists:
+        return
+    notify(
+        user_id,
+        "report_ready",
+        "面试报告已生成",
+        f"「{job_title or '本次面试'}」的报告已生成，点击查看得分与改进建议。",
+        f"#/report/{interview_id}",
+        conn=conn,
+    )
+
+
+def _run(interview_id: int, report_id: int, user_id: int | None) -> None:
+    try:
+        _set_progress(interview_id, 10, ESTIMATED_SECONDS)
+        with db_session() as conn:
+            interview = conn.execute(
+                "SELECT * FROM interviews WHERE id = ?", (interview_id,)
+            ).fetchone()
+            question_rows = conn.execute(
+                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+                (interview_id,),
+            ).fetchall()
+            if interview is None:
+                raise RuntimeError(f"interview {interview_id} not found")
+            _set_progress(interview_id, 30, ESTIMATED_SECONDS // 2)
+            report = _build_report_content(conn, interview, question_rows)
+            _set_progress(interview_id, 85, 2)
+            conn.execute(
+                "UPDATE reports SET total_score = ?, dimension_scores_json = ?, "
+                "strengths_json = ?, weaknesses_json = ?, suggestions_json = ?, "
+                "hire_verdict = ?, engine = ?, extra_json = ?, status = 'ready' "
+                "WHERE id = ?",
+                (
+                    report["total_score"],
+                    dumps(report["dimension_scores"]),
+                    dumps(report["strengths"]),
+                    dumps(report["weaknesses"]),
+                    dumps(report["suggestions"]),
+                    report["hire_verdict"],
+                    report["engine"],
+                    dumps(report["extra"]),
+                    report_id,
+                ),
+            )
+            if user_id is not None:
+                _notify_once(
+                    conn, user_id, interview_id, interview["job_title"] or ""
+                )
+            # 报告落库即检查敏感词，命中则进入待审队列（避免事后全量扫描）。
+            content_guard.enqueue_report_moderation(
+                conn,
+                report_id,
+                interview_id,
+                f"{dumps(report['suggestions'])} {dumps(report['extra'])}",
+            )
+        _set_progress(interview_id, 100, 0)
+    except Exception:
+        logger.exception("report_generation_failed interview=%s", interview_id)
+        try:
+            with db_session() as conn:
+                conn.execute(
+                    "UPDATE reports SET status = 'failed' WHERE id = ?", (report_id,)
+                )
+        except Exception:
+            logger.exception(
+                "report_generation_mark_failed interview=%s", interview_id
+            )
+    finally:
+        _clear_progress(interview_id)
+
+
+def start_report_generation(
+    interview_id: int, report_id: int, user_id: int | None
+) -> None:
+    """启动后台线程生成报告；调用方需先提交占位行事务，保证线程内可见。"""
+    _set_progress(interview_id, 0, ESTIMATED_SECONDS)
+    thread = threading.Thread(
+        target=_run,
+        args=(interview_id, report_id, user_id),
+        daemon=True,
+        name=f"report-worker-{interview_id}",
+    )
+    thread.start()

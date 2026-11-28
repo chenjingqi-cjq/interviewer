@@ -1,0 +1,68 @@
+<view class="container">
+  <view class="hero">
+    <view class="hero-top">
+      <view class="hero-text">
+        <view class="hero-greet">{{greeting}}</view>
+        <view class="hero-sub">{{isGuest ? '游客体验中，登录后记录才会长期保存' : '来一次高还原度的模拟面试，看看今天的表现'}}</view>
+      </view>
+      <view class="avatar">{{avatar}}</view>
+    </view>
+    <view class="hero-foot">
+      <text class="hero-chip">{{isGuest ? '游客模式' : '账号数据仅本人可见'}}</text>
+    </view>
+  </view>
+
+  <view class="stats">
+    <view class="stat-card">
+      <view class="stat-value">{{stats.finished}}</view>
+      <view class="stat-label">已完成面试</view>
+    </view>
+    <view class="stat-card">
+      <view class="stat-value">{{stats.resumes}}</view>
+      <view class="stat-label">简历数</view>
+    </view>
+    <view class="stat-card">
+      <view class="stat-value">{{stats.pending}}</view>
+      <view class="stat-label">待完成训练</view>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="section-head">
+      <text class="section-title">最近面试</text>
+      <text class="link" bindtap="goInterviews">全部记录 ›</text>
+    </view>
+
+    <block wx:if="{{recent.length}}">
+      <view
+        class="recent-item"
+        wx:for="{{recent}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        data-status="{{item.status}}"
+        bindtap="openInterview"
+      >
+        <view class="recent-main">
+          <view class="recent-title">{{item.job_title}}</view>
+          <view class="recent-meta">
+            <text class="tag {{item.statusClass}}">{{item.statusText}}</text>
+            <text class="muted recent-time">{{item.timeText}}</text>
+          </view>
+        </view>
+        <view class="recent-score {{item.hasScore ? 'score-' + item.levelTone : 'muted'}}">
+          <text class="score-num">{{item.scoreText}}</text>
+          <text class="score-level" wx:if="{{item.hasScore}}">{{item.levelText}}</text>
+        </view>
+      </view>
+    </block>
+    <view class="empty" wx:elif="{{loading}}">加载中…</view>
+    <view class="empty" wx:else>还没有面试记录，去 Web 端开始第一次模拟面试吧</view>
+  </view>
+
+  <view class="error-text" wx:if="{{loadError}}">{{loadError}}</view>
+
+  <view class="bottom-nav">
+    <button class="btn btn-outline nav-btn" bindtap="goInterviews">面试列表</button>
+    <button class="btn btn-primary nav-btn" bindtap="goProfile">我的</button>
+  </view>
+</view>

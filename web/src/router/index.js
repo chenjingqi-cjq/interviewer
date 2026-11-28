@@ -1,0 +1,82 @@
+/**
+ * 路由：沿用原生版的 hash 形态（#/home、#/report/12、#/legal/terms），
+ * 老链接与分享出去的地址在框架版里继续可用。
+ */
+import { createRouter, createWebHashHistory } from "vue-router";
+import { useAuthStore } from "@/stores/auth.js";
+import { track } from "@/utils/track.js";
+
+const routes = [
+  { path: "/", redirect: "/home" },
+  { path: "/home", name: "home", component: () => import("@/views/HomeView.vue"), meta: { nav: "home", title: "首页" } },
+  { path: "/login", name: "login", component: () => import("@/views/LoginView.vue"), meta: { nav: "", public: true } },
+  { path: "/jobs", name: "jobs", component: () => import("@/views/JobsView.vue"), meta: { nav: "jobs" } },
+  { path: "/jobs/:id", name: "jobDetail", component: () => import("@/views/JobsView.vue"), meta: { nav: "jobs" } },
+  { path: "/diagnosis/:id?", name: "diagnosis", component: () => import("@/views/DiagnosisView.vue"), meta: { nav: "new" } },
+  { path: "/notifications", name: "notifications", component: () => import("@/views/NotificationsView.vue"), meta: { nav: "" } },
+  { path: "/profile", name: "profile", component: () => import("@/views/ProfileView.vue"), meta: { nav: "profile" } },
+  { path: "/upload", name: "upload", component: () => import("@/views/UploadView.vue"), meta: { nav: "new" } },
+  { path: "/screening/:id?", name: "screening", component: () => import("@/views/ScreeningView.vue"), meta: { nav: "new" } },
+  { path: "/prepare/:id?", name: "prepare", component: () => import("@/views/PrepareView.vue"), meta: { nav: "new" } },
+  { path: "/interview/:id?", name: "interview", component: () => import("@/views/InterviewView.vue"), meta: { nav: "new", examMode: true } },
+  { path: "/report/sample", name: "reportSample", component: () => import("@/views/ReportView.vue"), meta: { nav: "", public: true, sample: true, title: "示例报告" } },
+  { path: "/report/:id?", name: "report", component: () => import("@/views/ReportView.vue"), meta: { nav: "new" } },
+  { path: "/coverage", name: "coverage", component: () => import("@/views/CoverageView.vue"), meta: { nav: "", public: true } },
+  { path: "/feedback-wall", name: "feedbackWall", component: () => import("@/views/FeedbackWallView.vue"), meta: { nav: "", public: true } },
+  { path: "/changelog", name: "changelog", component: () => import("@/views/ChangelogView.vue"), meta: { nav: "", public: true } },
+  { path: "/share/:token?", name: "share", component: () => import("@/views/ShareView.vue"), meta: { nav: "", public: true } },
+  { path: "/legal/:kind?", name: "legal", component: () => import("@/views/LegalView.vue"), meta: { nav: "", public: true } },
+  { path: "/batches", name: "batches", component: () => import("@/views/BatchesView.vue"), meta: { nav: "batch" } },
+  { path: "/batches/:id", name: "batchDetail", component: () => import("@/views/BatchesView.vue"), meta: { nav: "batch" } },
+  { path: "/history", name: "history", component: () => import("@/views/HistoryView.vue"), meta: { nav: "history" } },
+  { path: "/wrong-book", name: "wrongBook", component: () => import("@/views/WrongBookView.vue"), meta: { nav: "wrong" } },
+  { path: "/weekly", name: "weekly", component: () => import("@/views/WeeklyReportView.vue"), meta: { nav: "weekly" } },
+  { path: "/admin/:tab?", name: "admin", component: () => import("@/views/AdminView.vue"), meta: { nav: "admin", admin: true } },
+  { path: "/:pathMatch(.*)*", name: "notFound", component: () => import("@/views/NotFoundView.vue"), meta: { nav: "", public: true } },
+];
+
+export const router = createRouter({
+  history: createWebHashHistory(),
+  routes,
+  scrollBehavior: (to, from, saved) => saved || { top: 0 },
+});
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore();
+
+  if (to.name === "login" && auth.isLoggedIn) {
+    return { path: "/home" };
+  }
+  if (!to.meta.public && !auth.isLoggedIn) {
+    // 首页允许未登录浏览（便于一键进入示例报告），其余受保护页仍跳登录。
+    if (to.name !== "home") {
+      return { path: "/login", query: { next: to.fullPath } };
+    }
+  }
+  // 登录后进入业务页前先确认协议同意状态；未同意时由 AppShell 渲染 legal gate，
+  // 与原生版一致（不跳走，避免用户以为被登出）。
+  if (auth.isLoggedIn && !to.meta.public) {
+    await auth.ensureLegalAccepted();
+  }
+  // 运营后台只允许管理员进入，其他账号（含运营/审计等角色）直接回首页。
+  if (to.meta.admin && auth.isLoggedIn) {
+    if (!auth.user) {
+      await auth.refreshMe().catch(() => {});
+    }
+    if (!auth.user || auth.user.role !== "admin") {
+      return { path: "/home" };
+    }
+  }
+  // 管理员只保留运营后台：求职者页面与公开页一律回后台。
+  if (auth.user && auth.user.role === "admin" && to.name !== "admin" && to.name !== "login") {
+    return { path: "/admin" };
+  }
+  return true;
+});
+
+// 页面访问埋点：示例报告页属于「已脱敏只读样例」，不参与 page_view 统计。
+router.afterEach((to) => {
+  if (!to.meta.sample) track("page_view", { page: to.path });
+});
+
+export default router;

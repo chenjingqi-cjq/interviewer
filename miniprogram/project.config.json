@@ -1,0 +1,29 @@
+{
+  "description": "AI 面试官微信小程序（原生工程，无 npm 构建）。appid 使用 touristappid 游客模式可直接预览；正式发布须替换为真实小程序 AppID。后端地址集中在 utils/config.js：默认 http://127.0.0.1:8010/ 用于本地联调（需勾选「不校验合法域名」），上线时切换为 https://your-host/ 等真实 HTTPS 域名，并在微信公众平台配置 request 合法域名。请用微信开发者工具直接打开 miniprogram/ 目录。",
+  "appid": "wxb4ce8789344cf71a",
+  "projectname": "teae-miniprogram",
+  "compileType": "miniprogram",
+  "libVersion": "3.3.4",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true,
+    "coverView": true,
+    "autoAudits": false,
+    "checkInvalidKey": true,
+    "checkSiteMap": true,
+    "uploadWithSourceMap": true,
+    "compileHotReLoad": false,
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "useCompilerPlugins": false
+  },
+  "packOptions": {
+    "ignore": [],
+    "include": []
+  },
+  "condition": {}
+}
