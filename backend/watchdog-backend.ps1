@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿# 后端健康巡检：每 5 分钟检查 /api/health，异常时重启 TeaeBackend 计划任务
+﻿# 后端健康巡检：每 5 分钟检查 /api/health，异常时重启 TeaeBackend 计划任务
 $log = Join-Path $PSScriptRoot "watchdog.log"
 
 function Write-Log([string]$msg) {
