@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿Set-Location $PSScriptRoot
+﻿Set-Location $PSScriptRoot
 
 # 端口被残留进程占用时先清理，避免启动即失败、后端无人值守
 $existing = Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue
