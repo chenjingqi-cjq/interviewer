@@ -67,6 +67,7 @@ jobs:
       MYSQL_USER: teae
       MYSQL_PASSWORD: teae
       MYSQL_DATABASE: teae
+      DEFAULT_ADMIN_PASSWORD: ci-test-password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

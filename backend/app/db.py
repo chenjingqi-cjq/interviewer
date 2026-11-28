@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -147,16 +148,22 @@ def ensure_template_version_snapshots(conn: Connection) -> None:
 
 DEFAULT_USERNAME = "local"
 DEFAULT_NICKNAME = "本地用户"
-DEFAULT_PASSWORD = "local123"
 
 logger = logging.getLogger("app.db")
 
 
-def default_admin_credentials() -> tuple[str, str]:
-    """默认管理员账号可由环境变量覆盖，避免部署后继续沿用内置弱口令。"""
+def default_admin_credentials() -> tuple[str, str, bool]:
+    """默认管理员账号只从环境变量读取口令；未设置时生成一次性随机口令。
+
+    绝不允许在源码里内置可用的默认口令。随机口令会在首次建号时写一条
+    warning 日志，部署者必须登录后立即修改。
+    """
     username = (os.environ.get("DEFAULT_ADMIN_USERNAME") or DEFAULT_USERNAME).strip()
-    password = os.environ.get("DEFAULT_ADMIN_PASSWORD") or DEFAULT_PASSWORD
-    return username or DEFAULT_USERNAME, password
+    password = (os.environ.get("DEFAULT_ADMIN_PASSWORD") or "").strip()
+    generated = not password
+    if generated:
+        password = secrets.token_urlsafe(12)
+    return username or DEFAULT_USERNAME, password, generated
 
 
 def ensure_default_account(conn: Connection) -> int | None:
@@ -165,7 +172,7 @@ def ensure_default_account(conn: Connection) -> int | None:
     local 账号角色固定为 admin：新建时写入 admin；既有的 local 若非 admin
     则在迁移阶段升级为 admin，保证运营后台始终可用。
     """
-    username, password = default_admin_credentials()
+    username, password, generated = default_admin_credentials()
     existing = conn.execute(
         "SELECT id, role FROM users WHERE username = ?", (username,)
     ).fetchone()
@@ -174,28 +181,18 @@ def ensure_default_account(conn: Connection) -> int | None:
             conn.execute(
                 "UPDATE users SET role = 'admin' WHERE id = ?", (existing["id"],)
             )
-        row = conn.execute(
-            "SELECT password_hash FROM users WHERE id = ?", (existing["id"],)
-        ).fetchone()
-        from .services.auth import verify_password
-
-        if row is not None and verify_password(DEFAULT_PASSWORD, row["password_hash"]):
-            logger.warning(
-                "default_admin_weak_password username=%s 仍是内置口令，"
-                "请修改密码或设置 DEFAULT_ADMIN_PASSWORD 后重建该账号",
-                username,
-            )
         return int(existing["id"])
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         return None
 
     from .services.auth import hash_password
 
-    if password == DEFAULT_PASSWORD:
+    if generated:
         logger.warning(
-            "default_admin_weak_password username=%s 仍在使用内置口令，"
-            "部署到可被外部访问的环境前请设置 DEFAULT_ADMIN_PASSWORD 或修改该账号密码",
+            "default_admin_generated username=%s password=%s "
+            "请立即登录并修改密码；生产环境请设置 DEFAULT_ADMIN_PASSWORD",
             username,
+            password,
         )
     created_at = datetime.now().isoformat(timespec="seconds")
     cursor = conn.execute(
