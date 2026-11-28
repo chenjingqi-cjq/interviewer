@@ -14,6 +14,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
 import { readJson, removeKey, writeJson } from "@/utils/storage.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
+import ProductLogo from "@/components/ProductLogo.vue";
 
 const ERROR_MESSAGES = {
   USERNAME_TAKEN: "该用户名已被占用",
@@ -438,7 +439,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="login-brand">
-          <span class="login-mark" aria-hidden="true">AI</span>
+          <ProductLogo :size="52" />
           <span class="login-brand-text">
             <strong>AI 求职面试官</strong>
             <small>AI INTERVIEWER</small>

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth.js";
 import { useUiStore } from "@/stores/ui.js";
+import ProductLogo from "@/components/ProductLogo.vue";
 
 defineProps({ compact: { type: Boolean, default: false } });
 
@@ -129,7 +130,7 @@ function acceptMode(event) {
   <header class="app-header">
     <div class="container header-inner">
       <RouterLink class="brand" :to="auth.hasAdminAccess ? '/admin' : '/home'">
-        <span class="brand-mark" aria-hidden="true">AI</span>
+        <ProductLogo :size="34" />
         <span class="brand-text">
           <strong>AI 求职面试官</strong>
           <small>AI INTERVIEWER</small>

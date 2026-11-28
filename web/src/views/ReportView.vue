@@ -20,6 +20,7 @@ import {
 import { getRecording, listRecordings, MAX_RECORDING_SIZE } from "@/utils/recordings.js";
 import { DIMENSION_NAMES, HIRE_VERDICTS } from "@/utils/labels.js";
 import { clamp, formatDate } from "@/utils/format.js";
+import ProductLogo from "@/components/ProductLogo.vue";
 import { SAMPLE_REPORT } from "@/fixtures/sampleReport.js";
 import { track } from "@/utils/track.js";
 import { toSvg } from "@/vendor/qrcode.js";
@@ -838,7 +839,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   <section class="page report-page">
     <header class="report-topbar">
       <router-link class="report-brand" to="/home">
-        <span class="brand-mark" aria-hidden="true">AI</span>
+        <ProductLogo :size="30" />
         <span class="brand-name">AI 求职面试官 · 面试报告</span>
       </router-link>
       <router-link class="report-back" to="/history">返回</router-link>
