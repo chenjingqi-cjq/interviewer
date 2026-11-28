@@ -1,13 +1,14 @@
 # 公开前发布清单
 
 > 当前状态：**本地可审核版本，尚未 public，也没有推送远程。**
-> 每次勾选前请由项目负责人确认；法律文件需律师复核。
+> 每次勾选前请由项目负责人确认；律师复核是可选项，不阻塞 AGPL 公开。
 
 ## A. 法律与授权
 
 - [x] 根目录加入 `LICENSE`（AGPL-3.0 全文）
+- [x] 加入 `PRIVATE-ADDON.md`（核心免费、私有部分 contact-only）
 - [x] 加入 `LICENSE-COMMERCIAL.md`、`NOTICE`
-- [x] 加入 `OPEN-CORE.md`，明确核心/企业版边界
+- [x] 加入 `OPEN-CORE.md`，明确核心/私有附加内容边界
 - [x] 加入 `CLA.md`，外部贡献先签 CLA
 - [x] 明确当前是个人项目：作者自己的代码不需要 CLA；仅未来外部贡献需要
 - [x] 加入 `TRADEMARK.md`，明确代码许可不授予品牌
