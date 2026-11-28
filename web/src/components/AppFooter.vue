@@ -1,4 +1,5 @@
 <script setup>
+const sourceCodeUrl = import.meta.env.VITE_SOURCE_CODE_URL || "";
 </script>
 
 <template>
@@ -23,6 +24,7 @@
         <RouterLink to="/home#faq">帮助</RouterLink>
         <RouterLink to="/legal/privacy">隐私</RouterLink>
         <RouterLink to="/legal/terms">条款</RouterLink>
+        <a v-if="sourceCodeUrl" :href="sourceCodeUrl" target="_blank" rel="noopener">源码</a>
         <RouterLink to="/report/sample">示例报告</RouterLink>
       </nav>
     </div>

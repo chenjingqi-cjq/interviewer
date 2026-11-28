@@ -1,6 +1,10 @@
 $ErrorActionPreference = 'Stop'
 $base = 'http://127.0.0.1:8899'
-$login = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body '{"username":"local","password":"local123"}'
+$adminUser = if ($env:SMOKE_ADMIN_USERNAME) { $env:SMOKE_ADMIN_USERNAME } else { 'local' }
+$adminPass = $env:SMOKE_ADMIN_PASSWORD
+if (-not $adminPass) { throw '请设置 SMOKE_ADMIN_PASSWORD 后再运行 smoke_task3.ps1' }
+$loginBody = @{ username = $adminUser; password = $adminPass } | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body $loginBody
 $h = @{ Authorization = "Bearer $($login.token)" }
 
 function Check($name, $cond) {

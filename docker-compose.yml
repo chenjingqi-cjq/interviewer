@@ -25,7 +25,11 @@ services:
       - teae-net
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # AGPL §13 源码入口；部署时设置 VITE_SOURCE_CODE_URL 后会写入页脚
+        VITE_SOURCE_CODE_URL: ${VITE_SOURCE_CODE_URL:-}
     image: teae-app:latest
     container_name: teae-app
     restart: unless-stopped
