@@ -12,12 +12,12 @@
 - [x] 明确当前是个人项目：作者自己的代码不需要 CLA；仅未来外部贡献需要
 - [x] 加入 `TRADEMARK.md`，明确代码许可不授予品牌
 - [x] 加入 `THIRD_PARTY_NOTICES.md`，保留 Nayuki QR 的 MIT 声明
-- [x] 加入 `CONTACT.md`：商业/安全/行为准则共用一个项目邮箱，主题前缀区分
-- [ ] 填写 `CONTACT.md` 的统一项目邮箱（建议专用邮箱或别名）
-- [ ] 填写 `NOTICE` 中的真实作者姓名/署名（当前为“teae 作者”）
-- [ ] 填写 `SECURITY.md`、`CODE_OF_CONDUCT.md` 的联系方式（已统一指向 `CONTACT.md`）
+- [x] 加入 `CONTACT.md`：商业/安全/行为准则使用三个独立邮箱
+- [x] 填写 `CONTACT.md`：商业 `3656384771@qq.com`、安全 `2847789219@qq.com`、行为准则 `cjq18906979042@qq.com`
+- [x] 填写 `NOTICE`：陈竞棋（chenjingqi）
+- [x] 填写 `SECURITY.md`、`CODE_OF_CONDUCT.md` 的联系方式
 - [ ] 由律师复核商业许可协议、CLA、商标规则
-- [ ] 确认 `web/public/hero-illustration.png` 的版权/生成条款
+- [x] 确认 `web/public/hero-illustration.png`：作者用 DeepSeek 生成，未使用第三方图库
 
 ## B. 安全
 
