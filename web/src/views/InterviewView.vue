@@ -1097,6 +1097,7 @@ function difficultyClass(difficulty) {
               <span class="sphere-orbit sphere-orbit-a"></span>
               <span class="sphere-orbit sphere-orbit-b"></span>
               <span class="sphere">
+                <span class="sphere-fluid"></span>
                 <span class="sphere-grid"></span>
                 <span class="sphere-sheen"></span>
               </span>
@@ -1681,9 +1682,27 @@ function difficultyClass(difficulty) {
 .sphere-wrap {
   position: relative;
   flex: none;
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   perspective: 180px;
+}
+
+/* 外层柔光：对应参考视频里球体外沿的呼吸光晕 */
+.sphere-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -16px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(216, 242, 107, 0.42) 0%,
+    rgba(91, 211, 174, 0.18) 42%,
+    transparent 70%
+  );
+  filter: blur(9px);
+  opacity: 0.78;
+  animation: sphere-halo 4.8s ease-in-out infinite;
 }
 
 /* 外层轨道：让球体有“被运行轨迹托住”的动势 */
@@ -1694,6 +1713,7 @@ function difficultyClass(difficulty) {
   border-radius: 50%;
   pointer-events: none;
   transform-style: preserve-3d;
+  opacity: 0.62;
   will-change: transform;
 }
 
@@ -1740,9 +1760,29 @@ function difficultyClass(difficulty) {
     inset -6px -9px 16px rgba(4, 20, 16, 0.55),
     inset 6px 6px 12px rgba(233, 255, 194, 0.12),
     0 0 0 1px rgba(216, 242, 107, 0.5),
-    0 0 24px rgba(216, 242, 107, 0.14);
-  animation: sphere-float 5.6s ease-in-out infinite;
-  will-change: transform;
+    0 0 24px rgba(216, 242, 107, 0.14),
+    0 0 10px rgba(233, 255, 194, 0.18);
+  animation:
+    sphere-float-wobble 5.6s ease-in-out infinite,
+    sphere-wobble 7.8s ease-in-out infinite;
+  will-change: transform, border-radius;
+}
+
+/* 软体流质：参考视频里球体内部缓慢涌动、边缘不规则的质感 */
+.sphere-fluid {
+  position: absolute;
+  inset: -8%;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 28% 32%, rgba(233, 255, 194, 0.64) 0%, transparent 42%),
+    radial-gradient(circle at 72% 64%, rgba(91, 211, 174, 0.52) 0%, transparent 46%),
+    radial-gradient(circle at 52% 84%, rgba(216, 242, 107, 0.38) 0%, transparent 44%),
+    radial-gradient(circle at 52% 46%, rgba(18, 76, 62, 0.35) 0%, transparent 58%);
+  filter: blur(2.5px);
+  mix-blend-mode: screen;
+  opacity: 0.95;
+  animation: sphere-fluid 7.6s ease-in-out infinite alternate;
 }
 
 /* 球面经纬线：缓慢移动，像球体在自转 */
@@ -1765,7 +1805,7 @@ function difficultyClass(difficulty) {
   -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 76%);
   mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 76%);
   mix-blend-mode: soft-light;
-  opacity: 0.85;
+  opacity: 0.55;
   animation: sphere-grid-drift 8s linear infinite;
 }
 
@@ -1857,6 +1897,22 @@ function difficultyClass(difficulty) {
   }
 }
 
+@keyframes sphere-float-wobble {
+  0%,
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-1px) scale(1.04, 0.97) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-2px) scale(0.97, 1.04) rotate(2deg);
+  }
+  75% {
+    transform: translateY(-1px) scale(1.02, 0.99) rotate(-1deg);
+  }
+}
+
 @keyframes sphere-float {
   0%,
   100% {
@@ -1888,6 +1944,49 @@ function difficultyClass(difficulty) {
   50% {
     transform: scale(1.15);
     opacity: 1;
+  }
+}
+
+@keyframes sphere-halo {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.86;
+  }
+}
+
+@keyframes sphere-fluid {
+  0% {
+    transform: translate3d(-2px, 1px, 0) scale(0.96) rotate(-4deg);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(2px, -2px, 0) scale(1.05) rotate(3deg);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(-1px, 2px, 0) scale(1) rotate(-2deg);
+    opacity: 0.78;
+  }
+}
+
+@keyframes sphere-wobble {
+  0%,
+  100% {
+    border-radius: 50% 50% 48% 52% / 52% 48% 50% 50%;
+  }
+  25% {
+    border-radius: 56% 44% 48% 52% / 46% 56% 44% 54%;
+  }
+  50% {
+    border-radius: 48% 52% 44% 56% / 54% 46% 56% 44%;
+  }
+  75% {
+    border-radius: 52% 48% 56% 44% / 44% 54% 48% 54%;
   }
 }
 
@@ -2957,10 +3056,12 @@ function difficultyClass(difficulty) {
 
 @media (prefers-reduced-motion: reduce) {
   .sphere-wrap::after,
+  .sphere-wrap::before,
   .sphere-wrap::after,
   .sphere,
   .sphere::before,
   .sphere::after,
+  .sphere-fluid,
   .sphere-grid,
   .sphere-sheen,
   .sphere-sheen::before,
