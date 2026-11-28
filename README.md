@@ -121,6 +121,7 @@ docker compose ps
 - [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md)
 - [`OPEN-CORE.md`](OPEN-CORE.md)
 - [`CLA.md`](CLA.md)
+- [`CONTACT.md`](CONTACT.md)
 - [`TRADEMARK.md`](TRADEMARK.md)
 
 核心代码（`backend/`、`web/`、`frontend/`、`miniprogram/`、`skills/`）以 AGPL-3.0 发布。学校多租户、企业 SSO、私有题库/公司包、高级运营分析等企业能力应放在独立仓库或独立服务中，不得直接 import 核心 AGPL 代码后闭源分发。外部贡献需先接受 CLA，否则不能进入可商业双授权的核心。

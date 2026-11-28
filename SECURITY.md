@@ -10,8 +10,9 @@
 
 请通过以下方式私下联系：
 
-- 邮箱：`[待填写：安全联系邮箱]`
-- 或使用 GitHub Security Advisories 的“Report a vulnerability”
+- 优先：GitHub 仓库的 **Private vulnerability reporting**
+- 备用邮箱：`[统一联系邮箱：待填写]`（主题写 `[SECURITY]`）
+- 联系方式说明见 [`CONTACT.md`](CONTACT.md)
 
 报告请包含：
 
