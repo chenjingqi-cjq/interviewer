@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿:root {
+﻿:root {
   /* ==== Ink & Signal：与主题无关的调色板与字体令牌 ==== */
   --paper: #F5F0E4;
   --paper-2: #EFE9DD;
@@ -2026,12 +2026,12 @@ textarea:focus {
   max-width: min(900px, 92vw);
   padding: 12px 18px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.92);
-  color: #fff;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  color: var(--text);
   font-size: 17px;
   line-height: 1.6;
   z-index: 60;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.3);
+  box-shadow: var(--shadow-md);
 }
 .subtitle-bar.hidden {
   display: none;
@@ -6891,4 +6891,143 @@ body::after {
     animation: none;
   }
 }
+
+/* ==== 浅色主题：不允许整页/大卡片继续使用深色 ==== */
+/* 面试间原本固定深蓝，浅色主题下改为暖纸色 + 墨字 */
+:root[data-theme="light"] .page.interview-page {
+  --room-solid: var(--ink);
+  --room-line: color-mix(in srgb, var(--ink) 14%, transparent);
+  --room-line-soft: color-mix(in srgb, var(--ink) 8%, transparent);
+  --room-line-strong: color-mix(in srgb, var(--ink) 28%, transparent);
+  --room-ink: var(--ink-2);
+  --room-muted: var(--muted);
+  --room-faint: #7C7468;
+  --cream: var(--ink);
+  --navy: var(--paper);
+  --navy-2: var(--surface);
+  background:
+    radial-gradient(900px 460px at 8% -8%, rgba(91, 211, 174, 0.12), transparent 62%),
+    radial-gradient(720px 420px at 96% 8%, rgba(124, 156, 255, 0.08), transparent 60%),
+    var(--paper);
+  color: var(--ink);
+}
+
+:root[data-theme="light"] .page.interview-page .alert {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  box-shadow: var(--shadow-sm);
+}
+
+:root[data-theme="light"] .page.interview-page .alert-warning {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+:root[data-theme="light"] .page.interview-page .alert-error {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+:root[data-theme="light"] .page.interview-page .subtitle-bar {
+  border-color: var(--line) !important;
+  background: color-mix(in srgb, var(--surface) 96%, transparent) !important;
+  color: var(--ink-2) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+
+:root[data-theme="light"] .admin-modal-overlay {
+  background: color-mix(in srgb, var(--ink) 24%, transparent);
+}
+
+:root[data-theme="light"] .page.interview-page .pause-overlay {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+:root[data-theme="light"] .page.interview-page .pause-panel {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+
+:root[data-theme="light"] .page.interview-page .pause-text {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .page.interview-page .pill-finish {
+  border-color: color-mix(in srgb, var(--signal) 52%, transparent);
+  color: var(--signal-deep);
+}
+
+:root[data-theme="light"] .page.interview-page .head-tag,
+:root[data-theme="light"] .page.interview-page .tool-btn.recording {
+  color: var(--danger);
+}
+
+:root[data-theme="light"] .page.interview-page .head-live,
+:root[data-theme="light"] .page.interview-page .mode-chip-online,
+:root[data-theme="light"] .page.interview-page .interviewer-status.live {
+  color: var(--jade);
+}
+
+:root[data-theme="light"] .page.interview-page .mode-chip-demo,
+:root[data-theme="light"] .page.interview-page .compose-hint {
+  color: var(--warning);
+}
+
+:root[data-theme="light"] .page.interview-page .tools-body .badge {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 首页两张深色卡：浅色主题下改成纸面卡，不再出现深色大块 */
+:root[data-theme="light"] .sim-card.sim-card,
+:root[data-theme="light"] .cta.cta {
+  --cream: var(--ink);
+  --navy: var(--paper);
+  --navy-2: var(--surface);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(420px 260px at 100% 0%, rgba(91, 211, 174, 0.1), transparent 62%),
+    radial-gradient(340px 240px at 0% 100%, rgba(124, 156, 255, 0.08), transparent 60%),
+    var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-theme="light"] .sim-card.sim-card .sim-go,
+:root[data-theme="light"] .sim-card.sim-card a {
+  color: var(--ink);
+}
+
+:root[data-theme="light"] .sim-card.sim-card .sim-qtag {
+  color: var(--jade);
+}
+
+:root[data-theme="light"] .sim-card.sim-card .sim-note {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+:root[data-theme="light"] .cta.cta .cta-sub {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .cta.cta .cta-ghost {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+}
+
+:root[data-theme="light"] .cta.cta .cta-ghost:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
 
