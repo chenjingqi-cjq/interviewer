@@ -10,7 +10,7 @@ certs/
 # ---- runtime data / recordings / backups ----
 backend/data/
 backend/recordings/
-data/
+/data/
 *.sql.bak
 
 # ---- python ----
