@@ -1093,7 +1093,14 @@ function difficultyClass(difficulty) {
       <div class="room-stage">
         <main class="room-main">
           <div class="interviewer">
-            <span class="sphere" aria-hidden="true"></span>
+            <span class="sphere-wrap" aria-hidden="true">
+              <span class="sphere-orbit sphere-orbit-a"></span>
+              <span class="sphere-orbit sphere-orbit-b"></span>
+              <span class="sphere">
+                <span class="sphere-grid"></span>
+                <span class="sphere-sheen"></span>
+              </span>
+            </span>
             <span class="interviewer-id">
               <span class="interviewer-name">AI 求职面试官</span>
               <span class="interviewer-sub">AI 面试官 · {{ jobTitle }}</span>
@@ -1671,25 +1678,163 @@ function difficultyClass(difficulty) {
   min-width: 0;
 }
 
-.sphere {
+.sphere-wrap {
   position: relative;
   flex: none;
   width: 52px;
   height: 52px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #E9FFC2 0%, #9FD7B5 32%, #2C6A56 68%, #16332C 100%);
-  box-shadow:
-    0 0 0 1px rgba(216, 242, 107, 0.55),
-    0 0 26px rgba(216, 242, 107, 0.16);
+  perspective: 180px;
 }
 
-.sphere::after {
+/* 外层轨道：让球体有“被运行轨迹托住”的动势 */
+.sphere-orbit {
+  position: absolute;
+  inset: -5px;
+  border: 1px solid rgba(216, 242, 107, 0.26);
+  border-radius: 50%;
+  pointer-events: none;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.sphere-orbit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -2.5px;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 50%;
+  background: #d8f26b;
+  box-shadow: 0 0 8px rgba(216, 242, 107, 0.9);
+}
+
+.sphere-orbit-a {
+  animation: sphere-orbit-a 7.2s linear infinite;
+}
+
+.sphere-orbit-b {
+  inset: -9px;
+  border-color: rgba(159, 215, 181, 0.18);
+  animation: sphere-orbit-b 11s linear infinite;
+}
+
+.sphere-wrap::after {
   content: "";
   position: absolute;
   inset: -6px;
   border: 1px solid rgba(216, 242, 107, 0.45);
   border-radius: 50%;
+  pointer-events: none;
   animation: sphere-pulse 3.4s ease-out infinite;
+}
+
+.sphere {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #E9FFC2 0%, #9FD7B5 22%, #2C6A56 58%, #16332C 88%);
+  box-shadow:
+    inset -6px -9px 16px rgba(4, 20, 16, 0.55),
+    inset 6px 6px 12px rgba(233, 255, 194, 0.12),
+    0 0 0 1px rgba(216, 242, 107, 0.5),
+    0 0 24px rgba(216, 242, 107, 0.14);
+  animation: sphere-float 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* 球面经纬线：缓慢移动，像球体在自转 */
+.sphere-grid {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      transparent 0 5px,
+      rgba(233, 255, 194, 0.15) 5px 6px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 7px,
+      rgba(159, 215, 181, 0.12) 7px 8px
+    );
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 76%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 76%);
+  mix-blend-mode: soft-light;
+  opacity: 0.85;
+  animation: sphere-grid-drift 8s linear infinite;
+}
+
+/* 球面扫过的一道高光，旋转感更明显 */
+.sphere::after {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 38%,
+    rgba(216, 242, 107, 0.17) 46%,
+    transparent 54% 100%
+  );
+  mix-blend-mode: screen;
+  animation: sphere-sweep 5.2s linear infinite;
+}
+
+/* 球体内部缓慢旋转的光带 */
+.sphere::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(233, 255, 194, 0) 0deg,
+    rgba(216, 242, 107, 0.16) 55deg,
+    rgba(159, 215, 181, 0.06) 115deg,
+    rgba(10, 35, 28, 0.3) 175deg,
+    rgba(216, 242, 107, 0.12) 240deg,
+    rgba(233, 255, 194, 0) 305deg
+  );
+  mix-blend-mode: soft-light;
+  animation: sphere-swirl 9s linear infinite;
+}
+
+/* 流动高光与内芯呼吸 */
+.sphere-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  animation: sphere-sheen 6.4s ease-in-out infinite;
+}
+
+.sphere-sheen::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.35) 38%, rgba(255, 255, 255, 0) 72%);
+  animation: sphere-highlight 6.2s linear infinite;
+}
+
+.sphere-sheen::after {
+  content: "";
+  position: absolute;
+  right: 8%;
+  bottom: 10%;
+  width: 46%;
+  height: 46%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(216, 242, 107, 0.28) 0%, rgba(216, 242, 107, 0) 70%);
+  animation: sphere-core 3.8s ease-in-out infinite;
 }
 
 @keyframes sphere-pulse {
@@ -1703,6 +1848,93 @@ function difficultyClass(difficulty) {
   }
   100% {
     opacity: 0;
+  }
+}
+
+@keyframes sphere-swirl {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sphere-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-1.5px) scale(1.04);
+  }
+}
+
+@keyframes sphere-sheen {
+  0%,
+  100% {
+    transform: translate3d(-1.5px, -1.5px, 0) scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate3d(2.5px, 1.5px, 0) scale(1.08);
+    opacity: 0.75;
+  }
+}
+
+@keyframes sphere-core {
+  0%,
+  100% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
+@keyframes sphere-orbit-a {
+  from {
+    transform: rotateX(68deg) rotateZ(0deg);
+  }
+  to {
+    transform: rotateX(68deg) rotateZ(360deg);
+  }
+}
+
+@keyframes sphere-orbit-b {
+  from {
+    transform: rotateY(66deg) rotateZ(0deg);
+  }
+  to {
+    transform: rotateY(66deg) rotateZ(-360deg);
+  }
+}
+
+@keyframes sphere-grid-drift {
+  from {
+    background-position: 0 0, 0 0;
+  }
+  to {
+    background-position: 0 12px, 12px 0;
+  }
+}
+
+@keyframes sphere-sweep {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sphere-highlight {
+  from {
+    transform: rotate(0deg) translateX(18px) scale(0.9);
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+  }
+  to {
+    transform: rotate(360deg) translateX(18px) scale(0.9);
+    opacity: 0.85;
   }
 }
 
@@ -2724,7 +2956,16 @@ function difficultyClass(difficulty) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sphere-wrap::after,
+  .sphere-wrap::after,
+  .sphere,
+  .sphere::before,
   .sphere::after,
+  .sphere-grid,
+  .sphere-sheen,
+  .sphere-sheen::before,
+  .sphere-sheen::after,
+  .sphere-orbit,
   .interviewer-status.live .status-dot {
     animation: none;
   }
