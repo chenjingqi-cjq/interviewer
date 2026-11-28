@@ -1,0 +1,2510 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import {
+  getCoverage,
+  listAnnouncements,
+  listInterviews,
+  listResumes,
+  listTraining,
+  listWeakPoints,
+  markTrainingDone,
+} from "@/api/index.js";
+import { formatDate } from "@/utils/format.js";
+import { track } from "@/utils/track.js";
+import { INTERVIEW_PRESET_KEY } from "@/stores/ui.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useNotice } from "@/composables/ui.js";
+import { useQuickStart } from "@/composables/useQuickStart.js";
+import AlertBox from "@/components/ui/AlertBox.vue";
+import OnboardingTour from "@/components/OnboardingTour.vue";
+
+const router = useRouter();
+const route = useRoute();
+const auth = useAuthStore();
+const { notice, show, clear, showError } = useNotice();
+
+/** 与原生版同 key、同存储（sessionStorage），上传页（原生/Vue）一次性消费。 */
+function saveInterviewPreset(preset) {
+  try {
+    sessionStorage.setItem(INTERVIEW_PRESET_KEY, JSON.stringify(preset || {}));
+  } catch (_error) {
+    // 隐私模式下不可用时忽略，不影响正常流程。
+  }
+}
+
+const loading = ref(true);
+const ongoingItem = ref(null);
+const finished = ref({ items: [], total: 0 });
+const resumesTotal = ref(0);
+const lastDayTotal = ref(0);
+const weakItems = ref([]);
+const training = ref({ pending: 0, total: 0, completion_rate: 0, today: [] });
+
+/* ---------------- 站内公告（后台发布，首页可见） ---------------- */
+const ANNOUNCE_DISMISS_KEY = "home_announce_dismissed";
+const ANNOUNCE_LEVELS = { info: "通知", warning: "提醒", success: "喜报" };
+const announcements = ref([]);
+const dismissedAnnouncements = ref(readDismissedAnnouncements());
+
+function readDismissedAnnouncements() {
+  try {
+    const raw = sessionStorage.getItem(ANNOUNCE_DISMISS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch (_error) {
+    return [];
+  }
+}
+const visibleAnnouncements = computed(() =>
+  announcements.value.filter((item) => !dismissedAnnouncements.value.includes(item.id)),
+);
+function dismissAnnouncement(id) {
+  dismissedAnnouncements.value = [...dismissedAnnouncements.value, id];
+  try {
+    sessionStorage.setItem(ANNOUNCE_DISMISS_KEY, JSON.stringify(dismissedAnnouncements.value));
+  } catch (_error) {
+    // 隐私模式下忽略，仅当次会话隐藏。
+  }
+}
+async function loadAnnouncements() {
+  try {
+    const data = await listAnnouncements();
+    announcements.value = Array.isArray(data && data.items) ? data.items : [];
+  } catch (_error) {
+    announcements.value = [];
+  }
+}
+
+/* ---------------- 首屏直接开练（3 分钟极速体验） ---------------- */
+const { jobs: quickJobs, busy: quickBusy, error: quickError, startQuick } = useQuickStart();
+const quickJob = ref(quickJobs[0]);
+const agreed = ref(false);
+const consentHint = ref("");
+const startHint = computed(() => consentHint.value || quickError.value);
+
+/* 指针跟随高光：把光标位置写进卡片 CSS 变量，悬停时高光跟着鼠标走。 */
+function spotlight(event) {
+  const el = event.currentTarget;
+  const rect = el.getBoundingClientRect();
+  el.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+  el.style.setProperty("--my", `${event.clientY - rect.top}px`);
+}
+
+async function startFromHero() {
+  if (quickBusy.value) return;
+  consentHint.value = "";
+  if (!auth.isLoggedIn && !agreed.value) {
+    consentHint.value = "请先勾选同意《用户协议》与《隐私政策》";
+    return;
+  }
+  const created = await startQuick(quickJob.value, { source: "home_hero" });
+  if (created && created.interview_id) {
+    router.push(`/interview/${created.interview_id}?mode=quick`);
+  }
+}
+
+const finishedItems = computed(() =>
+  (finished.value.items || []).filter(
+    (item) => item.total_score !== null && item.total_score !== undefined,
+  ),
+);
+const averageScore = computed(() => {
+  const items = finishedItems.value;
+  if (!items.length) return "—";
+  return Math.round(
+    items.reduce((sum, item) => sum + (Number(item.total_score) || 0), 0) / items.length,
+  );
+});
+const latest = computed(() => finishedItems.value[0] || null);
+const recentList = computed(() => finishedItems.value.slice(0, 3));
+/* 训练与薄弱点都由最近一场报告生成，没有记录时退回历史列表。 */
+const practiceLink = computed(() => (latest.value ? `#/report/${latest.value.id}` : "#/history"));
+
+/* 首页公共指标：后端不可用时静默回退到最近一次统计口径。 */
+const coverage = ref({ industries: 30, positions: 3392, questions: 9800, domains: 28 });
+
+async function loadCoverage() {
+  const data = await getCoverage().catch(() => null);
+  if (!data || typeof data !== "object") return;
+  const totals = data.totals || {};
+  const pick = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+  const domains = Array.isArray(data.domains) ? data.domains.length : 0;
+  coverage.value = {
+    industries: pick(totals.industries, 30),
+    positions: pick(totals.positions, 3392),
+    questions: pick(totals.questions, 9800),
+    domains: domains > 0 ? domains : 28,
+  };
+}
+
+async function loadTraining() {
+  const data = await listTraining().catch(() => null);
+  if (data) training.value = data;
+}
+
+/* 指标条数字滚动：进入页面时从 0 数到真实值，真实数据返回后平滑接续。 */
+const shown = reactive({ industries: 0, positions: 0, questions: 0 });
+let countFrame = 0;
+
+function animateCounts() {
+  const target = {
+    industries: Number(coverage.value.industries) || 0,
+    positions: Number(coverage.value.positions) || 0,
+    questions: Number(coverage.value.questions) || 0,
+  };
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    Object.assign(shown, target);
+    return;
+  }
+  const from = { ...shown };
+  const started = performance.now();
+  const duration = 1100;
+  if (countFrame) window.cancelAnimationFrame(countFrame);
+  const tick = (now) => {
+    const progress = Math.min(1, (now - started) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    shown.industries = Math.round(from.industries + (target.industries - from.industries) * eased);
+    shown.positions = Math.round(from.positions + (target.positions - from.positions) * eased);
+    shown.questions = Math.round(from.questions + (target.questions - from.questions) * eased);
+    countFrame = progress < 1 ? window.requestAnimationFrame(tick) : 0;
+  };
+  countFrame = window.requestAnimationFrame(tick);
+}
+
+async function onMountedLoad() {
+  loading.value = true;
+  // 未登录时允许浏览首页：不请求受保护接口，避免 401 触发跳登录。
+  if (!auth.isLoggedIn) {
+    loading.value = false;
+    return;
+  }
+  const [fin, ong, res, weak, lastDay, train] = await Promise.all([
+    listInterviews(1, 10, { status: "finished" }).catch(() => ({ items: [], total: 0 })),
+    listInterviews(1, 3, { status: "ongoing" }).catch(() => ({ items: [], total: 0 })),
+    listResumes(1, 1).catch(() => ({ total: 0 })),
+    listWeakPoints(5).catch(() => ({ items: [] })),
+    listInterviews(1, 1, { days: 1 }).catch(() => ({ total: 0 })),
+    listTraining().catch(() => ({ pending: 0, total: 0, completion_rate: 0, today: [] })),
+  ]);
+  finished.value = fin;
+  ongoingItem.value = (ong.items || [])[0] || null;
+  resumesTotal.value = res.total || 0;
+  lastDayTotal.value = lastDay.total || 0;
+  weakItems.value = (weak.items || []).slice(0, 5);
+  training.value = train;
+  loading.value = false;
+}
+
+/* 锚点：从 /home#faq 进入时滚动到对应区块。 */
+function scrollToHash(hash) {
+  const id = String(hash || "").replace(/^#/, "");
+  if (!id) return;
+  const target = document.getElementById(id);
+  if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* 延后于路由 scrollBehavior 执行，避免被其 { top: 0 } 覆盖。 */
+function scheduleScroll() {
+  window.setTimeout(() => scrollToHash(route.hash), 120);
+}
+
+/* 滚动进入视口时轻量上浮，只做一次；减少动态偏好下直接显示。 */
+let revealHandler = null;
+let revealFrame = 0;
+
+function revealVisible() {
+  const limit = window.innerHeight + 60;
+  document.querySelectorAll(".reveal:not(.is-in)").forEach((el) => {
+    if (el.getBoundingClientRect().top < limit) {
+      el.classList.add("is-in");
+    }
+  });
+}
+
+function setupReveal() {
+  const targets = document.querySelectorAll(".reveal");
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduceMotion || !targets.length) {
+    targets.forEach((el) => el.classList.add("is-in"));
+    return;
+  }
+  revealHandler = () => {
+    if (revealFrame) return;
+    revealFrame = window.requestAnimationFrame(() => {
+      revealFrame = 0;
+      revealVisible();
+    });
+  };
+  window.addEventListener("scroll", revealHandler, { passive: true });
+  window.addEventListener("resize", revealHandler, { passive: true });
+  revealVisible();
+}
+
+onMounted(() => {
+  onMountedLoad();
+  loadAnnouncements();
+  animateCounts();
+  loadCoverage().finally(animateCounts);
+  scheduleScroll();
+  setupReveal();
+});
+
+onBeforeUnmount(() => {
+  if (revealHandler) {
+    window.removeEventListener("scroll", revealHandler);
+    window.removeEventListener("resize", revealHandler);
+    revealHandler = null;
+  }
+  if (revealFrame) {
+    window.cancelAnimationFrame(revealFrame);
+    revealFrame = 0;
+  }
+  if (countFrame) {
+    window.cancelAnimationFrame(countFrame);
+    countFrame = 0;
+  }
+});
+
+watch(() => route.hash, scheduleScroll);
+
+const waves = [8, 16, 22, 12, 18, 9, 24, 14, 20, 11, 17, 23, 13, 19, 9, 21, 15, 24, 12, 18];
+
+const reportDims = [
+  { label: "结构", value: 88 },
+  { label: "表达", value: 84 },
+  { label: "逻辑", value: 86 },
+  { label: "岗位匹配", value: 90 },
+  { label: "抗压", value: 78 },
+];
+
+const jobs = ["产品经理", "后端开发", "数据分析", "前端开发", "算法工程师", "运营", "测试工程师", "人力资源"];
+
+const faqs = [
+  {
+    q: "AI 求职面试官是免费的吗？",
+    a: "基础模拟面试与示例报告免费；完整体验按次消耗，具体以页面提示为准，不会在你不知情时扣费。",
+  },
+  {
+    q: "需要注册才能用吗？",
+    a: "不需要。可以先看示例报告、走一遍 3 分钟体验；想保存练习记录与报告时再注册。",
+  },
+  {
+    q: "录音会不会上传？",
+    a: "默认不会。录音只在浏览器本地处理，不上传服务器；只有你主动开启服务端录像时才会保存，并可在保留期内删除。",
+  },
+];
+
+function entryAction(action, id) {
+  track("entry_click", { source: action });
+  if (action === "by-job") {
+    saveInterviewPreset({});
+    router.push("/upload");
+    return;
+  }
+  if (action === "by-jd") {
+    saveInterviewPreset({ focus: "jd" });
+    router.push("/upload");
+    return;
+  }
+  if (action === "practice") {
+    saveInterviewPreset({ mode: "practice" });
+    router.push("/upload");
+    return;
+  }
+  if (action === "resume-check") {
+    router.push("/upload");
+    return;
+  }
+  if (action === "continue") {
+    const nid = Number(id);
+    if (nid) router.push(`/interview/${nid}`);
+    return;
+  }
+  if (action === "view-report") {
+    const nid = Number(id);
+    if (nid) router.push(`/report/${nid}`);
+    return;
+  }
+  show("该入口暂不可用");
+}
+
+async function markDone(planId) {
+  clear();
+  try {
+    await markTrainingDone(Number(planId));
+    show("训练任务已打卡完成", "success");
+    await loadTraining();
+  } catch (error) {
+    showError(error);
+  }
+}
+</script>
+
+<template>
+  <div class="landing">
+    <!-- 站内公告 -->
+    <div v-if="visibleAnnouncements.length" class="wrap announce-stack" aria-label="站内公告">
+      <div
+        v-for="item in visibleAnnouncements"
+        :key="item.id"
+        class="announce-item"
+        :class="`announce-${item.level || 'info'}`"
+      >
+        <span class="announce-tag">{{ ANNOUNCE_LEVELS[item.level] || "通知" }}</span>
+        <div class="announce-body">
+          <strong class="announce-title">{{ item.title }}</strong>
+          <span class="announce-text">{{ item.content }}</span>
+        </div>
+        <button
+          type="button"
+          class="announce-close"
+          aria-label="关闭公告"
+          @click="dismissAnnouncement(item.id)"
+        >×</button>
+      </div>
+    </div>
+
+    <!-- 1. Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow">
+            <svg class="eyebrow-spark" viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true" focusable="false">
+              <path d="M6 0l1.4 4.6L12 6 7.4 7.4 6 12 4.6 7.4 0 6l4.6-1.4z" />
+            </svg>
+            AI 求职面试官 · 语音实时模拟
+          </span>
+          <h1 id="hero-title" class="hero-title">
+            把每一次面试，<br />
+            提前<span class="hero-hl">练一遍</span>。
+          </h1>
+          <p class="hero-sub">
+            选个岗位，像真实面试一样开口回答。3 分钟练完，拿到一份能照着改的报告。
+          </p>
+          <div class="start">
+            <div class="start-head">
+              <span class="start-label">选个岗位，直接开始</span>
+              <a class="start-more" href="#/jobs">更多岗位 →</a>
+            </div>
+            <div class="start-jobs" role="group" aria-label="选择目标岗位">
+              <button
+                v-for="job in quickJobs"
+                :key="job"
+                type="button"
+                class="start-job"
+                :class="{ active: quickJob === job }"
+                :aria-pressed="quickJob === job ? 'true' : 'false'"
+                :disabled="quickBusy"
+                @click="quickJob = job"
+              >{{ job }}</button>
+            </div>
+            <div class="start-actions">
+              <button
+                type="button"
+                class="btn btn-signal btn-large"
+                :disabled="quickBusy"
+                @click="startFromHero"
+              >
+                {{ quickBusy ? "正在准备 3 道题…" : "开始 3 分钟练习" }}
+                <span v-if="!quickBusy" class="btn-arrow" aria-hidden="true">→</span>
+              </button>
+              <a
+                class="start-sample"
+                href="#/report/sample"
+                @click="track('entry_click', { source: 'hero_sample' })"
+              >先看示例报告</a>
+            </div>
+            <label v-if="!auth.isLoggedIn" class="start-consent">
+              <input v-model="agreed" type="checkbox" />
+              <span>
+                我已阅读并同意
+                <a href="#/legal/terms" target="_blank" rel="noopener">《用户协议》</a>与
+                <a href="#/legal/privacy" target="_blank" rel="noopener">《隐私政策》</a>
+              </span>
+            </label>
+            <p class="start-meta">3 道题 · 约 3 分钟 · 无需上传文件，纯文字作答</p>
+            <p v-if="startHint" class="start-error" role="alert">{{ startHint }}</p>
+          </div>
+          <ul class="trust">
+            <li v-for="item in ['无需注册', '3 分钟出报告', '录音仅本地处理']" :key="item">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M4 10.5 8 14.5 16 5.5" />
+              </svg>
+              {{ item }}
+            </li>
+          </ul>
+        </div>
+
+        <div class="hero-stage">
+          <span class="live-badge mono">LIVE · 模拟中</span>
+          <a class="sim-card" href="#/report/sample" aria-label="查看示例报告" @pointermove="spotlight">
+            <div class="sim-top">
+              <span class="sim-live"><i class="sim-dot" aria-hidden="true"></i>LIVE · 产品经理 · 二面</span>
+              <span class="sim-timer mono">12:48</span>
+            </div>
+
+            <div class="sim-question">
+              <span class="sim-qtag mono">追问 2 / 5</span>
+              <p class="sim-q">“如果上线后核心指标掉了 20%，你会先看哪三个数？”</p>
+            </div>
+
+            <div class="wave" aria-hidden="true">
+              <span
+                v-for="(height, index) in waves"
+                :key="index"
+                class="wave-bar"
+                :style="{ height: height + 'px', animationDelay: index * 0.06 + 's' }"
+              ></span>
+            </div>
+
+            <div class="sim-answer">
+              <p>
+                我会先拆指标：先看转化漏斗哪一层掉了，再看新老用户结构和渠道来源，最后确认是不是埋点口径变了。<span class="caret" aria-hidden="true"></span>
+              </p>
+            </div>
+
+            <div class="sim-pills">
+              <span class="sim-pill mono">结构 82</span>
+              <span class="sim-pill mono">表达 76</span>
+            </div>
+            <span class="sim-go mono" aria-hidden="true">看示例报告 →</span>
+          </a>
+          <div class="sim-note">AI 实时提示：先给结论，再展开依据。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 指标条 -->
+    <div class="metrics">
+      <div class="wrap metrics-inner">
+        <span><b class="mono">{{ shown.industries }}</b> 个行业</span>
+        <span><b class="mono">{{ shown.positions }}</b> 个岗位</span>
+        <span><b class="mono">{{ shown.questions }}</b> 道题</span>
+        <span><b class="mono">6</b> 维评分</span>
+        <span>文字 / 语音两种模式</span>
+      </div>
+    </div>
+
+    <!-- 4. 新手 3 步清单（Hero 之后） -->
+    <div class="tour-slot wrap reveal">
+      <OnboardingTour />
+    </div>
+
+    <!-- 3. 我的练习（仅登录后） -->
+    <section v-if="auth.isLoggedIn" class="section practice" aria-labelledby="practice-title">
+      <div class="wrap">
+        <div class="sec-head">
+          <div>
+            <span class="eyebrow">MY PRACTICE</span>
+            <h2 id="practice-title" class="sec-title">我的练习</h2>
+          </div>
+          <div class="sec-actions">
+            <button
+              v-if="ongoingItem"
+              type="button"
+              class="btn btn-secondary btn-small"
+              @click="entryAction('continue', ongoingItem.id)"
+            >继续上次面试</button>
+            <button type="button" class="btn btn-primary btn-small" @click="entryAction('by-job')">新建一场</button>
+          </div>
+        </div>
+
+        <AlertBox :tone="notice.tone" :message="notice.message" />
+
+        <div class="practice-grid">
+          <article class="p-card" @pointermove="spotlight">
+            <a class="p-cover" href="#/history" aria-label="查看全部练习记录"></a>
+            <div class="p-head">
+              <h3 class="p-title">最近战绩</h3>
+              <span class="label">RECENT</span>
+            </div>
+            <div v-if="loading" class="p-muted">加载中…</div>
+            <template v-else>
+              <div class="p-scoreline">
+                <strong class="p-score">{{ averageScore }}</strong>
+                <span class="p-scorecap">近 10 次平均分</span>
+              </div>
+              <p class="p-mini">已完成 {{ finished.total || 0 }} 场 · 简历 {{ resumesTotal }} 份 · 24h 新建 {{ lastDayTotal }}</p>
+
+              <template v-if="latest">
+                <a class="p-latest" :href="`#/report/${latest.id}`">
+                  <span class="p-latest-score mono">{{ Math.round(Number(latest.total_score) || 0) }}</span>
+                  <span class="p-latest-body">
+                    <strong>{{ latest.job_title || "未命名岗位" }}</strong>
+                    <span class="p-muted">{{ latest.mode_label || "模拟面试" }} · {{ formatDate(latest.created_at) }}</span>
+                  </span>
+                  <span class="p-arrow" aria-hidden="true">→</span>
+                </a>
+                <div class="p-recent">
+                  <a v-for="item in recentList" :key="item.id" class="p-row" :href="`#/report/${item.id}`">
+                    <span class="p-row-name">{{ item.job_title || "未命名岗位" }}</span>
+                    <span class="p-row-date">{{ formatDate(item.created_at) }}</span>
+                    <span class="p-row-score mono">{{ Math.round(Number(item.total_score) || 0) }}</span>
+                  </a>
+                </div>
+              </template>
+              <p v-else class="p-empty">完成第一场模拟面试后，这里会展示得分与复盘入口。</p>
+            </template>
+          </article>
+
+          <article class="p-card" @pointermove="spotlight">
+            <a class="p-cover" :href="practiceLink" aria-label="查看报告与训练计划"></a>
+            <div class="p-head">
+              <h3 class="p-title">今日训练</h3>
+              <span class="label">TODAY</span>
+            </div>
+            <div v-if="loading" class="p-muted">加载中…</div>
+            <template v-else>
+              <p class="p-mini">
+                今日 {{ (training.today || []).length }} 项 · 累计待完成 {{ Number(training.pending) || 0 }} / {{ Number(training.total) || 0 }} · 完成度 {{ Number(training.completion_rate) || 0 }}%
+              </p>
+              <p v-if="!(training.today || []).length" class="p-empty">
+                {{ Number(training.total) ? "今日任务已全部打卡，剩余任务会随后续几天解锁。" : "完成一场面试后，会按薄弱点生成 7 天训练计划。" }}
+              </p>
+              <ul v-else class="p-tasks">
+                <li v-for="task in training.today" :key="task.id" class="p-task">
+                  <div class="p-task-body">
+                    <span class="p-task-tag mono">{{ task.knowledge_point }} · 第 {{ task.day_index }} 天</span>
+                    <p>{{ task.task_text }}</p>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-small" @click="markDone(task.id)">打卡</button>
+                </li>
+              </ul>
+            </template>
+          </article>
+
+          <article class="p-card" @pointermove="spotlight">
+            <a class="p-cover" :href="practiceLink" aria-label="查看薄弱知识点对应的报告"></a>
+            <div class="p-head">
+              <h3 class="p-title">薄弱知识点</h3>
+              <span class="label">FOCUS</span>
+            </div>
+            <div v-if="loading" class="p-muted">加载中…</div>
+            <template v-else>
+              <p v-if="!weakItems.length" class="p-empty">完成 2–3 场面试后，会自动汇总薄弱知识点与变化。</p>
+              <ul v-else class="p-weak">
+                <li v-for="item in weakItems" :key="item.name" class="p-weak-item">
+                  <div class="p-weak-top">
+                    <span>{{ item.name }}</span>
+                    <span class="mono">{{ item.level }} {{ Math.round(Number(item.score) || 0) }}</span>
+                  </div>
+                  <div class="p-bar">
+                    <span :style="{ width: Math.max(0, Math.min(100, Number(item.score) || 0)) + '%' }"></span>
+                  </div>
+                </li>
+              </ul>
+            </template>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 报告预览 -->
+    <section class="section report-preview reveal">
+      <div class="wrap report-grid">
+        <div class="report-stage">
+          <span class="sample-tag mono">示例报告 · SAMPLE</span>
+          <a class="report-card" href="#/report/sample" aria-label="查看示例报告" @pointermove="spotlight">
+            <div class="report-card-head">
+              <div>
+                <span class="label">INTERVIEW REPORT</span>
+                <h3 class="report-card-title">产品经理 · 二面模拟</h3>
+                <p class="report-card-meta">8 题 · 18 分钟 · 语音模式</p>
+              </div>
+              <div class="ring">
+                <svg viewBox="0 0 92 92" width="92" height="92" aria-hidden="true" focusable="false">
+                  <circle cx="46" cy="46" r="38" fill="none" stroke="var(--line)" stroke-width="6" />
+                  <circle class="ring-draw" cx="46" cy="46" r="38" fill="none" stroke="var(--signal)" stroke-width="6" stroke-linecap="round" stroke-dasharray="238.8" transform="rotate(-90 46 46)" />
+                </svg>
+                <span class="ring-num">86</span>
+              </div>
+            </div>
+
+            <div class="dims">
+              <div v-for="dim in reportDims" :key="dim.label" class="dim">
+                <span class="dim-label">{{ dim.label }}</span>
+                <span class="dim-track"><i :style="{ '--w': dim.value + '%' }"></i></span>
+                <span class="dim-val mono">{{ dim.value }}</span>
+              </div>
+            </div>
+
+            <div class="verdict">
+              <span class="label">AI 总评</span>
+              <p>结论清楚、结构完整；把量化结果补上，这一场就能进下一轮。</p>
+            </div>
+            <span class="report-go mono" aria-hidden="true">查看完整报告 →</span>
+          </a>
+        </div>
+
+        <div class="report-copy">
+          <span class="eyebrow">报告样例</span>
+          <h3 class="report-h3">不是打分，是告诉你下一句怎么说。</h3>
+          <ul class="check-list">
+            <li>每题标注：哪一句是有效证据，哪一句是空话</li>
+            <li>给出可以直接照读的改写版本</li>
+            <li>六维评分之外，指出下一场最该补的一个短板</li>
+            <li>报告 3 分钟内生成，可导出 PDF</li>
+          </ul>
+          <a class="btn btn-primary" href="#/report/sample">看示例报告</a>
+          <p class="report-note">左侧为静态演示样例，分数与评语仅用于说明报告结构。</p>
+        </div>
+      </div>
+    </section>
+    <!-- 7. 岗位 -->
+    <section class="section jobs reveal">
+      <div class="wrap">
+        <div class="sec-head">
+          <div>
+            <span class="eyebrow">岗位题库</span>
+            <h2 class="sec-title">从你的目标岗位开始。</h2>
+          </div>
+          <a class="jobs-all mono" href="#/jobs">全部岗位 →</a>
+        </div>
+        <div class="job-grid">
+          <a
+            v-for="(job, index) in jobs"
+            :key="job"
+            class="job-item"
+            href="#/jobs"
+            :style="{ '--i': index }"
+            @pointermove="spotlight"
+          >
+            <span class="job-name">{{ job }}</span>
+            <span class="job-link mono">查看题库<i class="job-arrow" aria-hidden="true">→</i></span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. FAQ -->
+    <section id="faq" class="section faq reveal">
+      <div class="wrap">
+        <div class="sec-head">
+          <div>
+            <span class="eyebrow">常见问题</span>
+            <h2 class="sec-title">上手前，先搞清楚这三件事。</h2>
+          </div>
+        </div>
+        <div class="faq-list">
+          <details
+            v-for="(item, index) in faqs"
+            :key="item.q"
+            class="faq-item"
+            :style="{ '--i': index }"
+          >
+            <summary class="faq-q">
+              <span>{{ item.q }}</span>
+              <i class="faq-plus" aria-hidden="true">+</i>
+            </summary>
+            <p class="faq-a">{{ item.a }}</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- 12. 深色 CTA -->
+    <section class="section cta-section reveal">
+      <div class="wrap">
+        <div class="cta">
+          <div class="cta-body">
+            <h2 class="cta-title">先在这里，被追问一次。</h2>
+            <p class="cta-sub">3 道题，3 分钟，不用注册。</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-signal btn-large" href="#/prepare?quick=1">3 分钟体验<span class="btn-arrow" aria-hidden="true">→</span></a>
+            <a class="btn btn-large cta-ghost" href="#/upload">上传简历</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.landing {
+  display: block;
+  padding-bottom: 24px;
+}
+
+#faq {
+  scroll-margin-top: 88px;
+}
+
+.sec-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px 40px;
+  margin-bottom: 34px;
+}
+
+.sec-head .eyebrow {
+  margin-bottom: 12px;
+}
+
+.sec-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(30px, 3.2vw, 42px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.035em;
+  color: var(--text);
+}
+
+.sec-sub {
+  max-width: 27em;
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.sec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 进入视口的轻量上浮 */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+
+.reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- Hero ---------- */
+.hero {
+  padding: 24px 0 48px;
+}
+
+.hero-copy > * {
+  animation: riseIn 0.6s var(--ease) both;
+}
+
+.hero-copy > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+
+.hero-copy > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+
+.hero-copy > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+
+.hero-copy > :nth-child(5) {
+  animation-delay: 0.24s;
+}
+
+.hero-stage {
+  animation: riseIn 0.7s var(--ease) 0.16s both;
+}
+
+.eyebrow-spark {
+  margin-right: 7px;
+  color: var(--signal);
+  animation: sparkPulse 2.8s ease-in-out infinite;
+}
+
+@keyframes riseIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sparkPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.05);
+  }
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: 64px;
+  align-items: center;
+}
+
+.hero-copy {
+  min-width: 0;
+}
+
+.hero-title {
+  margin: 0 0 22px;
+  font-family: var(--serif);
+  font-size: clamp(38px, 4.1vw, 58px);
+  font-weight: 700;
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+  color: var(--text);
+}
+
+.hero-hl {
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+  color: var(--signal);
+}
+
+.hero-hl::after {
+  content: "";
+  position: absolute;
+  left: -1.5%;
+  right: -2%;
+  bottom: 2px;
+  z-index: -1;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--lime);
+  opacity: 0.85;
+  transform: skewX(-9deg) rotate(-0.6deg);
+  transform-origin: left center;
+  animation: hlDraw 0.5s var(--ease) 0.42s both;
+}
+
+@keyframes hlDraw {
+  from {
+    transform: skewX(-9deg) rotate(-0.6deg) scaleX(0);
+  }
+  to {
+    transform: skewX(-9deg) rotate(-0.6deg) scaleX(1);
+  }
+}
+
+.hero-sub {
+  max-width: 29em;
+  margin: 0 0 28px;
+  color: var(--text-soft);
+  font-size: 15.5px;
+  line-height: 1.8;
+}
+
+/* ---------- 首屏开练面板 ---------- */
+.start {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 520px;
+}
+
+.start-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.start-label {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.start-more {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-decoration: none;
+  transition: color 0.15s var(--ease);
+}
+
+.start-more:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.start-jobs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.start-job {
+  padding: 7px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.start-job:hover:not(:disabled) {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.start-job.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.start-job:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 2px;
+}
+
+.start-sample {
+  color: var(--text-soft);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.start-sample:hover {
+  color: var(--text);
+}
+
+.start-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.start-consent input {
+  flex-shrink: 0;
+  margin-top: 3px;
+  accent-color: var(--signal);
+}
+
+.start-consent a {
+  color: var(--text-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.start-consent a:hover {
+  color: var(--text);
+}
+
+.start-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.start-error {
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.trust {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.trust li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trust svg {
+  color: var(--ok);
+}
+
+/* ---------- 面试模拟卡 ---------- */
+.hero-stage {
+  position: relative;
+  min-width: 0;
+}
+
+.live-badge {
+  position: absolute;
+  top: -13px;
+  right: 18px;
+  z-index: 2;
+  padding: 5px 10px;
+  border-radius: var(--pill);
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.sim-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+  border-radius: var(--r-lg);
+  background: var(--navy);
+  color: var(--cream);
+  box-shadow: var(--shadow-hero);
+}
+
+.sim-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.sim-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: color-mix(in srgb, var(--cream) 82%, transparent);
+  letter-spacing: 0.02em;
+}
+
+.sim-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+  animation: livePulse 1.2s ease-in-out infinite;
+}
+
+.sim-timer {
+  color: color-mix(in srgb, var(--cream) 62%, transparent);
+  font-size: 12px;
+}
+
+.sim-question {
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--cream) 12%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--cream) 6%, transparent);
+}
+
+.sim-qtag {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--mint);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.sim-q {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 20px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  color: var(--cream);
+}
+
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 30px;
+  padding: 0 2px;
+}
+
+.wave-bar {
+  flex: 0 0 4px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--mint);
+  opacity: 0.85;
+  transform-origin: center;
+  animation: waveBreath 1.2s ease-in-out infinite alternate;
+}
+
+.sim-answer {
+  padding-left: 12px;
+  border-left: 2px solid var(--signal);
+}
+
+.sim-answer p {
+  margin: 0;
+  color: color-mix(in srgb, var(--cream) 84%, transparent);
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--cream);
+  animation: caretBlink 1s steps(2, start) infinite;
+}
+
+.sim-pills {
+  display: flex;
+  gap: 8px;
+}
+
+.sim-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--cream) 20%, transparent);
+  border-radius: var(--pill);
+  color: color-mix(in srgb, var(--cream) 76%, transparent);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.sim-note {
+  position: absolute;
+  right: -8px;
+  bottom: -24px;
+  width: 178px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.55;
+  box-shadow: var(--shadow-card);
+  transform: rotate(-2.2deg);
+}
+
+/* ---------- 指标条 ---------- */
+.metrics {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+@media (min-width: 761px) {
+  .metrics {
+    margin-inline: -24px;
+    padding-inline: 24px;
+  }
+}
+
+.metrics-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.metrics-inner b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- 新手 3 步清单 ---------- */
+.tour-slot {
+  padding-top: 36px;
+}
+
+/* ---------- 我的练习 ---------- */
+.practice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.p-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.p-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.p-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.p-muted {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.p-scoreline {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.p-score {
+  font-family: var(--serif);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.p-scorecap {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.p-mini {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.p-latest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.p-latest:hover {
+  border-color: var(--line-strong);
+  text-decoration: none;
+}
+
+.p-latest-score {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--signal);
+}
+
+.p-latest-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.p-latest-body strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-arrow {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.p-recent {
+  display: flex;
+  flex-direction: column;
+}
+
+.p-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 26px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.p-row:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.p-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-row-date {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.p-row-score {
+  color: var(--text);
+  text-align: right;
+}
+
+.p-empty {
+  margin: 0;
+  padding: 10px 0 2px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.p-tasks,
+.p-weak {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.p-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.p-task:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.p-task-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.p-task-tag {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.p-task-body p {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.65;
+  color: var(--text-soft);
+}
+
+.p-task .btn {
+  flex-shrink: 0;
+}
+
+.p-weak-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+
+.p-weak-top .mono {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.p-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.p-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text);
+}
+
+/* ---------- 报告预览 ---------- */
+
+/* ---------- 报告预览 ---------- */
+.report-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: 64px;
+  align-items: center;
+}
+
+.report-stage {
+  position: relative;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.sample-tag {
+  position: absolute;
+  top: 0;
+  left: 14px;
+  z-index: 2;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--pill);
+  background: var(--signal-soft);
+  color: var(--signal-deep);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+}
+
+.report-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+  transform: rotate(-0.6deg);
+}
+
+.report-card .label {
+  color: var(--muted);
+}
+
+.report-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.report-card-title {
+  margin: 6px 0 4px;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.report-card-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ring {
+  position: relative;
+  flex-shrink: 0;
+  width: 92px;
+  height: 92px;
+}
+
+.ring-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dims {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dim {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 10px;
+}
+
+.dim-label {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.dim-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.dim-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-2);
+}
+
+.dim-val {
+  color: var(--ink-2);
+  font-size: 11px;
+  text-align: right;
+}
+
+.verdict {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.verdict .label {
+  color: var(--signal-deep);
+}
+
+.verdict p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.report-h3 {
+  margin: 0 0 22px;
+  font-family: var(--serif);
+  font-size: clamp(26px, 2.6vw, 34px);
+  font-weight: 700;
+  line-height: 1.26;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 26px;
+  padding: 0;
+  list-style: none;
+}
+
+.check-list li {
+  position: relative;
+  padding-left: 26px;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.check-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.42em;
+  width: 12px;
+  height: 7px;
+  border-left: 1.5px solid var(--ok);
+  border-bottom: 1.5px solid var(--ok);
+  transform: rotate(-45deg);
+}
+
+.report-note {
+  margin: 14px 0 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+/* ---------- 岗位 ---------- */
+.jobs-all {
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+}
+
+.jobs-all:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.job-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+
+.job-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background 0.15s var(--ease);
+}
+
+.job-item:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.job-name {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.job-link {
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.job-arrow {
+  display: inline-block;
+  margin-left: 5px;
+  font-style: normal;
+  transition: transform 0.18s var(--ease);
+}
+
+.job-item:hover .job-arrow {
+  transform: translateX(3px);
+}
+
+/* ---------- FAQ ---------- */
+.faq-list {
+  max-width: 860px;
+  border-top: 1px solid var(--line);
+}
+
+.faq-item {
+  border-bottom: 1px solid var(--line);
+}
+
+.faq-q {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px 4px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.6;
+  list-style: none;
+  cursor: pointer;
+}
+
+.faq-q::-webkit-details-marker {
+  display: none;
+}
+
+.faq-q::marker {
+  content: "";
+}
+
+.faq-plus {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 18px;
+  font-style: normal;
+  line-height: 1;
+  transition: transform 0.2s var(--ease), color 0.2s var(--ease);
+}
+
+.faq-item[open] .faq-plus {
+  color: var(--signal);
+  transform: rotate(45deg);
+}
+
+.faq-a {
+  max-width: 46em;
+  margin: 0;
+  padding: 0 40px 20px 4px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+
+/* ---------- 深色 CTA ---------- */
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px 36px;
+  padding: 36px 44px;
+  border-radius: 22px;
+  background: var(--navy);
+  color: var(--cream);
+}
+
+.cta-body {
+  min-width: 0;
+}
+
+.cta-title {
+  margin: 0 0 8px;
+  font-family: var(--serif);
+  font-size: clamp(24px, 2.2vw, 32px);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  color: var(--cream);
+}
+
+.cta-sub {
+  margin: 0;
+  color: color-mix(in srgb, var(--cream) 72%, transparent);
+  font-size: 14px;
+}
+
+.cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.cta-ghost {
+  border-color: color-mix(in srgb, var(--cream) 38%, transparent);
+  background: transparent;
+  color: var(--cream);
+}
+
+.cta-ghost:hover:not(:disabled) {
+  border-color: var(--cream);
+  background: color-mix(in srgb, var(--cream) 8%, transparent);
+  color: var(--cream);
+}
+
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.btn-arrow {
+  display: inline-block;
+  margin-left: 2px;
+  transition: transform 0.18s var(--ease);
+}
+
+.btn:hover .btn-arrow {
+  transform: translateX(3px);
+}
+
+@keyframes waveBreath {
+  from {
+    transform: scaleY(0.45);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes caretBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---------- 动态增强 ---------- */
+/* 报告分数环：区块进入视口时从 0 画到 86 */
+.ring-draw {
+  stroke-dashoffset: 238.8;
+}
+
+.reveal.is-in .ring-draw {
+  animation: ringDraw 1.1s 0.15s var(--ease) forwards;
+}
+
+@keyframes ringDraw {
+  to {
+    stroke-dashoffset: 33.4;
+  }
+}
+
+/* 六维条：依次生长 */
+.dim-track i {
+  width: 0;
+  transition: width 0.8s var(--ease);
+}
+
+.reveal.is-in .dim-track i {
+  width: var(--w, 0%);
+}
+
+.reveal.is-in .dim:nth-child(2) .dim-track i {
+  transition-delay: 0.07s;
+}
+
+.reveal.is-in .dim:nth-child(3) .dim-track i {
+  transition-delay: 0.14s;
+}
+
+.reveal.is-in .dim:nth-child(4) .dim-track i {
+  transition-delay: 0.21s;
+}
+
+.reveal.is-in .dim:nth-child(5) .dim-track i {
+  transition-delay: 0.28s;
+}
+
+/* 岗位与 FAQ：逐个错开上浮 */
+.reveal.is-in .job-item,
+.reveal.is-in .faq-item {
+  animation: riseIn 0.5s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+.reveal.is-in .faq-item {
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+
+@media (min-width: 1081px) {
+  .sim-card {
+    animation: floatCard 7s ease-in-out infinite;
+  }
+
+  .sim-note {
+    animation: floatNote 7s ease-in-out infinite;
+  }
+}
+
+@keyframes floatCard {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes floatNote {
+  0%,
+  100% {
+    transform: rotate(-2.2deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-2.2deg) translateY(-6px);
+  }
+}
+
+/* 报告卡悬停时扶正并轻抬 */
+.report-card {
+  transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease);
+}
+
+.report-card:hover {
+  transform: rotate(0deg) translateY(-4px);
+  box-shadow: 0 22px 46px -22px rgba(20, 22, 26, 0.42);
+}
+
+/* ---------- 卡片可点击 ---------- */
+a.sim-card,
+a.report-card,
+a.sim-card:hover,
+a.report-card:hover {
+  text-decoration: none;
+}
+
+a.sim-card {
+  color: var(--cream);
+  transition: box-shadow 0.25s var(--ease);
+}
+
+a.sim-card:hover {
+  box-shadow: var(--shadow-hero), 0 0 0 1px rgba(247, 243, 234, 0.2);
+}
+
+a.sim-card:active {
+  box-shadow: var(--shadow-hero), 0 0 0 2px rgba(247, 243, 234, 0.32);
+}
+
+.sim-go,
+.report-go {
+  align-self: flex-start;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  transition: color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.sim-go {
+  color: rgba(247, 243, 234, 0.5);
+}
+
+.report-go {
+  color: var(--muted);
+}
+
+a.sim-card:hover .sim-go {
+  color: var(--cream);
+  transform: translateX(3px);
+}
+
+a.report-card:hover .report-go {
+  color: var(--ink);
+  transform: translateX(3px);
+}
+
+/* 我的练习卡片：整卡覆盖一层链接，内部链接与按钮保持可点 */
+.p-card {
+  position: relative;
+  transition: border-color 0.18s var(--ease), transform 0.18s var(--ease),
+    box-shadow 0.18s var(--ease);
+}
+
+.p-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.p-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.p-card a:not(.p-cover),
+.p-card button {
+  position: relative;
+  z-index: 2;
+}
+
+.p-cover:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+/* ---------- 卡片动效：鼠标跟随高光 + 按压反馈 ---------- */
+.sim-card,
+.report-card,
+.p-card,
+.job-item {
+  position: relative;
+  isolation: isolate;
+}
+
+.sim-card::after,
+.report-card::after,
+.p-card::after,
+.job-item::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    var(--accent-soft),
+    transparent 62%
+  );
+  transition: opacity 0.25s var(--ease);
+}
+
+.sim-card::after {
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(247, 243, 234, 0.16),
+    transparent 62%
+  );
+}
+
+.report-card::after {
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(244, 81, 44, 0.16),
+    transparent 62%
+  );
+}
+
+.sim-card:hover::after,
+.report-card:hover::after,
+.p-card:hover::after,
+.job-item:hover::after {
+  opacity: 1;
+}
+
+.report-card:hover {
+  transform: rotate(0deg) translateY(-4px) scale(1.004);
+}
+
+.report-card:active {
+  transform: rotate(0deg) translateY(-1px) scale(0.994);
+  transition-duration: 0.08s;
+}
+
+.p-card:active {
+  transform: translateY(0) scale(0.99);
+  box-shadow: none;
+  transition-duration: 0.08s;
+}
+
+/* 岗位格：左侧信号条展开，名称右移 */
+.job-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--signal);
+  transform: scaleY(0);
+  transform-origin: top center;
+  transition: transform 0.22s var(--ease);
+}
+
+.job-item:hover::before,
+.job-item:focus-visible::before {
+  transform: scaleY(1);
+}
+
+.job-name {
+  display: inline-block;
+  transition: transform 0.2s var(--ease);
+}
+
+.job-item:hover .job-name {
+  transform: translateX(4px);
+}
+
+.job-item:active {
+  background: var(--surface-strong);
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1080px) {
+  .hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+  }
+
+  .hero-sub {
+    max-width: none;
+  }
+
+  .practice-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 44px;
+  }
+}
+
+@media (max-width: 760px) {
+  .metrics {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+
+  .hero {
+    padding-top: 8px;
+    padding-bottom: 48px;
+  }
+
+  .hero-title {
+    font-size: clamp(34px, 9vw, 44px);
+    margin-bottom: 18px;
+  }
+
+  .hero-sub {
+    font-size: 14.5px;
+    margin-bottom: 22px;
+  }
+
+  .start-actions {
+    gap: 10px 14px;
+  }
+
+  .start-actions .btn {
+    padding-left: 18px;
+    padding-right: 18px;
+    font-size: 13.5px;
+  }
+
+  .start-job {
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+
+  .sim-card {
+    padding: 18px;
+    border-radius: 20px;
+  }
+
+  .sim-q {
+    font-size: 18px;
+  }
+
+  .sim-note {
+    right: 6px;
+    bottom: -20px;
+    width: 164px;
+    font-size: 11px;
+  }
+
+  .metrics-inner {
+    justify-content: flex-start;
+    gap: 8px 18px;
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+
+  .sec-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 26px;
+  }
+
+  .sec-title {
+    font-size: 30px;
+  }
+
+  .sec-sub {
+    max-width: none;
+  }
+
+  .practice-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-stage {
+    display: none;
+  }
+
+  .report-card {
+    padding: 18px;
+    transform: none;
+  }
+
+  .report-card-title {
+    font-size: 18px;
+  }
+
+  .report-h3 {
+    font-size: 28px;
+  }
+
+  .job-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .job-item {
+    padding: 12px;
+    gap: 6px;
+    font-size: 13px;
+  }
+
+  .job-link {
+    font-size: 9px;
+  }
+
+  .faq-q {
+    padding: 16px 2px;
+    font-size: 14.5px;
+  }
+
+  .faq-a {
+    padding-right: 12px;
+  }
+
+  .cta {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 28px 24px;
+    border-radius: 18px;
+  }
+}
+
+@media (max-width: 460px) {
+  .trust {
+    gap: 8px 14px;
+    font-size: 12px;
+  }
+
+  .sim-q {
+    font-size: 17px;
+  }
+
+  .ring {
+    width: 78px;
+    height: 78px;
+  }
+
+  .ring svg {
+    width: 78px;
+    height: 78px;
+  }
+
+  .ring-num {
+    font-size: 22px;
+  }
+
+  .dim {
+    grid-template-columns: 54px minmax(0, 1fr) 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sim-dot,
+  .wave-bar,
+  .caret,
+  .eyebrow-spark,
+  .hero-copy > *,
+  .hero-stage,
+  .hero-hl::after,
+  .sim-card,
+  .sim-note,
+  .reveal.is-in .job-item,
+  .reveal.is-in .faq-item,
+  .ring-draw {
+    animation: none;
+  }
+
+  .ring-draw {
+    stroke-dashoffset: 33.4;
+  }
+
+  .reveal.is-in .dim-track i {
+    transition: none;
+    width: var(--w, 0%);
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .report-card {
+    transform: none;
+    transition: none;
+  }
+
+  .report-card:hover,
+  .report-card:active,
+  .p-card:active,
+  .job-item:hover .job-name {
+    transform: none;
+  }
+
+  .job-item::before,
+  .job-item:hover::before,
+  .job-name,
+  .sim-card::after,
+  .report-card::after,
+  .p-card::after,
+  .job-item::after {
+    transition: none;
+  }
+}
+</style>
+
+<style scoped>
+.announce-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+}
+
+.announce-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.announce-info {
+  border-left-color: var(--primary);
+}
+
+.announce-warning {
+  border-left-color: #d97706;
+}
+
+.announce-success {
+  border-left-color: #16a34a;
+}
+
+.announce-tag {
+  flex: none;
+  margin-top: 1px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.announce-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.announce-title {
+  font-size: 14px;
+}
+
+.announce-text {
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.announce-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.announce-close:hover {
+  color: var(--text);
+}
+</style>
+
+<style scoped>
+/* 首页局部色谱：主视觉与练习卡不再只有单一深蓝 */
+.hero {
+  position: relative;
+  isolation: isolate;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  top: -60px;
+  right: 0;
+  width: min(620px, 70%);
+  height: 420px;
+  z-index: -1;
+  background:
+    radial-gradient(closest-side, rgba(124, 156, 255, 0.18), transparent 72%),
+    radial-gradient(closest-side at 76% 62%, rgba(91, 211, 174, 0.14), transparent 70%),
+    radial-gradient(closest-side at 30% 80%, rgba(244, 81, 44, 0.12), transparent 70%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.sim-card {
+  background:
+    radial-gradient(420px 260px at 100% 0%, rgba(91, 211, 174, 0.22), transparent 62%),
+    radial-gradient(340px 240px at 0% 100%, rgba(124, 156, 255, 0.2), transparent 60%),
+    var(--navy);
+}
+
+.p-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.p-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--p-accent, var(--cobalt)), transparent 88%);
+}
+
+.practice-grid .p-card:nth-child(3n + 1) {
+  --p-accent: var(--cobalt);
+}
+
+.practice-grid .p-card:nth-child(3n + 2) {
+  --p-accent: var(--jade);
+}
+
+.practice-grid .p-card:nth-child(3n + 3) {
+  --p-accent: var(--signal);
+}
+
+/* 报告卡：纸面加一点暖光 */
+.report-card {
+  background:
+    radial-gradient(320px 200px at 100% 0%, rgba(244, 81, 44, 0.1), transparent 70%),
+    linear-gradient(180deg, #FFFDF7, var(--cream));
+}
+</style>

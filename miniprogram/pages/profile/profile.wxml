@@ -1,0 +1,38 @@
+<view class="container">
+  <view class="profile-head">
+    <view class="avatar-lg">{{avatar}}</view>
+    <view class="profile-info">
+      <view class="profile-name">{{loading ? '加载中…' : nickname}}</view>
+      <view class="profile-sub">{{guest ? '游客账号' : '@' + username}}</view>
+    </view>
+    <text class="tag tag-warn" wx:if="{{guest}}">游客</text>
+  </view>
+
+  <view class="card">
+    <view class="card-title">账号资料</view>
+    <view class="info-row">
+      <text class="info-label">昵称</text>
+      <text class="info-value">{{nickname}}</text>
+    </view>
+    <view class="info-row">
+      <text class="info-label">用户名</text>
+      <text class="info-value">{{username}}</text>
+    </view>
+    <view class="info-row">
+      <text class="info-label">手机号</text>
+      <text class="info-value">{{phoneText}}</text>
+    </view>
+    <view class="info-row">
+      <text class="info-label">账号类型</text>
+      <text class="info-value">{{guest ? '游客（限 1 次面试）' : '正式账号'}}</text>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">关于</view>
+    <view class="about-text">AI 面试官小程序 {{version}}，与 Web 端共用同一后端账号与数据，记录仅本人可见。</view>
+    <view class="about-text">面试作答、简历上传、训练计划等完整功能请在 Web 端使用；小程序提供登录、面试记录查看与报告阅读。</view>
+  </view>
+
+  <button class="btn btn-danger logout-btn" bindtap="logout" disabled="{{loading}}">退出登录</button>
+</view>

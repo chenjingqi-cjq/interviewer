@@ -1,0 +1,68 @@
+<view class="login-page">
+  <view class="brand">
+    <view class="brand-badge">AI</view>
+    <view class="brand-title">AI 面试官</view>
+    <view class="brand-sub">模拟真实面试 · 多维度评估 · 一键生成报告</view>
+  </view>
+
+  <view class="card login-card" wx:if="{{!checking}}">
+    <form bindsubmit="handleLogin">
+      <view class="field">
+        <text class="field-label">用户名</text>
+        <input
+          class="input"
+          name="username"
+          value="{{username}}"
+          placeholder="请输入用户名"
+          placeholder-class="placeholder"
+          confirm-type="next"
+          bindinput="onUsernameInput"
+        />
+      </view>
+      <view class="field">
+        <text class="field-label">密码</text>
+        <input
+          class="input"
+          name="password"
+          password
+          value="{{password}}"
+          placeholder="请输入密码"
+          placeholder-class="placeholder"
+          confirm-type="done"
+          bindinput="onPasswordInput"
+        />
+      </view>
+      <view class="error-text error-block" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+      <button
+        class="btn btn-primary submit"
+        form-type="submit"
+        loading="{{loading}}"
+        disabled="{{loading || guestLoading || wechatLoading}}"
+      >{{loading ? '登录中…' : '登录'}}</button>
+    </form>
+
+    <view class="divider"><text>或</text></view>
+
+    <button
+      class="btn btn-ghost"
+      bindtap="handleGuest"
+      loading="{{guestLoading}}"
+      disabled="{{loading || guestLoading || wechatLoading}}"
+    >{{guestLoading ? '进入中…' : '游客体验'}}</button>
+    <button
+      class="btn btn-primary wechat-btn"
+      bindtap="handleWechatLogin"
+      loading="{{wechatLoading}}"
+      disabled="{{loading || guestLoading || wechatLoading}}"
+    >{{wechatLoading ? '登录中…' : '微信一键登录'}}</button>
+    <view class="hint">游客可体验 1 次面试，登录后可保存全部面试与报告</view>
+
+    <view class="agree-row">
+      <checkbox checked="{{agreed}}" bindtap="toggleAgree" color="#4f46e5" />
+      <text class="agree-text" bindtap="toggleAgree">我已阅读并同意</text>
+      <text class="agree-link" bindtap="showLegal">《用户协议》与《隐私政策》</text>
+    </view>
+  </view>
+
+  <view class="checking" wx:else>正在检查登录状态…</view>
+</view>

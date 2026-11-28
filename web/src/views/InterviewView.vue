@@ -1,0 +1,2737 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref, watch, nextTick } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import {
+  finishInterview,
+  getInterview,
+  retakeInterview,
+  skipInterview,
+  submitAnswer,
+} from "@/api/index.js";
+import { ensureConsents } from "@/composables/useConsents.js";
+import { useInterviewMedia } from "@/composables/useInterviewMedia.js";
+import { useUiStore } from "@/stores/ui.js";
+import {
+  CATEGORY_NAMES,
+  DIFFICULTY_LABELS,
+  DIFFICULTY_NAMES,
+  QUESTION_DIMENSION_NAMES,
+  VOICE_LABELS,
+} from "@/utils/labels.js";
+import { clamp } from "@/utils/format.js";
+import { track } from "@/utils/track.js";
+import { useNotice } from "@/composables/ui.js";
+import AlertBox from "@/components/ui/AlertBox.vue";
+
+const route = useRoute();
+const router = useRouter();
+const ui = useUiStore();
+const id = computed(() => route.params.id || "");
+const isQuick = computed(() => route.query.mode === "quick");
+const { notice, show, clear, showError } = useNotice();
+
+// 标记面试已结束跳转报告，避免离开页面时被误判为中途放弃。
+let completed = false;
+function goReport() {
+  completed = true;
+  const quickQuery = isQuick.value ? "?mode=quick" : "";
+  router.replace("/report/" + id.value + quickQuery);
+}
+
+const VOICE_PITCH = {
+  female_warm: 1.0,
+  female_bright: 1.12,
+  male_calm: 0.85,
+  male_energetic: 0.92,
+};
+
+const media = useInterviewMedia({
+  onNotice: (message, tone, ttl) => show(message, tone || "warning"),
+  onFaceMissing: () => {},
+  elapsedSeconds: () => elapsedState.seconds,
+});
+
+const phase = ref("loading"); // loading | notfound | expired | ready
+const data = ref(null);
+const errorMessage = ref("");
+const actionInFlight = ref(false);
+const paused = ref(false);
+const offline = ref(false);
+const cameraFailed = ref(false); // 摄像头开启失败后降级为文字作答
+const waitText = ref(""); // 评分等待提示（含已等待秒数）
+
+/* ---------------- 计时（锚定截止时间，后台节流不说谎） ---------------- */
+let timerHandle = null;
+let timerDeadline = null;
+let timerFired = false;
+let timerPausedRemaining = null;
+let timerResume = null;
+let timerResyncing = false;
+const questionTimerText = ref("准备中…");
+const questionTimerClass = ref("timer-chip");
+const followUpTimerText = ref("追问计时");
+const timeoutHintVisible = ref(false);
+
+function clearTimer() {
+  if (timerHandle !== null) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+}
+function anchorDeadline(seconds) {
+  return Date.now() + Math.max(0, Number(seconds) || 0) * 1000;
+}
+function secondsLeft(deadline) {
+  return Number.isFinite(deadline) ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0;
+}
+function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/* 已用时长（暂停不累计） */
+const elapsedState = {
+  interviewId: null,
+  seconds: 0,
+  handle: null,
+  paused: false,
+  base: 0,
+  anchor: null,
+};
+const elapsedText = ref("已用 00:00");
+function elapsedTotal() {
+  const running = elapsedState.anchor === null ? 0 : Math.floor((Date.now() - elapsedState.anchor) / 1000);
+  return Math.max(0, elapsedState.base + running);
+}
+function clearElapsedTimer() {
+  if (elapsedState.handle !== null) {
+    clearInterval(elapsedState.handle);
+    elapsedState.handle = null;
+  }
+}
+
+/* ---------------- 等待反馈（评分十几秒，显示已等待秒数） ---------------- */
+let waitHandle = null;
+let waitStartedAt = 0;
+let noticeHoldUntil = 0;
+function holdNotice(message, tone, holdMs) {
+  noticeHoldUntil = Date.now() + (holdMs || 2500);
+  show(message, tone || "warning");
+}
+function startWait(text) {
+  stopWait();
+  waitStartedAt = Date.now();
+  const render = () => {
+    if (Date.now() < noticeHoldUntil) return;
+    const waited = Math.floor((Date.now() - waitStartedAt) / 1000);
+    waitText.value = waited >= 3 ? `${text} · 已等待 ${waited} 秒` : text;
+    show(waitText.value, "info");
+  };
+  render();
+  waitHandle = setInterval(render, 1000);
+}
+function stopWait() {
+  if (waitHandle !== null) {
+    clearInterval(waitHandle);
+    waitHandle = null;
+  }
+  waitText.value = "";
+}
+
+/* ---------------- 动作闸门（提交/跳过/结束/重录/追问 串行） ---------------- */
+function beginAction() {
+  if (actionInFlight.value) {
+    holdNotice("上一个操作还在处理中，请等它完成后再操作。", "warning", 2500);
+    return false;
+  }
+  actionInFlight.value = true;
+  return true;
+}
+function endAction() {
+  actionInFlight.value = false;
+}
+
+/* ---------------- 进度指纹（回到前台对账用） ---------------- */
+function interviewSignature(interview) {
+  const questions = Array.isArray(interview.questions) ? interview.questions : [];
+  const openFollowUps = questions.filter(
+    (q) =>
+      [q.follow_up, q.follow_up2].some(
+        (item) => item && (item.score === null || item.score === undefined || !item.answer),
+      ),
+  ).length;
+  const current = interview.current_question ? interview.current_question.idx : "-";
+  return `${interview.status}|${current}|${interview.answered_count ?? ""}|${openFollowUps}`;
+}
+function announceProgress(interview, timedOut) {
+  const questions = Array.isArray(interview.questions) ? interview.questions : [];
+  const openFollowUp = questions.some((q) =>
+    [q.follow_up, q.follow_up2].some(
+      (item) => item && (item.score === null || item.score === undefined || !item.answer),
+    ),
+  );
+  const total = Number(interview.question_total) || questions.length || 0;
+  const answered = Number(interview.answered_count) || 0;
+  if (timedOut && interview.current_question) {
+    show(`本题已超时自动提交，已进入第 ${interview.current_question.idx} / ${total} 题。`, "info");
+  } else if (openFollowUp) {
+    show(`回答已提交，追问已生成。当前已完成 ${answered} / ${total} 题，请继续作答。`, "info");
+  } else if (interview.current_question) {
+    show(`上一题已提交，已进入第 ${interview.current_question.idx} / ${total} 题。当前已完成 ${answered} 题。`, "info");
+  } else {
+    show(`已完成全部 ${answered} 题，可结束面试生成报告。`, "info");
+  }
+}
+
+/* ---------------- 派生数据 ---------------- */
+const questions = computed(() => (Array.isArray(data.value && data.value.questions) ? data.value.questions : []));
+const answeredQuestions = computed(() =>
+  questions.value.filter((q) => q.answer_score !== null && q.answer_score !== undefined),
+);
+const total = computed(() => Number(data.value && data.value.question_total) || questions.value.length || 0);
+const answeredCount = computed(() =>
+  typeof (data.value && data.value.answered_count) === "number" ? data.value.answered_count : answeredQuestions.value.length,
+);
+const percent = computed(() => (total.value ? clamp(Math.round((answeredCount.value / total.value) * 100), 0, 100) : 0));
+const currentQuestion = computed(() => (data.value && data.value.current_question) || null);
+const settings = computed(() => (data.value && data.value.settings) || {});
+const strictTiming = computed(() => settings.value.strict_timing !== false);
+const jobTitle = computed(() => (data.value && data.value.job_title) || "模拟面试");
+const isStress = computed(() => data.value && data.value.mode === "stress");
+
+/* ---------------- 演示模式 / 能力降级 ---------------- */
+// 后端面试详情返回 engine：llm 为在线模式，其余（fallback / rule）为规则引擎，可离线演示。
+const engineMode = computed(() => {
+  const engine = data.value && data.value.engine ? String(data.value.engine).trim() : "";
+  if (!engine) return "";
+  return engine === "llm" ? "online" : "demo";
+});
+const modeLabel = computed(() => {
+  if (engineMode.value === "demo") return "演示模式 · 离线可用";
+  if (engineMode.value === "online") return "在线模式";
+  return "文字作答模式";
+});
+const modeChipClass = computed(() => `mode-chip mode-chip-${engineMode.value || "text"}`);
+// 语音播报与语音作答都不可用时隐藏语音按钮；摄像头不可用或开启失败时同样按文字作答提示。
+const speechInputSupported = computed(() => Boolean(media.speechSupported));
+const cameraUnavailable = computed(() => !media.cameraSupported || cameraFailed.value);
+const textFallback = computed(() => isQuick.value || !speechInputSupported.value || cameraUnavailable.value);
+const prepSeconds = computed(() => {
+  const t = (data.value && data.value.timing) || {};
+  return Number(t.prep_seconds ?? (data.value && data.value.prep_seconds) ?? 30) || 30;
+});
+const answerSeconds = computed(() => {
+  const t = (data.value && data.value.timing) || {};
+  return Number(t.answer_seconds ?? (data.value && data.value.answer_seconds) ?? 180) || 180;
+});
+const followupSeconds = computed(() => {
+  const t = (data.value && data.value.timing) || {};
+  return Number(t.followup_seconds ?? (data.value && data.value.followup_seconds) ?? 90) || 90;
+});
+const configChips = computed(() =>
+  [
+    (data.value && data.value.mode_label) || "面试",
+    `${total.value} 题`,
+    `${Math.round(answerSeconds.value / 60)} 分钟/题`,
+    settings.value.subtitles === false ? "无字幕" : "字幕",
+    settings.value.dynamic_followup === false ? "固定题目" : "动态追问",
+    strictTiming.value ? "严格计时" : "宽松计时",
+    settings.value.video_recording ? "视频录制" : "",
+    DIFFICULTY_LABELS[data.value && data.value.difficulty] || "",
+  ].filter(Boolean),
+);
+const unansweredFollowUp = (followUp) =>
+  followUp && (followUp.score === null || followUp.score === undefined || !followUp.answer);
+const pending = computed(() => {
+  const pendingRound1 = questions.value.filter((q) => unansweredFollowUp(q.follow_up));
+  const pendingRound2 = questions.value.filter((q) => unansweredFollowUp(q.follow_up2));
+  if (pendingRound2.length) {
+    return { round: 2, idx: Math.max(...pendingRound2.map((q) => q.idx)) };
+  }
+  if (pendingRound1.length) {
+    return { round: 1, idx: Math.max(...pendingRound1.map((q) => q.idx)) };
+  }
+  return null;
+});
+const pendingQuestion = computed(() => {
+  if (!pending.value) return null;
+  return questions.value.find((item) => item.idx === pending.value.idx) || null;
+});
+const pendingFollowUp = computed(() => {
+  if (!pending.value || !pendingQuestion.value) return null;
+  return pending.value.round === 2 ? pendingQuestion.value.follow_up2 : pendingQuestion.value.follow_up;
+});
+const speechTarget = computed(() => {
+  if (pending.value) {
+    const q = questions.value.find((item) => item.idx === pending.value.idx);
+    const followUp = q ? (pending.value.round === 2 ? q.follow_up2 : q.follow_up) : null;
+    if (q && followUp) {
+      return { key: `fu${pending.value.round}:${data.value.id}:${pending.value.idx}`, idx: pending.value.idx, followUp: true, text: followUp.text };
+    }
+  }
+  if (currentQuestion.value) {
+    return { key: `q:${data.value.id}:${currentQuestion.value.idx}`, idx: currentQuestion.value.idx, followUp: false, text: currentQuestion.value.text };
+  }
+  return null;
+});
+const finishLabel = computed(() => (currentQuestion.value ? "提前结束" : "结束并生成报告"));
+const retakeLimit = computed(() => (data.value && data.value.mode === "practice" ? 3 : 1));
+const latestAnsweredIdx = computed(() =>
+  answeredQuestions.value.length ? Math.max(...answeredQuestions.value.map((q) => Number(q.idx) || 0)) : null,
+);
+const latestAnsweredQuestion = computed(() =>
+  questions.value.find((question) => question.idx === latestAnsweredIdx.value) || null,
+);
+function retakeInfoFor(question) {
+  if (pending.value || !currentQuestion.value || question.idx !== latestAnsweredIdx.value) return null;
+  const used = Number(question.retake_count) || 0;
+  const limit = Number(question.retake_limit) || retakeLimit.value;
+  return { remaining: Math.max(0, limit - used) };
+}
+function nameOf(names, key, fallback) {
+  return names[key] || key || fallback;
+}
+
+/* ---------------- 展示辅助（只读派生，不改业务状态） ---------------- */
+const roomStatus = computed(() => {
+  if (media.recognizing.value) return "正在听你说";
+  if (media.recordOn.value) return "正在录音…";
+  if (engineMode.value === "demo") return "演示模式";
+  if (engineMode.value === "online") return "在线模式";
+  return "文字作答模式";
+});
+const roomLive = computed(() => Boolean(media.recognizing.value || media.recordOn.value));
+const headTimerText = computed(() => (pending.value ? followUpTimerText.value : questionTimerText.value));
+function canUseVoiceInput() {
+  return Boolean(speechInputSupported.value && media.recognitionSupported && media.consent().media && !isQuick.value);
+}
+const progressRows = computed(() =>
+  questions.value.map((question) => {
+    const isCurrent = Boolean(currentQuestion.value && question.idx === currentQuestion.value.idx);
+    const done = question.answer_score !== null && question.answer_score !== undefined;
+    return { idx: question.idx, state: isCurrent ? "current" : done ? "done" : "todo" };
+  }),
+);
+const activeHint = computed(() => {
+  if (pending.value && pendingQuestion.value) return pendingQuestion.value.hint || "";
+  return (currentQuestion.value && currentQuestion.value.hint) || "";
+});
+const hintPoints = computed(() =>
+  activeHint.value
+    .split(/[\n；;]+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 3),
+);
+const transcript = computed(() => {
+  const rows = [];
+  questions.value.forEach((question) => {
+    const answer = String(question.answer_text || "").trim();
+    if (!answer) return;
+    rows.push({ key: `q-${question.idx}`, role: "ai", text: question.text });
+    rows.push({ key: `a-${question.idx}`, role: "user", text: answer });
+    [
+      [`fu-${question.idx}`, question.follow_up],
+      [`fu2-${question.idx}`, question.follow_up2],
+    ].forEach(([key, followUp]) => {
+      if (!followUp || !followUp.text) return;
+      const followUpAnswer = String(followUp.answer || "").trim();
+      if (!followUpAnswer) return;
+      rows.push({ key: `${key}-q`, role: "ai", text: followUp.text });
+      rows.push({ key: `${key}-a`, role: "user", text: followUpAnswer });
+    });
+  });
+  return rows;
+});
+function growTextarea(event) {
+  const el = event.target;
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+}
+
+/* ---------------- 草稿（sessionStorage，刷新可恢复） ---------------- */
+const DRAFT_PREFIX = "teae.draft.";
+function draftKey(kind, index) {
+  return `${DRAFT_PREFIX}${id.value}.${kind}${index}`;
+}
+function readDraft(kind, index) {
+  try {
+    return sessionStorage.getItem(draftKey(kind, index)) || "";
+  } catch (_error) {
+    return "";
+  }
+}
+function saveDraft(kind, index, text) {
+  try {
+    if (text) sessionStorage.setItem(draftKey(kind, index), text);
+    else sessionStorage.removeItem(draftKey(kind, index));
+  } catch (_error) {
+    // 忽略
+  }
+}
+function clearDraft(kind, index) {
+  saveDraft(kind, index, "");
+}
+function clearInterviewDrafts() {
+  const prefix = `${DRAFT_PREFIX}${id.value}.`;
+  try {
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith(prefix))
+      .forEach((key) => sessionStorage.removeItem(key));
+  } catch (_error) {
+    // 忽略
+  }
+}
+function pruneFollowUpDrafts(keepIndex) {
+  const prefix = `${DRAFT_PREFIX}${id.value}.fu`;
+  try {
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith(prefix) && key !== `${prefix}${keepIndex ?? ""}`)
+      .forEach((key) => sessionStorage.removeItem(key));
+  } catch (_error) {
+    // 忽略
+  }
+}
+
+const answerText = ref("");
+const answerDraftRestored = ref(false);
+const followUpText = ref("");
+const followUpDraftRestored = ref(false);
+watch(answerText, (value) => {
+  if (currentQuestion.value) saveDraft("q", currentQuestion.value.idx, value);
+  answerDraftRestored.value = false;
+});
+watch(followUpText, (value) => {
+  if (pending.value) saveDraft("fu", pending.value.idx, value);
+  followUpDraftRestored.value = false;
+});
+const answerCount = computed(() => answerText.value.replace(/\s+/g, "").length);
+const followUpCount = computed(() => followUpText.value.replace(/\s+/g, "").length);
+const answerValid = computed(() => answerCount.value >= 20);
+
+/* ---------------- 加载 ---------------- */
+async function load() {
+  clear();
+  stopWait();
+  if (!id.value) {
+    phase.value = "notfound";
+    errorMessage.value = "缺少面试编号，无法加载面试。";
+    return;
+  }
+  phase.value = "loading";
+  const ok = await ensureConsents();
+  if (!ok) {
+    router.back();
+    return;
+  }
+  let interview;
+  try {
+    interview = await getInterview(id.value);
+  } catch (error) {
+    phase.value = "notfound";
+    errorMessage.value = error.message || "面试加载失败";
+    return;
+  }
+  if (interview.status === "finished") {
+    goReport();
+    return;
+  }
+  if (interview.status === "expired") {
+    data.value = interview;
+    phase.value = "expired";
+    return;
+  }
+  applyInterview(interview, false);
+  phase.value = "ready";
+}
+
+function applyInterview(interview, scrollToCurrent) {
+  const firstLoad = !data.value || elapsedState.interviewId !== interview.id;
+  data.value = interview;
+  // 每场面试独立的媒体与会话状态
+  if (media.isSpeechOn !== undefined && firstLoad) {
+    cameraFailed.value = false;
+    media.resetSession(interview.id);
+    media.setSpeechPrefs({
+      voice: settings.value.voice || "female_warm",
+      rate: Number(settings.value.rate) || 1,
+      pitch: VOICE_PITCH[settings.value.voice || "female_warm"] || 1,
+    });
+    media.setRecordOn(Boolean(settings.value.video_recording));
+  }
+  if (firstLoad) {
+    elapsedState.interviewId = interview.id;
+    const createdAtMs = interview.created_at ? new Date(interview.created_at).getTime() : NaN;
+    elapsedState.seconds = Number.isFinite(createdAtMs)
+      ? Math.max(0, Math.floor((Date.now() - createdAtMs) / 1000))
+      : 0;
+    elapsedState.base = elapsedState.seconds;
+    elapsedState.anchor = Date.now();
+    elapsedState.paused = false;
+  }
+  media.setCurrentQuestionIndex(currentQuestion.value ? currentQuestion.value.idx : null);
+  if (data.value && media.consent().media) {
+    media.rollRecording(id.value, currentQuestion.value ? currentQuestion.value.idx : null);
+  }
+  // 恢复草稿：当前题 / 待答追问
+  pruneFollowUpDrafts(pending.value ? pending.value.idx : -1);
+  if (currentQuestion.value && !pending.value) {
+    const draft = readDraft("q", currentQuestion.value.idx);
+    if (draft && !answerText.value.trim()) {
+      answerText.value = draft;
+      answerDraftRestored.value = true;
+    } else if (!draft) {
+      answerText.value = "";
+    }
+  }
+  if (pending.value) {
+    const draft = readDraft("fu", pending.value.idx);
+    if (draft && !followUpText.value.trim()) {
+      followUpText.value = draft;
+      followUpDraftRestored.value = true;
+    } else if (!draft) {
+      followUpText.value = "";
+    }
+  }
+  // 自动播报新题 / 新追问
+  if (media.consent().aiEval && media.isSpeechOn() && speechTarget.value && media.spokenKey() !== speechTarget.value.key) {
+    media.speakText(speechTarget.value.text);
+    media.setSpokenKey(speechTarget.value.key);
+  }
+  if (scrollToCurrent) {
+    nextTick(() => {
+      const target = document.getElementById("current-question") || document.getElementById("completion-card");
+      if (target) {
+        const top = target.getBoundingClientRect().top + window.scrollY - 96;
+        window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      }
+    });
+  }
+}
+
+watch(id, () => {
+  clearTimer();
+  clearElapsedTimer();
+  media.releaseMedia();
+  load();
+});
+onMounted(() => {
+  window.addEventListener("keydown", handleGlobalKeydown);
+  load();
+});
+onUnmounted(cleanup);
+
+// 极速体验为纯文字作答：题目出现后自动聚焦回答框，减少操作步骤。
+watch(
+  () => (isQuick.value && !pending.value && currentQuestion.value ? currentQuestion.value.idx : null),
+  (idx) => {
+    if (idx === null) return;
+    nextTick(() => {
+      const el = document.getElementById("answer-input");
+      if (el) el.focus();
+    });
+  },
+  { immediate: true },
+);
+
+/* ---------------- 计时启动（随 data 变化重建） ---------------- */
+watch(data, () => {
+  if (phase.value !== "ready") return;
+  setupTimers();
+});
+
+function setupTimers() {
+  clearTimer();
+  timerFired = false;
+  timerDeadline = null;
+  timerPausedRemaining = null;
+  timerResume = null;
+  timeoutHintVisible.value = false;
+  if (pending.value) {
+    questionTimerText.value = "追问作答中";
+    questionTimerClass.value = "timer-chip";
+    let deadline = anchorDeadline(followupSeconds.value);
+    const renderFollowUp = () => {
+      const remaining = secondsLeft(deadline);
+      followUpTimerText.value = `追问作答 ${formatClock(remaining)}`;
+      questionTimerClass.value = remaining <= 30 ? "timer-chip timer-urgent" : "timer-chip";
+    };
+    const startLoop = () => {
+      clearTimer();
+      timerDeadline = deadline;
+      timerHandle = setInterval(() => {
+        const remaining = secondsLeft(deadline);
+        if (remaining <= 0) {
+          clearTimer();
+          renderFollowUp();
+          if (!strictTiming.value) {
+            followUpTimerText.value = "追问超时 · 可继续作答";
+            questionTimerClass.value = "timer-chip";
+            return;
+          }
+          submitWithTimeout(
+            pending.value.round === 2
+              ? { answer: "", follow_up2_answer: followUpText.value.trim(), timeout: true }
+              : { answer: "", follow_up_answer: followUpText.value.trim(), timeout: true },
+          );
+          return;
+        }
+        renderFollowUp();
+      }, 1000);
+    };
+    timerResume = () => {
+      deadline = anchorDeadline(timerPausedRemaining);
+      renderFollowUp();
+      startLoop();
+    };
+    renderFollowUp();
+    startLoop();
+  } else if (currentQuestion.value) {
+    const timing = (data.value && data.value.timing) || {};
+    const phaseName = timing.phase || "answer";
+    const serverRemaining = Number(timing.remaining_seconds);
+    const initialRemaining =
+      phaseName === "prep" || phaseName === "idle"
+        ? (Number.isFinite(serverRemaining) ? serverRemaining : prepSeconds.value) + answerSeconds.value
+        : Number.isFinite(serverRemaining)
+          ? serverRemaining
+          : prepSeconds.value + answerSeconds.value;
+    let deadline = anchorDeadline(initialRemaining);
+    const renderQuestion = () => {
+      const remaining = secondsLeft(deadline);
+      if (remaining > answerSeconds.value) {
+        const prepRemaining = remaining - answerSeconds.value;
+        questionTimerClass.value = prepRemaining <= 30 ? "timer-chip timer-urgent" : "timer-chip";
+        questionTimerText.value = `准备 ${formatClock(prepRemaining)}`;
+      } else {
+        questionTimerClass.value = remaining <= 30 ? "timer-chip timer-answer timer-urgent" : "timer-chip timer-answer";
+        questionTimerText.value = `作答 ${formatClock(remaining)}`;
+      }
+    };
+    const startLoop = () => {
+      clearTimer();
+      timerDeadline = deadline;
+      renderQuestion();
+      timerHandle = setInterval(() => {
+        const remaining = secondsLeft(deadline);
+        renderQuestion();
+        if (remaining <= 0) {
+          clearTimer();
+          if (!strictTiming.value) {
+            questionTimerClass.value = "timer-chip timer-answer";
+            questionTimerText.value = "已超时 · 可继续作答";
+            timeoutHintVisible.value = true;
+            return;
+          }
+          submitWithTimeout({ answer: answerText.value.trim(), timeout: true });
+        }
+      }, 1000);
+    };
+    timerResume = () => {
+      deadline = anchorDeadline(timerPausedRemaining);
+      timerDeadline = deadline;
+      renderQuestion();
+      startLoop();
+    };
+    renderQuestion();
+    if (phaseName === "expired") {
+      if (strictTiming.value) {
+        submitWithTimeout({ answer: "", timeout: true });
+      } else {
+        questionTimerClass.value = "timer-chip timer-answer";
+        questionTimerText.value = "已超时 · 可继续作答";
+        timeoutHintVisible.value = true;
+      }
+    } else {
+      startLoop();
+    }
+  }
+}
+
+/* 已用时长：每秒累计；离开页面清理。 */
+function startElapsed() {
+  clearElapsedTimer();
+  const render = () => {
+    if (elapsedState.paused) return;
+    elapsedState.seconds = elapsedTotal();
+    elapsedText.value = `已用 ${formatClock(elapsedState.seconds)}`;
+  };
+  render();
+  elapsedState.handle = setInterval(render, 1000);
+}
+
+/* ---------------- 暂停 / 继续 ---------------- */
+function setPaused(next) {
+  if (paused.value === next) return;
+  paused.value = next;
+  elapsedState.paused = next;
+  if (next) {
+    stopSpeechForTransition();
+    elapsedState.base = elapsedTotal();
+    elapsedState.anchor = null;
+    timerPausedRemaining = Number.isFinite(timerDeadline) ? secondsLeft(timerDeadline) : 0;
+    clearTimer();
+    media.stopSpeaking();
+  } else {
+    elapsedState.anchor = Date.now();
+    if (typeof timerResume === "function" && Number(timerPausedRemaining) > 0) {
+      timerResume();
+    }
+  }
+}
+
+/* ---------------- 提交 / 跳过 / 结束 / 重录 / 追问 ---------------- */
+async function submitWithTimeout(payload) {
+  if (timerFired) return;
+  if (!beginAction()) return;
+  stopSpeechForTransition();
+  timerFired = true;
+  clearTimer();
+  startWait("作答时间已到，正在自动提交…");
+  try {
+    await submitAnswer(id.value, payload);
+    if ("follow_up_answer" in payload || "follow_up2_answer" in payload) {
+      clearDraft("fu", pending.value ? pending.value.idx : "");
+    } else {
+      clearDraft("q", currentQuestion.value ? currentQuestion.value.idx : "");
+      if (media.consent().media) {
+        media.persistRecording(id.value, currentQuestion.value ? currentQuestion.value.idx : null, payload.answer || "");
+      }
+    }
+    const fresh = await getInterview(id.value);
+    stopWait();
+    if (fresh.status === "finished") {
+      goReport();
+      return;
+    }
+    applyInterview(fresh, true);
+    announceProgress(fresh, true);
+  } catch (error) {
+    stopWait();
+    show(`自动提交失败：${error.message}`);
+    timerFired = false;
+  } finally {
+    endAction();
+  }
+}
+
+async function onSubmitAnswer() {
+  const answer = answerText.value.trim();
+  if (!answer) {
+    show("请先填写回答内容");
+    return;
+  }
+  if (!beginAction()) return;
+  stopSpeechForTransition();
+  timerFired = true;
+  startWait("正在提交回答…");
+  try {
+    await submitAnswer(id.value, { answer });
+    clearDraft("q", currentQuestion.value.idx);
+    if (media.consent().media) {
+      media.persistRecording(id.value, currentQuestion.value.idx, answer);
+    }
+    const fresh = await getInterview(id.value);
+    stopWait();
+    if (fresh.status === "finished") {
+      goReport();
+      return;
+    }
+    applyInterview(fresh, true);
+    announceProgress(fresh);
+  } catch (error) {
+    stopWait();
+    showError(error);
+    timerFired = false;
+  } finally {
+    endAction();
+  }
+}
+
+async function onSkip() {
+  if (paused.value) return;
+  if (!window.confirm("确认跳过本题？本题将标注为「已跳过」。")) return;
+  if (!beginAction()) return;
+  if (isQuick.value && currentQuestion.value) {
+    track("question_skip", { index: currentQuestion.value.idx });
+  }
+  stopSpeechForTransition();
+  startWait("正在跳过本题并进入下一题…");
+  try {
+    const result = await skipInterview(id.value);
+    clearDraft("q", currentQuestion.value.idx);
+    if (media.consent().media) {
+      media.persistRecording(id.value, currentQuestion.value.idx, answerText.value.trim());
+    }
+    if (result.all_done) {
+      if (window.confirm("全部题目已处理，是否立即结束面试并生成报告？")) {
+        startWait("正在生成报告，约需 1 分钟…");
+        await finishInterview(id.value, media.finishPayload());
+        clearInterviewDrafts();
+        goReport();
+        return;
+      }
+    } else if (result.consecutive_skips >= 3) {
+      if (window.confirm("已连续跳过 3 题，是否结束面试？")) {
+        startWait("正在生成报告，约需 1 分钟…");
+        await finishInterview(id.value, media.finishPayload());
+        clearInterviewDrafts();
+        goReport();
+        return;
+      }
+    }
+    const fresh = await getInterview(id.value);
+    stopWait();
+    if (fresh.status === "finished") {
+      goReport();
+      return;
+    }
+    applyInterview(fresh, true);
+    announceProgress(fresh);
+  } catch (error) {
+    stopWait();
+    showError(error);
+  } finally {
+    endAction();
+  }
+}
+
+async function onFinish() {
+  const totalQs = questions.value.length;
+  const answered = questions.value.filter((item) => String(item.answer_text || "").trim()).length;
+  const rest = Math.max(0, totalQs - answered);
+  const detail = rest ? `已完成 ${answered} / ${totalQs} 题，未作答的 ${rest} 题将按未作答计分。` : `已完成全部 ${totalQs} 题。`;
+  const usedSeconds = Math.max(0, Math.floor(elapsedState.seconds));
+  const usedText = `\n本次已用时 ${Math.floor(usedSeconds / 60)} 分 ${usedSeconds % 60} 秒`;
+  const ok = window.confirm(
+    `确认结束本次面试并生成报告？\n\n${detail}${currentQuestion.value ? "\n当前题目尚未提交，将不计入得分。" : ""}${usedText}`,
+  );
+  if (!ok) return;
+  if (!beginAction()) return;
+  stopSpeechForTransition();
+  startWait("正在汇总本场面试并生成报告…");
+  try {
+    await finishInterview(id.value, media.finishPayload());
+    clearInterviewDrafts();
+    goReport();
+  } catch (error) {
+    stopWait();
+    showError(error);
+  } finally {
+    endAction();
+  }
+}
+
+async function onRetake() {
+  if (paused.value) return;
+  if (!window.confirm("确认重录本题？原回答会被新提交覆盖，已生成的追问会被清空。")) return;
+  if (!beginAction()) return;
+  stopSpeechForTransition();
+  startWait("正在回到本题作答状态…");
+  try {
+    await retakeInterview(id.value);
+    const fresh = await getInterview(id.value);
+    stopWait();
+    if (fresh.status === "finished") {
+      goReport();
+      return;
+    }
+    applyInterview(fresh, true);
+    show("已回到本题，可重新作答。", "info");
+  } catch (error) {
+    stopWait();
+    showError(error);
+  } finally {
+    endAction();
+  }
+}
+
+async function onSubmitFollowUp() {
+  const answer = followUpText.value.trim();
+  if (!answer) {
+    show("请先填写追问回答");
+    return;
+  }
+  if (!beginAction()) return;
+  stopSpeechForTransition();
+  timerFired = true;
+  startWait("正在提交追问回答…");
+  try {
+    const payload =
+      pending.value.round === 2
+        ? { answer: "", follow_up2_answer: answer }
+        : { answer: "", follow_up_answer: answer };
+    await submitAnswer(id.value, payload);
+    clearDraft("fu", pending.value.idx);
+    const fresh = await getInterview(id.value);
+    stopWait();
+    if (fresh.status === "finished") {
+      goReport();
+      return;
+    }
+    applyInterview(fresh, true);
+    announceProgress(fresh);
+  } catch (error) {
+    stopWait();
+    showError(error);
+    timerFired = false;
+  } finally {
+    endAction();
+  }
+}
+
+function onResetAnswer() {
+  if (paused.value) return;
+  stopSpeechForTransition();
+  answerText.value = "";
+  if (currentQuestion.value) clearDraft("q", currentQuestion.value.idx);
+  answerDraftRestored.value = false;
+  timeoutHintVisible.value = false;
+  // 把本题计时拨回当前阶段初始值（仅作答阶段展示）
+  const remaining = secondsLeft(timerDeadline);
+  const resetDeadline = anchorDeadline(remaining > answerSeconds.value ? prepSeconds.value + answerSeconds.value : answerSeconds.value);
+  timerDeadline = resetDeadline;
+  setupTimers();
+  show("");
+}
+
+/* ---------------- 媒体工具 ---------------- */
+const videoEl = ref(null);
+async function toggleCamera() {
+  if (media.cameraOn.value) {
+    media.turnCameraOff("摄像头已关闭。");
+    return;
+  }
+  if (!videoEl.value) return;
+  await media.startCamera(videoEl.value);
+  // 权限拒绝、设备缺失等导致开启失败时，降级为文字作答，不影响面试流程。
+  cameraFailed.value = !media.cameraOn.value;
+  if (settings.value.video_recording) {
+    media.setRecordOn(true);
+  }
+}
+function toggleSubtitles(value) {
+  ui.saveDisplay({ subtitles: value });
+}
+function replaySpeech() {
+  if (speechTarget.value && speechTarget.value.text) {
+    media.speakText(speechTarget.value.text);
+    media.setSpokenKey(speechTarget.value.key);
+  }
+}
+function toggleSpeech(checked) {
+  media.setSpeechPrefs({ speechOn: checked });
+  if (checked && speechTarget.value) {
+    media.speakText(speechTarget.value.text);
+    media.setSpokenKey(speechTarget.value.key);
+  } else {
+    media.stopSpeaking();
+  }
+}
+function startSpeechInput() {
+  const targetId = pending.value ? `follow-up-input-${pending.value.idx}` : "answer-input";
+  const el = document.getElementById(targetId);
+  if (el) media.bindRecognition(el);
+}
+function stopSpeechForTransition() {
+  const wasRecognizing = media.recognizing.value;
+  media.stopRecognition();
+  if (wasRecognizing) media.voiceHint.value = "语音作答已停止。";
+}
+function stopSpeechInput() {
+  stopSpeechForTransition();
+}
+
+/* ---------------- 键盘快捷键（与按钮共用同一发送/录音函数） ---------------- */
+function handleEnterSubmit(event, submit) {
+  // Shift+Enter 换行；输入法组合中（isComposing / keyCode 229）不拦截
+  if (event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  if (actionInFlight.value || paused.value) return;
+  event.preventDefault();
+  submit();
+}
+function isTypingTarget(target) {
+  if (!target || typeof target.closest !== "function") return false;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest("input, textarea, [contenteditable]"));
+}
+function handleGlobalKeydown(event) {
+  if (event.repeat) return;
+  if (event.key !== " " && event.code !== "Space") return;
+  if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (!canUseVoiceInput()) return; // 含 speechInputSupported / 极速文字模式判断
+  if (actionInFlight.value || paused.value) return; // 提交中或暂停弹窗打开时不录音
+  if (isTypingTarget(event.target)) return;
+  event.preventDefault();
+  if (media.recognizing.value) stopSpeechInput();
+  else startSpeechInput();
+}
+const subtitleText = computed(() => (ui.display.subtitles && speechTarget.value ? speechTarget.value.text : ""));
+
+/* ---------------- 前后台 / 断网 ---------------- */
+function handleVisibilityChange() {
+  if (!data.value) return;
+  if (document.hidden) {
+    media.recordEnvEvent("back_switch", elapsedState.seconds);
+    return;
+  }
+  show("已返回面试页面，请继续作答。", "info");
+  resyncOnReturn();
+}
+async function resyncOnReturn() {
+  if (timerResyncing || paused.value || waitHandle !== null) return;
+  timerResyncing = true;
+  try {
+    const fresh = await getInterview(id.value);
+    if (fresh.status === "finished") {
+      goReport();
+      return;
+    }
+    if (interviewSignature(fresh) !== interviewSignature(data.value)) {
+      applyInterview(fresh, true);
+      announceProgress(fresh);
+    }
+  } catch (error) {
+    show(`同步面试进度失败：${error.message}`, "warning");
+  } finally {
+    timerResyncing = false;
+  }
+}
+function syncOffline() {
+  offline.value = !navigator.onLine;
+}
+
+function cleanup() {
+  if (isQuick.value && !completed && data.value) {
+    track("interview_abandon", { index: currentQuestion.value ? currentQuestion.value.idx : null });
+  }
+  clearTimer();
+  clearElapsedTimer();
+  stopWait();
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+  window.removeEventListener("keydown", handleGlobalKeydown);
+  window.removeEventListener("offline", syncOffline);
+  window.removeEventListener("online", syncOffline);
+  media.releaseMedia();
+}
+
+/* phase=ready 时启动监听器与已用时长计时 */
+watch(phase, (value) => {
+  if (value === "ready") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("offline", syncOffline);
+    window.addEventListener("online", syncOffline);
+    syncOffline();
+    startElapsed();
+    setupTimers();
+  }
+});
+
+function difficultyClass(difficulty) {
+  return `difficulty difficulty-${difficulty || ""}`;
+}
+</script>
+
+<template>
+  <section class="page">
+    <AlertBox :tone="notice.tone" :message="notice.message" />
+
+    <template v-if="phase === 'loading'">
+      <div class="room-state">
+        <p class="room-state-kicker">CONNECTING</p>
+        <p class="room-state-text">正在进入面试间…</p>
+      </div>
+    </template>
+
+    <template v-else-if="phase === 'notfound'">
+      <div class="room-state">
+        <AlertBox tone="error" :message="errorMessage" />
+        <div class="room-state-actions">
+          <router-link class="room-btn room-btn-primary" to="/history">返回历史记录</router-link>
+          <router-link class="room-btn room-btn-ghost" to="/upload">新建面试</router-link>
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="phase === 'expired'">
+      <div class="room-state">
+        <p class="room-state-kicker">SESSION EXPIRED</p>
+        <h1 class="room-state-title">面试已过期</h1>
+        <p class="room-state-text">本场面试超过 24 小时未活动，已自动结束，无法继续作答。</p>
+        <div class="room-state-actions">
+          <router-link v-if="answeredCount > 0" class="room-btn room-btn-primary" :to="`/report/${id}`">查看报告</router-link>
+          <router-link class="room-btn room-btn-ghost" to="/upload">重新创建</router-link>
+          <router-link class="room-btn room-btn-quiet" to="/history">返回历史记录</router-link>
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="phase === 'ready' && data">
+      <header class="room-head">
+        <div class="head-left">
+          <router-link class="back-link" to="/history" aria-label="返回历史记录">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 19l-7-7 7-7" />
+            </svg>
+            <span>返回</span>
+          </router-link>
+          <span class="head-rule" aria-hidden="true"></span>
+          <h1 class="head-title" :title="jobTitle">{{ jobTitle }}<span class="head-sep"> · </span><span class="head-live">模拟中</span></h1>
+          <span v-if="isStress" class="head-tag">压力面试</span>
+          <span v-if="isQuick" class="mode-chip mode-chip-text head-quick">极速体验 · 文字作答</span>
+        </div>
+        <div class="head-right">
+          <span class="head-meta head-progress">第 {{ currentQuestion ? currentQuestion.idx : total }} / {{ total }} 题</span>
+          <span class="head-meta head-timer" :class="questionTimerClass">{{ headTimerText }}</span>
+          <span class="head-meta head-mode" :class="modeChipClass">{{ modeLabel }}</span>
+          <button type="button" class="pill-btn" @click="setPaused(!paused)">{{ paused ? "继续" : "暂停" }}</button>
+          <button type="button" class="pill-btn pill-finish" :disabled="actionInFlight" @click="onFinish">结束面试</button>
+        </div>
+      </header>
+
+      <div class="room-stage">
+        <main class="room-main">
+          <div class="interviewer">
+            <span class="sphere" aria-hidden="true"></span>
+            <span class="interviewer-id">
+              <span class="interviewer-name">AI 求职面试官</span>
+              <span class="interviewer-sub">AI 面试官 · {{ jobTitle }}</span>
+            </span>
+            <span class="interviewer-status" :class="{ live: roomLive }">
+              <span class="status-dot" aria-hidden="true"></span>
+              {{ roomStatus }}
+            </span>
+          </div>
+
+          <div class="conversation">
+            <div id="offline-hint" class="alert alert-warning" role="status" aria-live="polite" :class="{ hidden: !offline }">
+              网络已断开：提交需要等网络恢复，本题草稿仍会自动保存，请不要关闭标签页。
+            </div>
+            <div v-if="!media.consent().media" class="alert alert-info" role="status">
+              已关闭音视频采集，当前为纯文本作答模式；可在「个人中心 → 授权管理」重新开启。
+            </div>
+
+            <section v-if="pending && pendingQuestion && pendingFollowUp" class="question-card" id="current-question">
+              <div class="q-meta">
+                <span class="q-idx">第 {{ pendingQuestion.idx }} 题</span>
+                <span class="q-followup">追问 {{ pending.round }} / 2</span>
+                <span class="q-job">{{ jobTitle }}</span>
+              </div>
+              <h2 class="q-text">{{ pendingFollowUp.text }}</h2>
+              <div class="q-tags">
+                <span class="q-chip">{{ nameOf(QUESTION_DIMENSION_NAMES, pendingFollowUp.dimension, "综合能力") }}</span>
+                <span class="q-chip">{{ pending.round === 2 ? "第二轮追问" : "第一轮追问" }}</span>
+              </div>
+            </section>
+
+            <section v-else-if="currentQuestion && !pending" class="question-card" id="current-question">
+              <div class="q-meta">
+                <span class="q-idx">第 {{ currentQuestion.idx }} 题</span>
+                <span class="q-job">{{ jobTitle }}</span>
+              </div>
+              <h2 class="q-text">{{ currentQuestion.text }}</h2>
+              <p v-if="currentQuestion.hint" class="q-hint">
+                提示：{{ currentQuestion.hint }}
+                <span v-if="canUseVoiceInput()" class="q-kbd">按 空格 开始/结束录音</span>
+              </p>
+              <div class="q-tags">
+                <span class="q-chip">{{ nameOf(CATEGORY_NAMES, currentQuestion.category, "面试题") }}</span>
+                <span class="q-chip">{{ currentQuestion.dimension_label || nameOf(QUESTION_DIMENSION_NAMES, currentQuestion.dimension, "综合能力") }}</span>
+                <span class="q-chip" :class="difficultyClass(currentQuestion.difficulty)">{{ nameOf(DIFFICULTY_NAMES, currentQuestion.difficulty, "基础") }}</span>
+              </div>
+            </section>
+
+            <div v-if="transcript.length" class="thread">
+              <article v-for="item in transcript" :key="item.key" class="msg" :class="`msg-${item.role}`">
+                <span class="msg-avatar" aria-hidden="true">{{ item.role === "ai" ? "AI" : "你" }}</span>
+                <div class="msg-body">
+                  <span class="msg-name">{{ item.role === "ai" ? "AI 求职面试官" : "你 · 候选人" }}</span>
+                  <p class="msg-text">{{ item.text }}</p>
+                </div>
+              </article>
+            </div>
+
+            <div v-if="latestAnsweredQuestion && retakeInfoFor(latestAnsweredQuestion)" class="retake-strip">
+              <span class="retake-text">上一题已提交 · 已完成 {{ answeredCount }} / {{ total }} 题</span>
+              <button type="button" class="mini-btn" :disabled="actionInFlight || retakeInfoFor(latestAnsweredQuestion).remaining <= 0" @click="onRetake">
+                {{ retakeInfoFor(latestAnsweredQuestion).remaining > 0 ? `重录本题（还可 ${retakeInfoFor(latestAnsweredQuestion).remaining} 次）` : "重录本题（已达上限）" }}
+              </button>
+            </div>
+
+            <div v-if="!currentQuestion" class="completion-card" id="completion-card">
+              <p class="completion-kicker">ALL DONE</p>
+              <h2 class="completion-title">所有题目已作答</h2>
+              <p class="completion-text">点击下方按钮结束面试并生成总结报告。</p>
+              <button type="button" class="room-btn room-btn-primary" :disabled="actionInFlight" @click="onFinish">结束并生成报告</button>
+            </div>
+          </div>
+
+          <form v-if="currentQuestion && !pending" id="answer-form" class="compose" novalidate @submit.prevent="onSubmitAnswer">
+            <div class="compose-head">
+              <label class="compose-label" for="answer-input">我的回答</label>
+              <span class="compose-count">{{ answerCount }} 字</span>
+              <span v-if="!answerValid" class="compose-warn">回答至少 20 字</span>
+              <span v-if="answerDraftRestored" class="compose-note">已恢复上次未提交的内容</span>
+              <span v-if="timeoutHintVisible" class="compose-note">作答时间已到，仍可继续作答，完成后请手动提交</span>
+            </div>
+            <textarea id="answer-input" v-model="answerText" rows="2" :disabled="paused" placeholder="请结合具体经历展开回答，建议覆盖背景、方案与结果" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitAnswer)"></textarea>
+            <div v-if="media.voiceHint" class="compose-hint" role="status">{{ media.voiceHint }}</div>
+            <div v-if="media.liveCaption" class="compose-caption" aria-live="polite">{{ media.liveCaption }}</div>
+            <div class="compose-foot">
+              <button
+                v-if="canUseVoiceInput()"
+                type="button"
+                class="tool-btn"
+                :class="{ recording: media.recognizing }"
+                :disabled="actionInFlight || paused"
+                aria-label="语音作答"
+                @click="media.recognizing ? stopSpeechInput() : startSpeechInput()"
+              >
+                <svg v-if="!media.recognizing" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="11" rx="3" />
+                  <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+                  <path d="M12 17.5V21" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2" />
+                </svg>
+              </button>
+              <span class="mode-btn">文字作答</span>
+              <span class="compose-spacer"></span>
+              <button type="button" class="mini-btn" :disabled="actionInFlight || paused" @click="onResetAnswer">重置作答</button>
+              <button type="button" class="mini-btn" :disabled="actionInFlight || paused" @click="onSkip">跳过此题</button>
+              <button type="submit" class="send-btn" :disabled="actionInFlight || paused">发送回答</button>
+            </div>
+            <p class="kbd-line">ENTER 发送 · SHIFT+ENTER 换行 · 录音仅本地处理</p>
+          </form>
+
+          <div v-else-if="pending && pendingQuestion && pendingFollowUp" class="compose">
+            <div class="compose-head">
+              <label class="compose-label" :for="`follow-up-input-${pendingQuestion.idx}`">{{ pending.round === 2 ? "追问 2" : "追问" }}回答</label>
+              <span class="compose-count">{{ followUpCount }} 字</span>
+              <span v-if="followUpDraftRestored" class="compose-note">已恢复上次未提交的内容</span>
+            </div>
+            <textarea :id="`follow-up-input-${pendingQuestion.idx}`" v-model="followUpText" rows="2" :disabled="paused" :placeholder="`请补充${pending.round === 2 ? '追问 2' : '追问'}的回答（至少 20 字）`" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitFollowUp)"></textarea>
+            <div v-if="media.voiceHint" class="compose-hint" role="status">{{ media.voiceHint }}</div>
+            <div v-if="media.liveCaption" class="compose-caption" aria-live="polite">{{ media.liveCaption }}</div>
+            <div class="compose-foot">
+              <button
+                v-if="canUseVoiceInput()"
+                type="button"
+                class="tool-btn"
+                :class="{ recording: media.recognizing }"
+                :disabled="actionInFlight || paused"
+                aria-label="语音作答"
+                @click="media.recognizing ? stopSpeechInput() : startSpeechInput()"
+              >
+                <svg v-if="!media.recognizing" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="11" rx="3" />
+                  <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+                  <path d="M12 17.5V21" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2" />
+                </svg>
+              </button>
+              <span class="mode-btn">文字作答</span>
+              <span class="compose-spacer"></span>
+              <button type="button" class="send-btn" :disabled="actionInFlight || paused" @click="onSubmitFollowUp">提交{{ pending.round === 2 ? "追问 2" : "追问" }}回答</button>
+            </div>
+            <p class="kbd-line">ENTER 发送 · SHIFT+ENTER 换行 · 录音仅本地处理</p>
+          </div>
+
+          <div v-else class="compose compose-off">
+            <p class="compose-off-text">本场题目已全部作答，可结束面试生成报告。</p>
+          </div>
+        </main>
+
+        <aside class="room-side">
+          <section v-if="hintPoints.length" class="side-card">
+            <h3 class="side-title">本题提示</h3>
+            <ul class="hint-list">
+              <li v-for="(point, index) in hintPoints" :key="index">
+                <span class="hint-dash" aria-hidden="true">—</span>{{ point }}
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="progressRows.length" class="side-card">
+            <h3 class="side-title">面试进度</h3>
+            <div class="prog-top">
+              <span>已完成 {{ answeredCount }} / {{ total }} 题</span>
+              <span>{{ percent }}%</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill" :style="{ width: percent + '%' }"></div></div>
+            <ul class="prog-list">
+              <li v-for="row in progressRows" :key="row.idx" class="prog-row" :class="`is-${row.state}`">
+                <span class="prog-num">{{ String(row.idx).padStart(2, "0") }}</span>
+                <span class="prog-name">第 {{ row.idx }} 题</span>
+                <span class="prog-state">{{ row.state === "done" ? "已完成" : row.state === "current" ? "当前" : "待作答" }}</span>
+              </li>
+            </ul>
+            <p class="side-foot">{{ elapsedText }}</p>
+          </section>
+
+          <section class="side-card">
+            <h3 class="side-title">实时信号</h3>
+            <div class="signal-empty">
+              <span class="signal-empty-title">暂无实时信号</span>
+              <span class="signal-empty-text">语速 / 停顿 / 填充词由后端统计，本场暂无可用数据。</span>
+            </div>
+          </section>
+
+          <details v-if="!isQuick" id="media-tools" class="side-card side-details">
+            <summary class="side-summary">
+              <span class="side-title">面试工具</span>
+              <svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </summary>
+            <div class="media-panel tools-body">
+              <div class="media-row">
+                <template v-if="media.speechSupported && media.consent().aiEval">
+                  <label class="media-toggle">
+                    <input type="checkbox" :checked="media.isSpeechOn()" @change="toggleSpeech($event.target.checked)">
+                    自动播报题目
+                  </label>
+                  <select aria-label="面试官音色" :value="media.getVoice()" @change="media.setSpeechPrefs({ voice: $event.target.value, pitch: VOICE_PITCH[$event.target.value] || 1 }); replaySpeech()">
+                    <option v-for="(label, value) in VOICE_LABELS" :key="value" :value="value">{{ label }}</option>
+                  </select>
+                  <select aria-label="播报语速" :value="media.getRate()" @change="media.setSpeechPrefs({ rate: Number($event.target.value) })">
+                    <option :value="0.85">慢速</option>
+                    <option :value="1">标准</option>
+                    <option :value="1.15">快速</option>
+                  </select>
+                  <button type="button" class="btn btn-ghost btn-small" :disabled="!speechTarget" @click="replaySpeech">播报当前题</button>
+                </template>
+                <span v-else-if="media.speechSupported" class="media-hint">已关闭 AI 评估授权，题目不会自动播报。</span>
+                <span v-else class="media-hint">当前浏览器不支持语音播报，已降级为纯文本。</span>
+              </div>
+              <div class="media-row">
+                <label class="media-toggle">
+                  <input type="checkbox" :checked="ui.display.subtitles" @change="toggleSubtitles($event.target.checked)">
+                  显示字幕
+                </label>
+                <span class="media-hint">字幕会在页面底部同步显示当前题目与追问，设置会自动保存。</span>
+              </div>
+              <div class="media-row">
+                <template v-if="speechInputSupported && media.recognitionSupported && media.consent().media && !isQuick">
+                  <label class="media-toggle">
+                    <input type="checkbox" :checked="media.liveCaptionOn" @change="media.setLiveCaptionOn($event.target.checked)">
+                    实时字幕
+                  </label>
+                  <button type="button" class="btn btn-ghost btn-small" @click="media.recognizing ? stopSpeechInput() : startSpeechInput()">
+                    {{ media.recognizing ? "停止语音作答" : "开始语音作答" }}
+                  </button>
+                  <span class="media-hint">{{ media.recognizing ? "正在聆听，识别中的内容会显示在实时字幕区。" : "语音作答结果会自动填入当前回答框，识别中的内容显示在实时字幕区。" }}</span>
+                </template>
+                <span v-else-if="!speechInputSupported" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
+                <span v-else-if="media.consent().media" class="media-hint">当前浏览器不支持语音作答（可尝试 Chrome / Edge），请直接键盘输入。</span>
+                <span v-else class="media-hint">已关闭音视频采集，语音作答不可用，请直接键盘输入。</span>
+              </div>
+              <div class="media-row">
+                <template v-if="media.cameraSupported && media.consent().media">
+                  <button type="button" class="btn btn-ghost btn-small" @click="toggleCamera">{{ media.cameraOn ? "关闭摄像头" : "开启摄像头" }}</button>
+                  <span v-if="media.recordOn" class="badge badge-ongoing">录制中</span>
+                  <a v-if="media.recordingUrl" class="btn btn-ghost btn-small" download="interview-recording.webm" :href="media.recordingUrl">下载录像</a>
+                  <video ref="videoEl" class="camera-preview" :class="{ hidden: !media.cameraOn }" autoplay playsinline muted></video>
+                  <span v-if="cameraFailed" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
+                  <span v-else class="media-hint">{{ media.cameraOn ? media.cameraHint : (settings.video_recording ? '已开启视频录制：开启摄像头后会录制，结束后上传服务器保存并按留存策略到期清理，同时在浏览器留存一份副本。' : '开启后仅本地预览，用于练习仪态，不上传、不录制。') }}</span>
+                </template>
+                <span v-else-if="media.consent().media" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
+                <span v-else class="media-hint">已关闭音视频采集，当前为纯文本作答模式。</span>
+              </div>
+              <div v-if="media.voiceHint" class="media-hint" role="status">{{ media.voiceHint }}</div>
+              <div v-if="media.liveCaption" class="live-caption" aria-live="polite">{{ media.liveCaption }}</div>
+            </div>
+          </details>
+
+          <section class="side-card">
+            <h3 class="side-title">说明</h3>
+            <p class="side-note">语音播报 / 字幕 / 语音作答 / 摄像头预览为可选功能。语音识别可能使用浏览器厂商的在线服务；录音与画面默认仅本地处理。</p>
+            <p v-if="textFallback" class="side-note">当前环境用文字作答，同样生成六维报告。</p>
+            <div class="side-chips">
+              <span v-for="(chip, index) in configChips" :key="index" class="side-chip">{{ chip }}</span>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <div v-if="subtitleText" class="subtitle-bar" aria-live="polite">{{ subtitleText }}</div>
+
+      <div class="pause-overlay" :class="{ hidden: !paused }" role="dialog" aria-label="面试已暂停">
+        <div class="pause-panel">
+          <p class="pause-kicker">PAUSED</p>
+          <p class="pause-title">面试已暂停</p>
+          <p class="pause-text">倒计时已挂起，回答输入已禁用；点击下方按钮继续。</p>
+          <button type="button" class="room-btn room-btn-primary" @click="setPaused(false)">继续面试</button>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+/* ==== AI 求职面试官 · Ink & Signal：深色面试间 ==== */
+.page {
+  --room-line: rgba(247, 243, 234, 0.12);
+  --room-line-soft: rgba(247, 243, 234, 0.075);
+  --room-line-strong: rgba(247, 243, 234, 0.22);
+  --room-ink: rgba(247, 243, 234, 0.72);
+  --room-muted: rgba(247, 243, 234, 0.48);
+  --room-faint: rgba(247, 243, 234, 0.32);
+  display: block;
+  gap: 0;
+  box-sizing: border-box;
+  margin: -22px -16px -40px;
+  padding: 0 16px;
+  min-height: calc(100vh / var(--ui-zoom, 1));
+  background: var(--navy);
+  color: var(--cream);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page *,
+.page *::before,
+.page *::after {
+  box-sizing: border-box;
+}
+
+.page :focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+/* 顶部提示条改为浮层，不占布局高度 */
+.page > :deep(.alert) {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  z-index: 60;
+  width: max-content;
+  max-width: min(560px, 92vw);
+  transform: translateX(-50%);
+  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.66);
+}
+
+.page :deep(.alert) {
+  border-radius: 10px;
+  border-color: var(--room-line);
+  background: rgba(247, 243, 234, 0.06);
+  color: var(--room-ink);
+  font-size: 12.5px;
+}
+
+.page :deep(.alert-warning) {
+  border-color: rgba(232, 198, 122, 0.3);
+  background: rgba(232, 198, 122, 0.1);
+  color: #E8C67A;
+}
+
+.page :deep(.alert-error) {
+  border-color: rgba(244, 81, 44, 0.32);
+  background: rgba(244, 81, 44, 0.1);
+  color: #FFB8A4;
+}
+
+.page :deep(.alert-info) {
+  border-color: rgba(185, 227, 198, 0.24);
+  background: rgba(185, 227, 198, 0.08);
+  color: var(--mint);
+}
+
+/* ---- 顶部 64px ---- */
+.room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 64px;
+  flex: none;
+  border-bottom: 1px solid var(--room-line-soft);
+}
+
+.head-left,
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.head-right {
+  flex: none;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--room-muted);
+  font-size: 12.5px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+
+.back-link:hover {
+  color: var(--cream);
+}
+
+.head-rule {
+  width: 1px;
+  height: 16px;
+  background: var(--room-line);
+}
+
+.head-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cream);
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.head-sep {
+  color: var(--room-faint);
+}
+
+.head-live {
+  color: var(--mint);
+  font-family: var(--sans);
+  font-size: 13px;
+}
+
+.head-tag {
+  padding: 2px 8px;
+  border: 1px solid rgba(244, 81, 44, 0.4);
+  border-radius: 999px;
+  color: #FFC9B8;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.head-meta {
+  color: var(--room-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.head-timer,
+.head-timer.timer-urgent {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.head-timer {
+  color: rgba(247, 243, 234, 0.62);
+}
+
+.head-meta.head-timer.timer-answer,
+.head-meta.head-timer.timer-urgent,
+.head-meta.head-timer.timer-urgent.timer-answer {
+  border: 0;
+  background: transparent;
+}
+
+.head-meta.head-timer.timer-urgent,
+.head-meta.head-timer.timer-urgent.timer-answer {
+  color: var(--signal);
+}
+
+.pill-btn {
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--room-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--room-ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.pill-btn:hover:not(:disabled) {
+  border-color: rgba(247, 243, 234, 0.4);
+  background: rgba(247, 243, 234, 0.05);
+  color: var(--cream);
+}
+
+.pill-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pill-finish {
+  border-color: rgba(244, 81, 44, 0.45);
+  color: var(--cream);
+}
+
+.pill-finish:hover:not(:disabled) {
+  border-color: rgba(244, 81, 44, 0.7);
+  background: rgba(244, 81, 44, 0.12);
+}
+
+/* 状态胶囊 */
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.head-mode.mode-chip {
+  height: 22px;
+  padding: 0 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--room-muted);
+  font-size: 10px;
+}
+
+.head-mode.mode-chip-online {
+  color: var(--mint);
+}
+
+.head-mode.mode-chip-demo {
+  color: #E8C67A;
+}
+
+.head-mode.mode-chip-text {
+  color: rgba(247, 243, 234, 0.6);
+}
+
+.mode-chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.mode-chip-online {
+  color: var(--mint);
+}
+
+.mode-chip-demo {
+  color: #E8C67A;
+}
+
+.mode-chip-text {
+  color: rgba(247, 243, 234, 0.66);
+}
+
+/* ---- 主体两栏 ---- */
+.room-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 28px;
+  min-height: 0;
+  padding: 20px 0 18px;
+}
+
+.room-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---- 面试官 ---- */
+.interviewer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sphere {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #E9FFC2 0%, #9FD7B5 32%, #2C6A56 68%, #16332C 100%);
+  box-shadow:
+    0 0 0 1px rgba(216, 242, 107, 0.55),
+    0 0 26px rgba(216, 242, 107, 0.16);
+}
+
+.sphere::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border: 1px solid rgba(216, 242, 107, 0.45);
+  border-radius: 50%;
+  animation: sphere-pulse 3.4s ease-out infinite;
+}
+
+@keyframes sphere-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.6;
+  }
+  70% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.interviewer-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.interviewer-name {
+  font-family: var(--serif);
+  font-size: 22px;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+}
+
+.interviewer-sub {
+  overflow: hidden;
+  color: var(--room-muted);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.interviewer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  color: var(--room-muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--room-faint);
+}
+
+.interviewer-status.live {
+  color: var(--mint);
+}
+
+.interviewer-status.live .status-dot {
+  background: var(--lime);
+  box-shadow: 0 0 0 4px rgba(216, 242, 107, 0.12);
+  animation: dot-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ---- 对话区 ---- */
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+}
+
+.conversation::-webkit-scrollbar,
+.room-side::-webkit-scrollbar {
+  width: 6px;
+}
+
+.conversation::-webkit-scrollbar-thumb,
+.room-side::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(247, 243, 234, 0.16);
+}
+
+.subtitle-bar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---- 问题卡 ---- */
+.question-card {
+  flex: none;
+  padding: 24px 26px;
+  border: 1px solid var(--room-line);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(247, 243, 234, 0.05), rgba(247, 243, 234, 0.02));
+}
+
+.q-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--room-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+}
+
+.q-idx {
+  color: var(--room-muted);
+}
+
+.q-followup {
+  padding: 2px 8px;
+  border: 1px solid rgba(216, 242, 107, 0.42);
+  border-radius: 999px;
+  color: var(--lime);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.q-job {
+  margin-left: auto;
+  color: var(--room-faint);
+  letter-spacing: 0.06em;
+}
+
+.q-text {
+  margin: 16px 0 12px;
+  font-family: var(--serif);
+  font-size: clamp(24px, 2.3vw, 34px);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+  color: var(--cream);
+  overflow-wrap: anywhere;
+}
+
+.q-hint {
+  margin: 0;
+  color: var(--room-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.q-kbd {
+  display: inline-block;
+  margin-left: 6px;
+  color: rgba(247, 243, 234, 0.55);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.q-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.q-tags .q-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--room-line);
+  border-radius: 999px;
+  color: rgba(247, 243, 234, 0.58);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+/* ---- 对话流 ---- */
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 2px 2px;
+}
+
+.msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.msg-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.msg-ai .msg-avatar {
+  border-color: rgba(216, 242, 107, 0.28);
+  background: rgba(216, 242, 107, 0.12);
+  color: var(--lime);
+}
+
+.msg-user .msg-avatar {
+  border-color: rgba(247, 243, 234, 0.18);
+  background: rgba(247, 243, 234, 0.08);
+  color: rgba(247, 243, 234, 0.75);
+}
+
+.msg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.msg-name {
+  color: var(--room-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+
+.msg-text {
+  margin: 0;
+  color: rgba(247, 243, 234, 0.86);
+  font-size: 14.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.msg-ai .msg-text {
+  color: rgba(247, 243, 234, 0.92);
+}
+
+/* ---- 重录提示 ---- */
+.retake-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px dashed var(--room-line);
+  border-radius: 12px;
+  color: var(--room-muted);
+  font-size: 12px;
+}
+
+/* ---- 输入区 ---- */
+.compose {
+  flex: none;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--room-line);
+  border-radius: 16px;
+  background: rgba(247, 243, 234, 0.045);
+  transition: border-color 0.15s ease;
+}
+
+.compose:focus-within {
+  border-color: rgba(216, 242, 107, 0.32);
+}
+
+.compose textarea,
+.compose textarea:focus {
+  display: block;
+  width: 100%;
+  min-height: 58px;
+  max-height: 220px;
+  margin: 0;
+  padding: 2px 2px 4px;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--cream);
+  font-family: var(--sans);
+  font-size: 14.5px;
+  line-height: 1.7;
+  resize: none;
+  overflow-y: auto;
+}
+
+.compose textarea::placeholder {
+  color: rgba(247, 243, 234, 0.3);
+}
+
+.compose-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.compose-label {
+  color: var(--room-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+}
+
+.compose-count {
+  color: var(--room-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.compose-warn {
+  color: var(--signal);
+  font-size: 11.5px;
+}
+
+.compose-note {
+  color: var(--room-muted);
+  font-size: 11.5px;
+}
+
+.compose-hint {
+  margin-top: 4px;
+  color: #E8C67A;
+  font-size: 11.5px;
+}
+
+.compose-caption {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px dashed var(--room-line);
+  border-radius: 8px;
+  color: var(--room-ink);
+  font-size: 12.5px;
+}
+
+.compose-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.compose-spacer {
+  flex: 1;
+}
+
+.tool-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--room-line);
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(247, 243, 234, 0.7);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.tool-btn:hover:not(:disabled) {
+  border-color: var(--room-line-strong);
+  background: rgba(247, 243, 234, 0.05);
+  color: var(--cream);
+}
+
+.tool-btn.recording {
+  border-color: rgba(244, 81, 44, 0.52);
+  background: rgba(244, 81, 44, 0.14);
+  color: #FFC9B8;
+}
+
+.tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--room-line);
+  border-radius: 999px;
+  color: var(--room-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.mini-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--room-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--room-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.mini-btn:hover:not(:disabled) {
+  border-color: var(--room-line-strong);
+  color: var(--cream);
+}
+
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.send-btn {
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--cream);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--navy);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: #fff;
+}
+
+.send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kbd-line {
+  margin: 8px 0 0;
+  color: rgba(247, 243, 234, 0.28);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-align: right;
+}
+
+.compose-off {
+  padding: 16px;
+}
+
+.compose-off-text {
+  margin: 0;
+  color: var(--room-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* ---- 完成卡 ---- */
+.completion-card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 44px 24px;
+  border: 1px solid var(--room-line);
+  border-radius: 18px;
+  text-align: center;
+}
+
+.completion-kicker {
+  margin: 0;
+  color: var(--signal);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+}
+
+.completion-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.completion-text {
+  margin: 0;
+  color: var(--room-muted);
+  font-size: 13px;
+}
+
+/* ---- 右栏 ---- */
+.room-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.side-card {
+  flex: none;
+  padding: 14px 16px 15px;
+  border: 1px solid var(--room-line-soft);
+  border-radius: 14px;
+  background: rgba(247, 243, 234, 0.025);
+}
+
+.side-title {
+  margin: 0 0 10px;
+  color: var(--room-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+}
+
+.hint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hint-list li {
+  display: flex;
+  gap: 6px;
+  color: var(--room-ink);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.hint-dash {
+  flex: none;
+  color: var(--room-faint);
+}
+
+.prog-top {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: var(--room-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.prog-track {
+  overflow: hidden;
+  height: 3px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  background: rgba(247, 243, 234, 0.1);
+}
+
+.prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--lime);
+  transition: width 0.4s ease;
+}
+
+.prog-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(247, 243, 234, 0.045);
+  color: rgba(247, 243, 234, 0.4);
+  font-size: 12px;
+}
+
+.prog-row:last-child {
+  border-bottom: 0;
+}
+
+.prog-num {
+  width: 18px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.prog-name {
+  flex: 1;
+}
+
+.prog-state {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+}
+
+.prog-row.is-done {
+  color: var(--mint);
+}
+
+.prog-row.is-current {
+  color: var(--signal);
+}
+
+.prog-row.is-todo {
+  color: rgba(247, 243, 234, 0.4);
+}
+
+.side-foot {
+  margin: 10px 0 0;
+  color: var(--room-faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.signal-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.signal-empty-title {
+  color: rgba(247, 243, 234, 0.55);
+  font-size: 12.5px;
+}
+
+.signal-empty-text {
+  color: var(--room-faint);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.side-note {
+  margin: 0 0 6px;
+  color: var(--room-faint);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.side-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.side-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--room-line-soft);
+  border-radius: 999px;
+  color: var(--room-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+}
+
+/* 面试工具（折叠） */
+.side-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+}
+
+.side-summary::-webkit-details-marker {
+  display: none;
+}
+
+.side-summary .side-title {
+  margin: 0;
+}
+
+.chev {
+  color: var(--room-faint);
+  transition: transform 0.2s ease;
+}
+
+.side-details[open] .chev {
+  transform: rotate(180deg);
+}
+
+.tools-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.media-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.media-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--room-ink);
+  font-size: 12px;
+}
+
+.media-toggle input[type="checkbox"] {
+  accent-color: var(--lime);
+}
+
+.tools-body select {
+  padding: 4px 6px;
+  border: 1px solid var(--room-line);
+  border-radius: 8px;
+  background: rgba(247, 243, 234, 0.06);
+  color: var(--cream);
+  font-size: 12px;
+}
+
+.tools-body .btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--room-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--room-ink);
+  font-size: 11.5px;
+}
+
+.tools-body .btn:hover:not(:disabled) {
+  border-color: var(--room-line-strong);
+  background: rgba(247, 243, 234, 0.05);
+  color: var(--cream);
+}
+
+.tools-body .badge {
+  padding: 2px 8px;
+  border: 1px solid rgba(244, 81, 44, 0.4);
+  border-radius: 999px;
+  background: rgba(244, 81, 44, 0.12);
+  color: #FFC9B8;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+}
+
+.media-hint {
+  color: var(--room-faint);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.camera-preview {
+  width: 100%;
+  max-width: 220px;
+  border: 1px solid var(--room-line);
+  border-radius: 10px;
+}
+
+.live-caption {
+  padding: 6px 10px;
+  border: 1px dashed var(--room-line);
+  border-radius: 8px;
+  color: var(--room-ink);
+  font-size: 12px;
+}
+
+/* ---- 底部说明 / 字幕 / 暂停 ---- */
+.subtitle-bar {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  z-index: 40;
+  max-width: min(900px, 92vw);
+  padding: 10px 18px;
+  border: 1px solid var(--room-line);
+  border-radius: 10px;
+  background: rgba(12, 24, 33, 0.92);
+  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.6);
+  color: rgba(247, 243, 234, 0.85);
+  font-size: 12.5px;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+}
+
+.pause-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 17, 24, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.pause-panel {
+  width: min(420px, 100%);
+  padding: 28px;
+  border: 1px solid var(--room-line);
+  border-radius: 18px;
+  background: var(--navy-2);
+  text-align: center;
+}
+
+.pause-kicker {
+  margin: 0 0 8px;
+  color: var(--signal);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+}
+
+.pause-title {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  font-size: 22px;
+}
+
+.pause-text {
+  margin: 0 0 18px;
+  color: var(--room-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* ---- 加载 / 不存在 / 过期 ---- */
+.room-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  max-width: 560px;
+  min-height: calc(100vh - 40px);
+  margin: 0 auto;
+  padding: 40px 0;
+}
+
+.room-state-kicker {
+  margin: 0;
+  color: var(--signal);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+}
+
+.room-state-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 600;
+}
+
+.room-state-text {
+  margin: 0;
+  color: var(--room-muted);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.room-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.room-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 18px;
+  border: 1px solid var(--room-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--room-ink);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.room-btn-primary {
+  border-color: var(--cream);
+  background: var(--cream);
+  color: var(--navy);
+  font-weight: 600;
+}
+
+.room-btn-primary:hover:not(:disabled) {
+  background: #fff;
+}
+
+.room-btn-ghost:hover:not(:disabled) {
+  border-color: rgba(247, 243, 234, 0.4);
+  color: var(--cream);
+}
+
+.room-btn-quiet {
+  border-color: transparent;
+  color: var(--room-muted);
+}
+
+.room-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---- 响应式 ---- */
+@media (min-width: 761px) {
+  .page {
+    margin: -32px -24px -56px;
+    padding: 0 28px;
+  }
+}
+
+@media (min-width: 1081px) {
+  .page {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .room-stage {
+    flex: 1;
+    height: calc(100vh - 118px);
+  }
+}
+
+@media (max-width: 1080px) {
+  .page {
+    height: auto;
+    overflow: visible;
+  }
+
+  .room-stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    padding-bottom: 24px;
+  }
+
+  .conversation,
+  .room-side {
+    overflow: visible;
+    padding-right: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .head-timer,
+  .head-mode,
+  .head-quick {
+    display: none;
+  }
+
+  .head-title {
+    flex: 1 1 auto;
+  }
+
+  .head-left,
+  .head-right {
+    gap: 8px;
+  }
+
+  .head-progress {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+
+  .question-card {
+    padding: 20px 18px;
+    border-radius: 16px;
+  }
+
+  .q-text {
+    margin: 12px 0 10px;
+    font-size: clamp(21px, 6vw, 28px);
+  }
+
+  .interviewer-name {
+    font-size: 20px;
+  }
+
+  .kbd-line {
+    display: none;
+  }
+
+  .compose {
+    padding: 10px 12px 8px;
+  }
+
+  .room-state {
+    min-height: calc(100vh - 110px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sphere::after,
+  .interviewer-status.live .status-dot {
+    animation: none;
+  }
+
+  .prog-fill,
+  .chev {
+    transition: none;
+  }
+}
+</style>
