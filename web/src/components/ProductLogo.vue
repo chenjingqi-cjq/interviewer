@@ -10,8 +10,7 @@ defineProps({
     :style="{ width: `${size}px`, height: `${size}px` }"
     aria-hidden="true"
   >
-    <img class="logo-on-light" src="/logo/jade-dark-192.png" alt="" />
-    <img class="logo-on-dark" src="/logo/jade-light-192.png" alt="" />
+    <img src="/logo/jade-light-192.png" alt="" />
   </span>
 </template>
 
@@ -22,6 +21,7 @@ defineProps({
   flex: none;
   line-height: 0;
   user-select: none;
+  filter: drop-shadow(0 1px 2px rgba(17, 19, 22, 0.2));
 }
 
 .product-logo img {
@@ -29,17 +29,5 @@ defineProps({
   width: 100%;
   height: 100%;
   object-fit: contain;
-}
-
-.product-logo .logo-on-dark {
-  display: none;
-}
-
-:global(:root[data-theme="dark"]) .product-logo .logo-on-light {
-  display: none;
-}
-
-:global(:root[data-theme="dark"]) .product-logo .logo-on-dark {
-  display: block;
 }
 </style>
