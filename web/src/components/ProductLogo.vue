@@ -5,38 +5,41 @@ defineProps({
 </script>
 
 <template>
-  <span class="product-logo" :style="{ '--logo-size': `${size}px` }" aria-hidden="true">AI</span>
+  <span
+    class="product-logo"
+    :style="{ width: `${size}px`, height: `${size}px` }"
+    aria-hidden="true"
+  >
+    <img class="logo-on-light" src="/logo/jade-dark-192.png" alt="" />
+    <img class="logo-on-dark" src="/logo/jade-light-192.png" alt="" />
+  </span>
 </template>
 
 <style scoped>
 .product-logo {
-  display: grid;
+  position: relative;
+  display: inline-block;
   flex: none;
-  place-items: center;
-  width: var(--logo-size, 34px);
-  height: var(--logo-size, 34px);
-  border: 1px solid color-mix(in srgb, var(--cream) 24%, transparent);
-  border-radius: calc(var(--logo-size, 34px) * 0.265);
-  background:
-    linear-gradient(155deg, color-mix(in srgb, var(--jade) 26%, var(--ink)), var(--ink) 62%),
-    var(--ink);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 8px 18px -14px rgba(0, 0, 0, 0.7);
-  color: var(--cream);
-  font-family: var(--serif);
-  font-size: calc(var(--logo-size, 34px) * 0.56);
-  font-weight: 700;
-  line-height: 1;
+  line-height: 0;
   user-select: none;
 }
 
-:global(:root[data-theme="dark"]) .product-logo {
-  border-color: color-mix(in srgb, var(--navy) 18%, transparent);
-  background: var(--cream);
-  color: var(--navy);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    0 8px 18px -14px rgba(0, 0, 0, 0.45);
+.product-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.product-logo .logo-on-dark {
+  display: none;
+}
+
+:global(:root[data-theme="dark"]) .product-logo .logo-on-light {
+  display: none;
+}
+
+:global(:root[data-theme="dark"]) .product-logo .logo-on-dark {
+  display: block;
 }
 </style>
