@@ -57,4 +57,4 @@ SOFTWARE.
 
 ## 产品插画
 
-`web/public/hero-illustration.png` 为项目产品插画。**公开前需由项目方确认其版权/生成工具条款**；若无法确认，请替换为自有或明确可商用的素材。
+`web/public/hero-illustration.png` 由作者陈竞棋（chenjingqi）使用 DeepSeek 图像生成功能生成，未使用第三方图库或嵌入他人作品。使用时遵循生成工具的服务条款；该图当前未被页面引用。
