@@ -83,6 +83,33 @@ const agreed = ref(false);
 const consentHint = ref("");
 const startHint = computed(() => consentHint.value || quickError.value);
 
+const latestFinished = computed(() => (finished.value.items || [])[0] || null);
+const proof = computed(() => {
+  const latest = latestFinished.value;
+  if (latest) {
+    const score = Math.round(Number(latest.total_score) || 0);
+    const delta = Number(latest.score_delta);
+    return {
+      sample: false,
+      label: "最近一场",
+      title: latest.job_title || "模拟面试",
+      score,
+      delta: Number.isFinite(delta) ? delta : null,
+      note: "点开看逐题证据",
+      href: `/report/${latest.id}`,
+    };
+  }
+  return {
+    sample: true,
+    label: "示例报告",
+    title: "产品经理 · 二面",
+    score: 78,
+    delta: 6,
+    note: "上面那句是候选人原话",
+    href: "/report/sample",
+  };
+});
+
 /* 指针跟随高光：把光标位置写进卡片 CSS 变量，悬停时高光跟着鼠标走。 */
 function spotlight(event) {
   const el = event.currentTarget;
@@ -383,12 +410,12 @@ async function markDone(planId) {
             提前<span class="hero-hl">练一遍</span>。
           </h1>
           <p class="hero-sub">
-            选个岗位，像真实面试一样开口回答。3 分钟练完，拿到一份能照着改的报告。
+            选个岗位，答 3 道题。AI 会追问，答完能看到哪里没说清。
           </p>
           <div class="start">
             <div class="start-head">
-              <span class="start-label">选个岗位，直接开始</span>
-              <a class="start-more" href="#/jobs">更多岗位 →</a>
+              <span class="start-label">今天练什么</span>
+              <a class="start-more" href="#/jobs">更多岗位</a>
             </div>
             <div class="start-jobs" role="group" aria-label="选择目标岗位">
               <button
@@ -398,82 +425,74 @@ async function markDone(planId) {
                 class="start-job"
                 :class="{ active: quickJob === job }"
                 :aria-pressed="quickJob === job ? 'true' : 'false'"
-                :disabled="quickBusy"
                 @click="quickJob = job"
               >{{ job }}</button>
             </div>
             <div class="start-actions">
-              <button
-                type="button"
+              <router-link
                 class="btn btn-signal btn-large"
-                :disabled="quickBusy"
-                @click="startFromHero"
+                :to="{ path: '/start', query: { job: quickJob } }"
+                @click="track('entry_click', { source: 'hero_start' })"
               >
-                {{ quickBusy ? "正在准备 3 道题…" : "开始 3 分钟练习" }}
-                <span v-if="!quickBusy" class="btn-arrow" aria-hidden="true">→</span>
-              </button>
+                先练 3 题
+                <span class="btn-arrow" aria-hidden="true">→</span>
+              </router-link>
               <a
                 class="start-sample"
                 href="#/report/sample"
                 @click="track('entry_click', { source: 'hero_sample' })"
               >先看示例报告</a>
             </div>
-            <label v-if="!auth.isLoggedIn" class="start-consent">
-              <input v-model="agreed" type="checkbox" />
-              <span>
-                我已阅读并同意
-                <a href="#/legal/terms" target="_blank" rel="noopener">《用户协议》</a>与
-                <a href="#/legal/privacy" target="_blank" rel="noopener">《隐私政策》</a>
-              </span>
-            </label>
-            <p class="start-meta">3 道题 · 约 3 分钟 · 无需上传文件，纯文字作答</p>
-            <p v-if="startHint" class="start-error" role="alert">{{ startHint }}</p>
+            <p class="start-meta">约 3 分钟，不用上传简历</p>
           </div>
           <ul class="trust">
-            <li v-for="item in ['无需注册', '3 分钟出报告', '录音仅本地处理']" :key="item">
+            <li v-for="item in ['不用注册', '3 道题', '纯文字']" :key="item">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                 <path d="M4 10.5 8 14.5 16 5.5" />
               </svg>
               {{ item }}
             </li>
           </ul>
+
+          <div class="how">
+            <div class="how-head">怎么练</div>
+            <div class="how-row">
+              <div class="how-step"><b>01</b><span>选岗位</span><small>选一个目标岗位</small></div>
+              <div class="how-step"><b>02</b><span>答 3 题</span><small>AI 会追问</small></div>
+              <div class="how-step"><b>03</b><span>看报告</span><small>标出没说清的句子</small></div>
+            </div>
+          </div>
         </div>
 
         <div class="hero-stage">
-          <span class="live-badge mono">LIVE · 模拟中</span>
-          <a class="sim-card" href="#/report/sample" aria-label="查看示例报告" @pointermove="spotlight">
-            <div class="sim-top">
-              <span class="sim-live"><i class="sim-dot" aria-hidden="true"></i>LIVE · 产品经理 · 二面</span>
-              <span class="sim-timer mono">12:48</span>
+          <span class="live-badge mono">{{ proof.label }}</span>
+          <a class="proof-card" :href="`#${proof.href}`" aria-label="查看排练笔记">
+            <div class="proof-head">
+              <span class="proof-live"><i aria-hidden="true"></i>{{ proof.title }}</span>
+              <span class="proof-meta mono">{{ proof.sample ? "READ ONLY" : "LATEST" }}</span>
             </div>
-
-            <div class="sim-question">
-              <span class="sim-qtag mono">追问 2 / 5</span>
-              <p class="sim-q">“如果上线后核心指标掉了 20%，你会先看哪三个数？”</p>
+            <div class="proof-title">本场得分</div>
+            <div class="proof-score-row">
+              <strong class="proof-score">{{ proof.score }}</strong>
+              <span class="proof-unit">/ 100</span>
+              <span v-if="proof.delta !== null" class="proof-delta" :class="{ down: proof.delta < 0 }">
+                {{ proof.delta >= 0 ? "+" : "" }}{{ proof.delta }} 较上一场
+              </span>
             </div>
-
-            <div class="wave" aria-hidden="true">
-              <span
-                v-for="(height, index) in waves"
-                :key="index"
-                class="wave-bar"
-                :style="{ height: height + 'px', animationDelay: index * 0.06 + 's' }"
-              ></span>
+            <div class="proof-quote">
+              <span class="proof-quote-mark">“</span>
+              <p>{{ proof.sample ? "我会先拆指标：先看转化漏斗哪一层掉了，再看新老用户结构和渠道来源，最后确认是不是埋点口径变了。" : "点开看逐题原话。" }}</p>
             </div>
-
-            <div class="sim-answer">
-              <p>
-                我会先拆指标：先看转化漏斗哪一层掉了，再看新老用户结构和渠道来源，最后确认是不是埋点口径变了。<span class="caret" aria-hidden="true"></span>
-              </p>
+            <div v-if="proof.sample" class="proof-advice">
+              <span class="proof-advice-tag">下一场先改这里</span>
+              <p>先给判断，再拆三个数。别从“先看数据”开始。</p>
             </div>
-
-            <div class="sim-pills">
-              <span class="sim-pill mono">结构 82</span>
-              <span class="sim-pill mono">表达 76</span>
+            <div class="proof-foot">
+              <span>{{ proof.note }}</span>
+              <span class="proof-go">看它对应哪条建议 →</span>
             </div>
-            <span class="sim-go mono" aria-hidden="true">看示例报告 →</span>
           </a>
-          <div class="sim-note">AI 实时提示：先给结论，再展开依据。</div>
+          <div class="sim-note">建议旁边就是原话。</div>
         </div>
       </div>
     </section>
@@ -715,7 +734,7 @@ async function markDone(planId) {
             <p class="cta-sub">3 道题，3 分钟，不用注册。</p>
           </div>
           <div class="cta-actions">
-            <a class="btn btn-signal btn-large" href="#/prepare?quick=1">3 分钟体验<span class="btn-arrow" aria-hidden="true">→</span></a>
+            <a class="btn btn-signal btn-large" href="#/start">3 分钟体验<span class="btn-arrow" aria-hidden="true">→</span></a>
             <a class="btn btn-large cta-ghost" href="#/upload">上传简历</a>
           </div>
         </div>
@@ -2721,6 +2740,565 @@ a.report-card:hover .report-go {
   /* 移动端：纸质记录单收起，避免与首屏抢高度 */
   .hero-stage {
     display: none;
+  }
+}
+</style>
+
+<style scoped>
+/* Candidate-facing home surface. */
+.landing {
+  background: var(--cue-chalk);
+  color: var(--cue-ink);
+}
+
+.landing .hero {
+  padding: 34px 0 36px;
+}
+
+.landing .hero::before {
+  display: none;
+}
+
+.landing .hero::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: 47%;
+  height: calc(100% + 84px);
+  background: #e4e9e0;
+  border-right: 1px solid rgba(22, 26, 24, 0.06);
+  pointer-events: none;
+}
+
+.landing .hero-grid {
+  grid-template-columns: minmax(0, 1fr) 450px;
+  gap: 66px;
+  align-items: start;
+}
+
+.landing .hero-copy {
+  padding-top: 20px;
+}
+
+.landing .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--cue-red-deep);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+}
+
+.landing .eyebrow::after {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: var(--cue-red);
+}
+
+.landing .eyebrow-spark {
+  display: none;
+}
+
+.landing .hero-title {
+  max-width: 690px;
+  margin: 24px 0 23px;
+  font-family: var(--sans);
+  font-size: clamp(48px, 5.6vw, 78px);
+  font-weight: 900;
+  letter-spacing: -0.075em;
+  line-height: 0.99;
+}
+
+.landing .hero-hl {
+  color: var(--signal);
+}
+
+.landing .hero-sub {
+  max-width: 545px;
+  margin: 0;
+  color: #4e574f;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.landing .start {
+  max-width: 565px;
+  margin-top: 30px;
+}
+
+.landing .start-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.landing .start-label {
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.landing .start-more {
+  color: var(--cue-jade);
+  font-size: 11px;
+}
+
+.landing .start-jobs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.landing .start-job {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--cue-line-strong);
+  border-radius: 2px;
+  color: var(--cue-ink-2);
+  font-size: 12px;
+}
+
+.landing .start-job:hover {
+  border-color: var(--cue-ink);
+}
+
+.landing .start-job.active {
+  border-color: var(--cue-ink);
+  background: var(--cue-ink);
+  color: var(--cue-paper);
+}
+
+.landing .start-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-top: 22px;
+}
+
+.landing .btn-signal {
+  display: inline-flex;
+  height: 52px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 22px;
+  border-radius: 2px;
+  background: var(--cue-ink);
+  color: var(--cue-paper);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.landing .btn-signal::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: var(--cue-red);
+}
+
+.landing .btn-signal:hover {
+  background: #252b26;
+}
+
+.landing .start-sample {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--cue-red);
+  color: var(--cue-ink-2);
+  font-size: 13px;
+}
+
+.landing .start-meta {
+  margin: 14px 0 0;
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.landing .trust {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin: 25px 0 0;
+  padding: 0;
+  color: var(--cue-muted);
+  font-size: 11px;
+  list-style: none;
+}
+
+.landing .trust li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.landing .trust svg {
+  color: var(--cue-jade);
+}
+
+.landing .how {
+  max-width: 565px;
+  margin-top: 34px;
+  padding-top: 13px;
+  border-top: 1px solid rgba(22, 26, 24, 0.16);
+}
+
+.landing .how-head {
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+.landing .how-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 10px;
+}
+
+.landing .how-step {
+  padding: 0 18px;
+  border-left: 1px solid rgba(22, 26, 24, 0.16);
+}
+
+.landing .how-step:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.landing .how-step b {
+  display: block;
+  color: var(--cue-red-deep);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.landing .how-step span {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.landing .how-step small {
+  display: block;
+  margin-top: 3px;
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+.landing .hero-stage {
+  position: relative;
+  display: block;
+  min-height: 0;
+  padding: 17px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.landing .hero-stage::before {
+  display: none;
+}
+
+.landing .live-badge {
+  position: absolute;
+  z-index: 2;
+  top: 5px;
+  right: 14px;
+  padding: 5px 9px;
+  border: 1px solid var(--cue-line-strong);
+  border-radius: 2px;
+  background: var(--cue-chalk);
+  color: var(--cue-red-deep);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+
+.landing .proof-card {
+  position: relative;
+  display: flex;
+  min-height: 455px;
+  flex-direction: column;
+  padding: 23px 25px 19px;
+  border: 1px solid var(--cue-line-strong);
+  border-top: 4px solid var(--cue-red);
+  border-radius: 1px;
+  background: var(--cue-paper);
+  color: var(--cue-ink);
+}
+
+.landing .proof-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 13px;
+  right: -11px;
+  bottom: -11px;
+  left: 12px;
+  border: 1px solid rgba(22, 26, 24, 0.1);
+  background: #dce2d8;
+}
+
+.landing .proof-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--cue-line);
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+.landing .proof-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cue-red-deep);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.landing .proof-live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cue-red);
+  box-shadow: 0 0 0 4px rgba(226, 75, 54, 0.11);
+}
+
+.landing .proof-meta {
+  font-size: 9px;
+}
+
+.landing .proof-title {
+  margin-top: 17px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.landing .proof-score-row {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin-top: 2px;
+}
+
+.landing .proof-score {
+  font-family: var(--mono);
+  font-size: 94px;
+  font-weight: 400;
+  letter-spacing: -0.12em;
+  line-height: 1;
+}
+
+.landing .proof-unit {
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.landing .proof-delta {
+  margin-left: auto;
+  color: var(--cue-jade);
+  font-size: 10px;
+}
+
+.landing .proof-delta.down {
+  color: var(--cue-red-deep);
+}
+
+.landing .proof-quote {
+  display: flex;
+  gap: 9px;
+  margin-top: 20px;
+  padding-top: 13px;
+  border-top: 1px solid var(--cue-line);
+}
+
+.landing .proof-quote-mark {
+  color: var(--cue-red);
+  font-family: Georgia, serif;
+  font-size: 27px;
+  line-height: 0.8;
+}
+
+.landing .proof-quote p {
+  margin: 0;
+  color: #4e574f;
+  font-family: var(--serif);
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.landing .proof-advice {
+  margin-top: 16px;
+  padding: 2px 0 2px 11px;
+  border-left: 2px solid var(--cue-jade);
+}
+
+.landing .proof-advice-tag {
+  display: block;
+  color: var(--cue-red-deep);
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.landing .proof-advice p {
+  margin: 4px 0 0;
+  color: var(--cue-muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.landing .proof-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: auto;
+  padding-top: 13px;
+  border-top: 1px solid var(--cue-line);
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+.landing .proof-go {
+  color: var(--cue-jade);
+  font-weight: 650;
+}
+
+.landing .sim-note {
+  position: static;
+  margin: 25px 0 0 23px;
+  padding-left: 11px;
+  border: 0;
+  border-left: 2px solid var(--cue-jade);
+  background: transparent;
+  color: var(--cue-muted);
+  font-size: 10px;
+  line-height: 1.7;
+  box-shadow: none;
+}
+
+.landing .metrics {
+  border-top: 1px solid rgba(22, 26, 24, 0.16);
+  border-bottom: 1px solid rgba(22, 26, 24, 0.16);
+  background: transparent;
+}
+
+.landing .metrics-inner {
+  gap: 46px;
+  padding: 16px 0;
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.landing .metrics-inner b {
+  color: var(--cue-ink);
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 400;
+}
+
+.landing .section {
+  padding-top: 44px;
+}
+
+.landing .sec-title {
+  font-family: var(--sans);
+  font-weight: 850;
+  letter-spacing: -0.055em;
+}
+
+.landing .eyebrow {
+  color: var(--cue-red-deep);
+}
+
+@media (max-width: 1080px) {
+  .landing .hero-grid {
+    grid-template-columns: 1fr;
+    gap: 44px;
+  }
+
+  .landing .hero::after {
+    width: 100%;
+    height: 58%;
+  }
+
+  .landing .hero-stage {
+    max-width: 620px;
+  }
+}
+
+@media (max-width: 760px) {
+  .landing .hero {
+    padding: 22px 0 34px;
+  }
+
+  .landing .hero-title {
+    font-size: clamp(42px, 11vw, 58px);
+  }
+
+  .landing .hero::after {
+    height: 50%;
+  }
+
+  .landing .hero-stage {
+    display: block;
+    max-width: none;
+  }
+
+  .landing .proof-card {
+    min-height: 0;
+  }
+
+  .landing .proof-score {
+    font-size: 76px;
+  }
+
+  .landing .metrics-inner {
+    gap: 9px 20px;
+    font-size: 10px;
+  }
+
+  .landing .metrics-inner b {
+    font-size: 15px;
+  }
+
+  .landing .how-step {
+    padding: 0 10px;
+  }
+
+  .landing .how-step span {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 460px) {
+  .landing .start-actions {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .landing .trust {
+    gap: 8px 15px;
+  }
+
+  .landing .hero-stage {
+    margin-top: 2px;
+  }
+
+  .landing .proof-card {
+    padding: 18px 17px 15px;
+  }
+
+  .landing .proof-score {
+    font-size: 68px;
   }
 }
 </style>
