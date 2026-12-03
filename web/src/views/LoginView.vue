@@ -455,7 +455,7 @@ onBeforeUnmount(() => {
         </p>
         <ul v-if="!adminMode" class="login-points">
           <li><span class="dot dot-jade"></span>AI 追问，像真实面试官一样</li>
-          <li><span class="dot dot-cobalt"></span>多维评分，逐题复盘</li>
+          <li><span class="dot dot-signal"></span>多维评分，逐题复盘</li>
           <li><span class="dot dot-amber"></span>岗位题库，覆盖主流方向</li>
         </ul>
       </aside>
@@ -657,7 +657,7 @@ onBeforeUnmount(() => {
   height: 320px;
   top: -90px;
   left: -70px;
-  background: radial-gradient(circle, rgba(124, 156, 255, 0.55), transparent 70%);
+  background: radial-gradient(circle, rgba(20, 121, 90, 0.12), transparent 70%);
 }
 
 .orb-2 {
@@ -665,7 +665,7 @@ onBeforeUnmount(() => {
   height: 300px;
   right: -70px;
   bottom: -90px;
-  background: radial-gradient(circle, rgba(91, 211, 174, 0.5), transparent 70%);
+  background: radial-gradient(circle, rgba(216, 242, 107, 0.18), transparent 70%);
 }
 
 .orb-3 {
@@ -673,7 +673,7 @@ onBeforeUnmount(() => {
   height: 220px;
   left: 42%;
   bottom: -60px;
-  background: radial-gradient(circle, rgba(244, 81, 44, 0.42), transparent 70%);
+  background: radial-gradient(circle, rgba(244, 81, 44, 0.1), transparent 70%);
 }
 
 .login-brand {
@@ -776,9 +776,9 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--jade) 18%, transparent);
 }
 
-.dot-cobalt {
-  background: var(--cobalt);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cobalt) 18%, transparent);
+.dot-signal {
+  background: var(--signal);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 14%, transparent);
 }
 
 .dot-amber {
@@ -786,16 +786,15 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 20%, transparent);
 }
 
-/* 右侧表单卡 */
+/* 右侧表单卡：暖白纸面 + 1px 细边框 */
 .login-card {
   width: 100%;
   max-width: none;
   padding: 30px;
-  border-radius: var(--r-lg);
-  background:
-    radial-gradient(420px 220px at 100% 0%, color-mix(in srgb, var(--cobalt) 10%, transparent), transparent 70%),
-    linear-gradient(165deg, color-mix(in srgb, var(--surface) 96%, var(--jade)), var(--surface));
-  box-shadow: var(--shadow-md);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--cream);
+  box-shadow: var(--shadow-sm);
 }
 
 .login-card-head {
@@ -814,18 +813,54 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
+/* 账号/手机切换：墨色下划线，不用蓝紫胶囊 */
+.login-tabs {
+  justify-content: flex-start;
+  gap: 24px;
+  padding-bottom: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.login-tabs .tab-btn {
+  margin: 0;
+  padding: 9px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.login-tabs .tab-btn:hover {
+  background: transparent;
+  color: var(--text);
+}
+
 .login-tabs .tab-btn.active {
-  background: linear-gradient(135deg, var(--cobalt), color-mix(in srgb, var(--plum) 70%, var(--cobalt)));
-  border-color: transparent;
-  color: #fff;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid var(--ink);
+  border-radius: 0;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .login-actions {
   margin-top: 4px;
 }
 
+/* 主按钮：珊瑚色 */
 .login-actions .btn-primary {
   width: 100%;
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--cream);
+}
+
+.login-actions .btn-primary:hover:not(:disabled) {
+  background: var(--signal-deep);
+  border-color: var(--signal-deep);
 }
 
 /* 密码显隐 */

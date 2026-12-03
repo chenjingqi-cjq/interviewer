@@ -2286,3 +2286,1662 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   }
 }
 </style>
+
+<!-- ================================================================
+     报告页改版层：编辑式诊断报告（Ink & Paper Editorial Pass）
+     ----------------------------------------------------------------
+     目的：把原本「BI 仪表盘」式的卡片堆叠，改成杂志 / 诊断书的阅读
+     节奏——总分做成宋体大字，圆环与雷达收细为 1-3px 去渐变线条，
+     逐题复盘改双栏细线分隔，STAR 改横向四段，训练计划改日历带，
+     章节之间用「1px 细线 + mono 大字距小节标 + 宋体大标题」分区。
+     原则：只加不改——本块置于文件末尾，用同等或更高特异性选择器
+     覆盖上方既有规则；不删原有 class，不动 script、模板结构与
+     任何交互逻辑；珊瑚色只用于总分、当前节点与关键建议标记。
+     ================================================================ -->
+<style scoped>
+/* ---- 0. 局部派生 token：保证浅色纸面优先，暗色也不出现深色大块 ---- */
+.report-page {
+  --rp-copy: var(--ink-2);
+  --rp-hair: var(--line);
+  --rp-radius: 2px;
+  --rp-gap: 34px;
+  max-width: 100%;
+  gap: var(--rp-gap);
+}
+
+/* 用户显式切到深色时，本页仍按「纸面诊断书」呈现：
+   只在 .report-page 作用域内把全套语义色映射回暖纸色板，
+   不改动 global.css，也不影响其他页面。 */
+:root[data-theme="dark"] .report-page {
+  color-scheme: light;
+  --rp-copy: var(--ink-2);
+  --bg: var(--paper);
+  --surface: #FBF7EE;
+  --surface-soft: var(--paper-2);
+  --surface-strong: #E7DECF;
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+  --text: var(--ink);
+  --text-soft: var(--ink-2);
+  --text-muted: var(--muted);
+  --primary: var(--ink);
+  --primary-strong: #000;
+  --primary-soft: rgba(17, 19, 22, 0.06);
+  --primary-ink: var(--ink);
+  --primary-soft-ink: var(--ink-2);
+  --on-primary: var(--cream);
+  --primary-line: rgba(17, 19, 22, 0.18);
+  --accent: #9A6A2C;
+  --accent-soft: rgba(154, 106, 44, 0.1);
+  --success: var(--ok);
+  --success-soft: rgba(31, 122, 77, 0.1);
+  --success-line: rgba(31, 122, 77, 0.4);
+  --warning: #A16207;
+  --warning-soft: rgba(161, 98, 7, 0.1);
+  --warning-line: rgba(161, 98, 7, 0.4);
+  --danger: #B4402C;
+  --danger-ink: #9A3524;
+  --danger-soft: rgba(180, 64, 44, 0.08);
+  --danger-soft-strong: rgba(180, 64, 44, 0.16);
+  --danger-line: rgba(180, 64, 44, 0.4);
+  --jade: #14795A;
+  --amber: #A16207;
+  --cobalt: #A16207;
+  --plum: #9A3554;
+  --glow: 0 0 0 1px rgba(244, 81, 44, 0.18);
+  --panel-grad: none;
+  --shadow-card: none;
+  --shadow-md: 0 1px 0 var(--line);
+  padding: 26px clamp(16px, 3vw, 40px) 44px;
+  border-radius: var(--rp-radius);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* 页面入场动画交给排版节奏，避免逐块弹跳的仪表盘感 */
+.report-page > * {
+  animation: none;
+}
+
+/* ---- 1. 顶部品牌条：收成为杂志刊眉 ---- */
+.report-page .report-topbar {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .brand-mark {
+  border-radius: var(--rp-radius);
+  box-shadow: none;
+}
+
+.report-page .report-back {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+}
+
+/* ---- 2. 卡片外壳：本页一律去边框 / 去阴影 / 去大圆角 ---- */
+.report-page .card,
+.report-page .card:hover {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.report-page .card-head {
+  margin-bottom: 14px;
+}
+
+/* 标题前的珊瑚短竖线改为 1px 墨线，避免每节都在喊话 */
+.report-page .card-title::before {
+  width: 16px;
+  height: 1px;
+  border-radius: 0;
+  background: var(--line-strong);
+}
+
+.report-page .card-title {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+/* 分享面板仍需边界，但只留 1px 细线，不做浮起卡片 */
+.report-page .card.share-card {
+  padding: 18px 20px;
+  border: 1px solid var(--rp-hair);
+  border-radius: var(--rp-radius);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.report-page .share-qrcode {
+  border-radius: var(--rp-radius);
+}
+
+/* 其余区块一律以「顶部 1px 细线」分区，形成杂志分栏感 */
+.report-page .card:not(.share-card) {
+  padding-top: 28px;
+  border-top: 1px solid var(--rp-hair);
+}
+
+/* ---- 3. 章节节奏：细线 + mono 小节标 + 宋体大标题 ---- */
+.report-page .mono-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 9.5px;
+  letter-spacing: 0.22em;
+}
+
+.report-page .mono-label::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 18px;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.report-page .mono-label::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--rp-hair);
+}
+
+/* 题内小标签只留文字，不铺引导线 */
+.report-page .q-block .mono-label,
+.report-page .retake-head .mono-label,
+.report-page .reference-block .mono-label {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+}
+
+.report-page .q-block .mono-label::before,
+.report-page .q-block .mono-label::after,
+.report-page .retake-head .mono-label::before,
+.report-page .retake-head .mono-label::after,
+.report-page .reference-block .mono-label::before,
+.report-page .reference-block .mono-label::after {
+  content: none;
+}
+
+/* eyebrow 自带一条珊瑚线，撤掉全局 ::before 造成的重复线 */
+.report-page .eyebrow::before {
+  display: none;
+}
+
+.report-page .sec-head {
+  gap: 6px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .sec-head h2 {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+.report-page .dim-block,
+.report-page .next-step {
+  padding-top: 28px;
+  border-top: 1px solid var(--rp-hair);
+}
+
+/* ---- 4. 第一屏：编辑式大字总分 ---- */
+.report-page .report-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.68fr);
+  gap: 34px;
+  padding: 6px 0 26px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.report-page .report-title {
+  margin-top: 12px;
+  font-size: clamp(28px, 3.4vw, 42px);
+}
+
+.report-page .report-sub {
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+
+.report-page .score-block {
+  gap: 30px;
+  margin-top: 26px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .score-copy {
+  gap: 12px;
+}
+
+/* 判断语：宋体，不再像副标题指标 */
+.report-page .headline {
+  font-family: var(--serif);
+  font-size: 17px;
+  line-height: 1.75;
+  letter-spacing: -0.02em;
+  color: var(--rp-copy);
+}
+
+/* ---- 4b. 细圆环（子组件 ScoreRing，沿用其 SVG 算法只改描边） ----
+   选择器多带一层容器，特异性高于子组件自身的 scoped 规则。 */
+.report-page .score-block :deep(.report-score-ring),
+.report-page .score-block :deep(.report-score-ring svg) {
+  width: clamp(168px, 19vw, 232px);
+  height: clamp(168px, 19vw, 232px);
+}
+
+.report-page .score-block :deep(.ring-track),
+.report-page .score-block :deep(.ring-fill) {
+  stroke-width: 2.5;
+}
+
+.report-page .score-block :deep(.ring-track) {
+  stroke: var(--line);
+}
+
+.report-page .score-block :deep(.ring-fill) {
+  stroke: var(--ink);
+  transition: stroke-dashoffset 0.7s var(--ease);
+}
+
+.report-page .score-block :deep(.ring-center) {
+  gap: 0;
+}
+
+/* 总分：宋体大字，墨色为主 */
+.report-page .score-block :deep(.ring-number) {
+  font-family: var(--serif);
+  font-size: clamp(76px, 8vw, 118px);
+  font-weight: 700;
+  line-height: 0.92;
+  letter-spacing: -0.055em;
+  color: var(--ink);
+  animation: none;
+}
+
+/* 珊瑚只给一条 2px 下划线，不整屏上色 */
+.report-page .score-block :deep(.ring-center)::after {
+  content: "";
+  width: 42px;
+  height: 2px;
+  margin-top: 8px;
+  background: var(--signal);
+}
+
+.report-page .score-block :deep(.ring-label) {
+  margin-top: 6px;
+  font-size: 8.5px;
+  letter-spacing: 0.24em;
+}
+
+/* ---- 4c. 六维雷达：去渐变去发光，1px 网格 + 极淡玉绿数据面 ---- */
+.report-page .hero-radar {
+  gap: 10px;
+  padding-left: 30px;
+  border-left: 1px solid var(--rp-hair);
+}
+
+.report-page :deep(.dimension-radar) {
+  max-width: 288px;
+}
+
+.report-page :deep(.radar-grid),
+.report-page :deep(.radar-axis) {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.report-page :deep(.radar-area) {
+  fill: color-mix(in srgb, var(--jade) 10%, transparent);
+  filter: none;
+}
+
+.report-page :deep(.radar-line) {
+  stroke: var(--jade);
+  stroke-width: 1;
+}
+
+.report-page :deep(.radar-dot) {
+  fill: var(--surface);
+  stroke: var(--jade);
+  stroke-width: 1;
+}
+
+.report-page :deep(.radar-value) {
+  fill: var(--jade);
+  font-size: 10px;
+}
+
+.report-page :deep(.radar-label) {
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+
+.report-page .radar-caption {
+  margin-top: 8px;
+  letter-spacing: 0.18em;
+}
+
+/* ---- 5. 徽标 / 标签 / 按钮：一律收到 2px 直角，取消胶囊与大圆角 ---- */
+.report-page .pill,
+.report-page .badge,
+.report-page .tag,
+.report-page .focus-pill,
+.report-page .btn {
+  border-radius: var(--rp-radius);
+}
+
+.report-page .pill {
+  height: 24px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+}
+
+.report-page .pill-signal {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--signal-deep);
+}
+
+/* 元信息不再是灰盒，改成 mono 小字 + 中点分隔 */
+.report-page .meta-row {
+  gap: 0;
+  margin-top: 18px;
+}
+
+.report-page .meta-row .badge {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+}
+
+.report-page .meta-row .badge + .badge::before {
+  content: "·";
+  margin: 0 10px;
+  color: var(--line-strong);
+}
+
+.report-page .meta-row .verdict-reject,
+.report-page .meta-row .verdict-hold,
+.report-page .meta-row .verdict-pass {
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.report-page .tag,
+.report-page .tag-neutral {
+  padding: 2px 8px;
+  border: 1px solid var(--rp-hair);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+.report-page .badge-ongoing {
+  border-color: color-mix(in srgb, var(--signal) 55%, transparent);
+  background: transparent;
+  color: var(--signal-deep);
+}
+
+.report-page .btn {
+  height: 36px;
+  padding: 0 16px;
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+
+.report-page .btn:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: transparent;
+  color: var(--ink);
+  transform: none;
+  box-shadow: none;
+}
+
+.report-page .btn-small {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.report-page .btn-large {
+  height: 44px;
+  padding: 0 22px;
+  font-size: 14px;
+}
+
+/* 关键动作（再练一次 / 今日打卡）才用珊瑚实心 */
+.report-page .btn-signal,
+.report-page .btn-signal:hover:not(:disabled) {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: var(--cream);
+}
+
+.report-page .btn-ghost {
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.report-page .btn-ghost:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.report-page .btn-danger {
+  border-color: var(--danger-line);
+  background: transparent;
+  color: var(--danger);
+}
+
+.report-page .btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: transparent;
+  color: var(--danger);
+}
+
+/* 主操作保留墨色实底，细线按钮只做次要动作 */
+.report-page .btn-primary,
+.report-page .btn-primary:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--cream);
+}
+
+.report-page .btn-primary:disabled {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+}
+
+/* ---- 6. 能力维度：文字栏 + 细线，取消六只彩色小盒 ---- */
+.report-page .dim-grid {
+  gap: 0 22px;
+}
+
+.report-page .dim-card {
+  gap: 6px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+  transition: none;
+}
+
+.report-page .dim-card:hover {
+  border-color: var(--rp-hair);
+}
+
+.report-page .dim-card:hover .dim-value {
+  color: var(--ink);
+}
+
+.report-page .dim-en {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.report-page .dim-value {
+  font-family: var(--mono);
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.report-page .dim-value.is-low {
+  color: var(--signal);
+}
+
+.report-page .dim-track {
+  height: 2px;
+  border-radius: 0;
+  background: var(--rp-hair);
+}
+
+.report-page .dim-fill {
+  border-radius: 0;
+  background: var(--ink);
+}
+
+/* ---- 7. AI 总评：正文栏，不做卡片 ---- */
+.report-page .overall-card h2 {
+  margin-top: 8px;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.report-page .overall-text {
+  margin-top: 12px;
+  max-width: 74ch;
+  font-size: 15.5px;
+  line-height: 1.85;
+  color: var(--rp-copy);
+}
+
+/* ---- 8. 逐题复盘：两栏编辑式，1px 横线分题、1px 竖线分栏 ---- */
+.report-page .qa-section .sec-head {
+  margin-bottom: 6px;
+  padding-bottom: 14px;
+}
+
+.report-page #qa-detail-list {
+  margin-top: 4px;
+}
+
+.report-page .qa-detail {
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.report-page .qa-detail + .qa-detail {
+  margin-top: 0;
+}
+
+.report-page .qa-detail:last-of-type {
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .qa-detail summary {
+  gap: 14px;
+  padding: 15px 2px;
+  background: transparent;
+}
+
+.report-page .qa-detail summary:hover {
+  background: transparent;
+}
+
+.report-page .qa-detail summary:hover .qa-summary-text {
+  color: var(--signal-deep);
+}
+
+.report-page .qa-detail[open] summary {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.report-page .q-no {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.report-page .qa-summary-text {
+  font-size: 16px;
+  font-weight: 600;
+  transition: color 0.16s ease;
+}
+
+.report-page .qa-summary-score {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.report-page .qa-summary-score.is-low {
+  color: var(--signal);
+}
+
+/* 两栏：左＝题目与原回答，右＝改进建议。
+   竖细线用右栏的 1px 左边框实现，这样跨栏的「参考答案与 STAR」
+   不会被一条悬空竖线穿过；栏间距与竖线由局部变量驱动，
+   窄屏只需把变量归零即可整体回退单栏。 */
+.report-page .qa-detail-body {
+  --rp-col-pad: 22px;
+  --rp-divider: 1px solid var(--rp-hair);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* dense：显式列 + 自动行的项按「本列第一个空行」排布，
+     稀疏流会把右栏整体推到左栏之下，两栏就无法并列。 */
+  grid-auto-flow: row dense;
+  gap: 20px 44px;
+  align-content: start;
+  padding: 6px 0 24px;
+  border-top: 0;
+}
+
+.report-page .qa-detail-body > * {
+  min-width: 0;
+  margin-top: 0;
+}
+
+/* 左栏：题目与原回答 */
+.report-page .qa-detail-body > .qa-meta-row,
+.report-page .qa-detail-body > .answer-block,
+.report-page .qa-detail-body > .retake-block,
+.report-page .qa-detail-body > .qa-recording,
+.report-page .qa-detail-body > .recording-empty {
+  grid-column: 1;
+  padding-right: var(--rp-col-pad);
+}
+
+/* 右栏：做得好 / 证据 / 建议，统一靠左 1px 竖细线与左栏分隔 */
+.report-page .qa-detail-body > .q-block {
+  grid-column: 2;
+  padding-left: var(--rp-col-pad);
+  border-left: var(--rp-divider);
+}
+
+.report-page .qa-detail-body > .qa-meta-row + .q-block {
+  grid-column: 1;
+  padding-left: 0;
+  border-left: 0;
+  padding-right: var(--rp-col-pad);
+}
+
+.report-page .qa-detail-body > .qa-feedback-row {
+  grid-column: 2;
+  padding-left: var(--rp-col-pad);
+  border-left: var(--rp-divider);
+}
+
+/* 参考答案与 STAR 跨两栏，给 STAR 足够的横向空间 */
+.report-page .qa-detail-body > .reference-block {
+  grid-column: 1 / -1;
+  padding-left: 0;
+  padding-right: 0;
+  border-left: 0;
+}
+
+.report-page .qa-detail-body > .fix-block {
+  grid-column: 2;
+  padding-left: var(--rp-col-pad);
+}
+
+/* 追问属于「你的作答」，留在左栏 */
+.report-page .qa-detail-body > .follow-up-row {
+  grid-column: 1;
+  padding-right: var(--rp-col-pad);
+}
+
+.report-page .q-text {
+  font-size: 15.5px;
+  line-height: 1.85;
+  color: var(--rp-copy);
+}
+
+.report-page .answer-block {
+  padding: 2px 0 2px 14px;
+  border-left: 1px solid var(--rp-hair);
+}
+
+.report-page .answer-text {
+  margin-top: 4px;
+  max-width: 62ch;
+  font-size: 15.5px;
+  line-height: 1.85;
+  color: var(--rp-copy);
+}
+
+.report-page .qa-text {
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--rp-copy);
+}
+
+.report-page .qa-label {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.report-page .feedback-list,
+.report-page .evidence-text,
+.report-page .evidence-note {
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--rp-copy);
+}
+
+/* 列表符号：小方点，不用蓝紫圆点 */
+.report-page .feedback-list li::before {
+  top: 11px;
+  width: 4px;
+  height: 4px;
+  border-radius: 0;
+  background: var(--ink);
+  opacity: 1;
+}
+
+.report-page .feedback-list.improvements li::before {
+  background: var(--jade);
+}
+
+.report-page .plain-list li::before {
+  top: 11px;
+  width: 4px;
+  height: 4px;
+  border-radius: 0;
+  background: var(--jade);
+  opacity: 1;
+}
+
+.report-page .plain-list.weakness li::before {
+  background: var(--signal);
+}
+
+.report-page .plain-list,
+.report-page .plain-list li {
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+
+/* 编号建议：mono 序号 + 宋体短句 + 细线分隔，不用彩色圆圈 */
+.report-page .numbered-list {
+  gap: 0;
+}
+
+.report-page .numbered-list li {
+  padding: 10px 0 10px 34px;
+  border-bottom: 1px solid var(--rp-hair);
+  color: var(--rp-copy);
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+
+.report-page .numbered-list li:last-child {
+  border-bottom: 0;
+}
+
+.report-page .numbered-list li::before {
+  top: 10px;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  color: var(--signal);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+/* 证据链：细线 + 引用竖线，取消底色块 */
+.report-page .evidence-item {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .evidence-quote {
+  padding: 2px 0 2px 12px;
+  border: 0;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+
+/* 追问 / 录像 / 重答：同样退化为细线分区 */
+.report-page .follow-up-row {
+  gap: 10px;
+  padding: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  background: transparent;
+}
+
+.report-page .follow-up-row .bubble,
+.report-page .bubble {
+  max-width: 100%;
+  padding: 10px 0 10px 14px;
+  border: 0;
+  border-left: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+  color: var(--rp-copy);
+  font-size: 14.5px;
+}
+
+.report-page .qa-recording {
+  padding-top: 6px;
+}
+
+.report-page .qa-recording-body {
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.report-page .recording-video {
+  border-radius: var(--rp-radius);
+  box-shadow: none;
+}
+
+.report-page .recording-transcript-wrap {
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  background: transparent;
+}
+
+.report-page .retake-block {
+  margin: 0;
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  background: transparent;
+}
+
+.report-page .retake-grid {
+  gap: 0;
+  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.report-page .retake-card {
+  gap: 6px;
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .retake-card.is-current {
+  border-left: 2px solid var(--signal);
+  box-shadow: none;
+}
+
+.report-page .retake-score {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+/* 参考答案与 STAR：去盒，改细线 */
+.report-page .reference-block {
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .reference-title {
+  margin: 6px 0 8px;
+  font-size: 15px;
+}
+
+/* ---- 9. STAR 四步：一行四段横向 + 列间 1px 竖细线 ---- */
+.report-page .star-detail {
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.report-page .star-detail summary {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+}
+
+.report-page .star-detail[open] {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin-top: 12px;
+}
+
+.report-page .star-detail > summary {
+  grid-column: 1 / -1;
+  margin-bottom: 12px;
+}
+
+.report-page .star-detail > .qa-text {
+  min-width: 0;
+  padding: 2px 14px 2px 0;
+  font-size: 13px;
+  line-height: 1.78;
+}
+
+.report-page .star-detail > .qa-text + .qa-text {
+  padding-left: 14px;
+  border-left: 1px solid var(--rp-hair);
+}
+
+/* 每段：mono 小标（S/T/A/R）在上，正文在下 */
+.report-page .star-detail .qa-text b {
+  display: block;
+  margin-bottom: 7px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* A 行动＝当前重点段，用 2px 珊瑚线标记（本页唯一的 STAR 珊瑚） */
+.report-page .star-detail .qa-text:nth-of-type(3) {
+  padding-left: 14px;
+  border-left: 2px solid var(--signal);
+}
+
+.report-page .star-detail .qa-text:nth-of-type(3) b {
+  color: var(--signal-deep);
+}
+
+/* ---- 10. 可以这样改：关键建议标记（珊瑚 2px 线 + 宋体短标） ---- */
+.report-page .fix-block {
+  padding: 12px 0 12px 16px;
+  border: 0;
+  border-left: 2px solid var(--signal);
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .fix-title {
+  font-size: 15px;
+}
+
+.report-page .fix-text {
+  margin-top: 4px;
+  font-size: 15px;
+  line-height: 1.85;
+  color: var(--rp-copy);
+}
+
+.report-page .qa-feedback-row {
+  gap: 12px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rp-hair);
+}
+
+.report-page .qa-feedback-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+/* ---- 11. 岗位匹配 / 知识点：数字用 mono，进度条收成 2px 细线 ---- */
+.report-page .job-match-head {
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .job-match-score {
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.report-page .knowledge-list {
+  gap: 0;
+}
+
+.report-page .knowledge-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .knowledge-row:last-child {
+  border-bottom: 0;
+}
+
+.report-page .knowledge-top {
+  font-size: 14px;
+}
+
+.report-page .bar-track {
+  height: 2px;
+  margin-top: 8px;
+  border-radius: 0;
+  background: var(--rp-hair);
+}
+
+.report-page .bar-fill {
+  border-radius: 0;
+  background: var(--jade);
+}
+
+.report-page .env-events-list,
+.report-page .difficulty-change-list {
+  gap: 0;
+}
+
+.report-page .env-events-list li,
+.report-page .difficulty-change-list li {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .env-events-list li:last-child,
+.report-page .difficulty-change-list li:last-child {
+  border-bottom: 0;
+}
+
+/* ---- 12. 训练计划：横向日历带 + mono 图例 ---- */
+.report-page #training-plan-body {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.report-page .training-group {
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .training-group + .training-group {
+  margin-top: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--rp-hair);
+}
+
+.report-page .training-group-head {
+  gap: 12px;
+}
+
+.report-page .training-group-head strong {
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* 今日节点：珊瑚 2px 左线，替代虚线彩盒 */
+.report-page .training-today {
+  gap: 16px;
+  padding: 10px 0 10px 16px;
+  border: 0;
+  border-left: 2px solid var(--signal);
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .training-task p {
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--rp-copy);
+}
+
+/* 今日主按钮：珊瑚实底（模板用的是 btn-primary） */
+.report-page .training-today .btn-primary,
+.report-page .training-today .btn-primary:hover:not(:disabled) {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: var(--cream);
+}
+
+.report-page .training-today .btn-primary:disabled {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+}
+
+.report-page .training-days {
+  margin-top: 2px;
+}
+
+.report-page .training-days summary {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* 日历带：等宽小格，1px 细线边框，圆角 2px */
+.report-page .training-day-list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0;
+  margin: 14px 0 0;
+}
+
+.report-page .training-day-list > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 10px 12px;
+  border: 1px solid var(--rp-hair);
+  border-left-width: 0;
+  border-radius: 0 var(--rp-radius) var(--rp-radius) 0;
+  background: transparent;
+  font-size: 12px;
+}
+
+.report-page .training-day-list > li:first-child {
+  border-left-width: 1px;
+  border-radius: var(--rp-radius) 0 0 var(--rp-radius);
+}
+
+.report-page .training-day-list > li .tag {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.report-page .training-task-text {
+  flex: none;
+  width: 100%;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 已完成：玉绿淡底 + 玉绿字 */
+.report-page .training-day-list > li.done {
+  background: color-mix(in srgb, var(--jade) 9%, transparent);
+  border-color: color-mix(in srgb, var(--jade) 32%, var(--rp-hair));
+}
+
+.report-page .training-day-list > li.done .tag,
+.report-page .training-day-list > li.done .badge {
+  color: var(--jade);
+}
+
+.report-page .training-day-list > li.done .training-task-text {
+  color: var(--jade);
+  text-decoration: none;
+}
+
+/* 当前待打卡：珊瑚描边（第一条未完成格） */
+.report-page .training-day-list > li:not(.done):not(li:not(.done) ~ li:not(.done)) {
+  border-color: var(--signal);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 40%, transparent);
+}
+
+.report-page .training-day-list > li:not(.done):not(li:not(.done) ~ li:not(.done)) .tag {
+  color: var(--signal-deep);
+}
+
+/* 图例：一行 mono 小字距 */
+.report-page #training-plan-body::after {
+  content: "已完成 · 今日 · 待解锁";
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---- 13. 优势 / 短板 / 建议：三栏文字，不装盒子 ---- */
+.report-page .report-grid {
+  gap: 0;
+  padding: 4px 0 0;
+  border-top: 1px solid var(--rp-hair);
+}
+
+.report-page .report-card {
+  min-width: 0;
+  padding: 20px 24px 4px;
+  border: 0;
+  border-left: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .report-card:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.report-page .report-card h3 {
+  margin-bottom: 12px;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+/* ---- 14. 示例条 / 快体验 / 反馈表：全部去彩色盒 ---- */
+.report-page .sample-strip {
+  gap: 14px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--rp-hair);
+  border-bottom: 1px solid var(--rp-hair);
+  border-radius: 0;
+  background: transparent;
+}
+
+.report-page .card.quick-highlight,
+.report-page .card.sample-cta {
+  padding-top: 26px;
+  border-top: 1px solid var(--rp-hair);
+}
+
+.report-page .feedback-form,
+.report-page #feedback-list {
+  gap: 6px;
+}
+
+.report-page .feedback-form .label {
+  margin-top: 10px;
+}
+
+.report-page .star-btn {
+  font-size: 19px;
+  color: var(--line-strong);
+}
+
+.report-page .star-btn:hover {
+  transform: none;
+}
+
+.report-page .star-btn.star-on,
+.report-page .star-on {
+  color: var(--amber);
+}
+
+.report-page .radio-row,
+.report-page .switch-grid {
+  margin: 6px 0;
+}
+
+.report-page textarea {
+  border-radius: var(--rp-radius);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.report-page .sample-cta {
+  padding-top: 22px;
+  border-top: 1px solid var(--rp-hair);
+}
+
+/* ---- 15. 结尾「下一步」 ---- */
+.report-page .next-step h2 {
+  margin-top: 8px;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.report-page .focus-row {
+  gap: 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--rp-hair);
+}
+
+.report-page .focus-pill {
+  min-height: 0;
+  padding: 12px 16px 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--rp-hair);
+  border-radius: 0;
+  color: var(--rp-copy);
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 600;
+  transition: color 0.16s ease;
+}
+
+.report-page .focus-pill + .focus-pill {
+  padding-left: 16px;
+  border-left: 1px solid var(--rp-hair);
+}
+
+.report-page .focus-pill:hover {
+  border-color: var(--rp-hair);
+  color: var(--signal-deep);
+}
+
+.report-page .cta-row {
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.report-page .cta-note,
+.report-page .hero-note,
+.report-page .field-hint,
+.report-page .evidence-missing {
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--muted);
+}
+
+/* ---- 16. 响应式：1440 / 1024 / 390 ---- */
+@media (max-width: 1440px) {
+  .report-page {
+    --rp-gap: 32px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .report-page {
+    --rp-gap: 28px;
+  }
+
+  .report-page .report-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+
+  .report-page .hero-radar {
+    padding: 22px 0 0;
+    border-top: 1px solid var(--rp-hair);
+    border-left: 0;
+  }
+
+  .report-page :deep(.dimension-radar) {
+    max-width: 320px;
+  }
+
+  .report-page .dim-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+
+  .report-page .star-detail[open] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 18px;
+  }
+
+  /* 折成两列后，重点段仍用 2px 珊瑚线标记 */
+  .report-page .star-detail > .qa-text:nth-of-type(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .report-page .star-detail > .qa-text:nth-of-type(3) {
+    padding-left: 14px;
+    border-left: 2px solid var(--signal);
+  }
+
+  .report-page .qa-detail-body {
+    column-gap: 34px;
+  }
+}
+
+@media (max-width: 760px) {
+  .report-page {
+    --rp-gap: 24px;
+  }
+
+  .report-page .report-title {
+    font-size: 25px;
+  }
+
+  .report-page .sec-head h2,
+  .report-page .overall-card h2,
+  .report-page .next-step h2 {
+    font-size: 22px;
+  }
+
+  /* 总分块折行，圆环居中不溢出 */
+  .report-page .score-block {
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    text-align: center;
+  }
+
+  .report-page .score-copy {
+    align-items: center;
+    width: 100%;
+  }
+
+  .report-page .pill-row,
+  .report-page .meta-row {
+    justify-content: center;
+  }
+
+  .report-page .score-block :deep(.report-score-ring),
+  .report-page .score-block :deep(.report-score-ring svg) {
+    width: 176px;
+    height: 176px;
+  }
+
+  .report-page .score-block :deep(.ring-number) {
+    font-size: clamp(64px, 19vw, 84px);
+  }
+
+  .report-page .headline {
+    font-size: 16px;
+  }
+
+  .report-page :deep(.dimension-radar) {
+    max-width: 100%;
+    margin: 0 auto;
+  }
+
+  .report-page .dim-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+
+  .report-page .dim-value {
+    font-size: 21px;
+  }
+
+  /* 逐题复盘退回单栏：变量归零即可撤掉分栏竖线与栏间内边距 */
+  .report-page .qa-detail-body {
+    --rp-col-pad: 0px;
+    --rp-divider: 0 solid transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding-bottom: 20px;
+  }
+
+  .report-page .qa-summary-text {
+    font-size: 15px;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .report-page .q-text,
+  .report-page .answer-text,
+  .report-page .fix-text {
+    font-size: 15px;
+  }
+
+  /* STAR 折成单列，竖线改横线 */
+  .report-page .star-detail[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .report-page .star-detail > .qa-text,
+  .report-page .star-detail > .qa-text + .qa-text {
+    padding: 0 0 0 14px;
+    border-left: 0;
+    border-top: 1px solid var(--rp-hair);
+    padding-top: 12px;
+  }
+
+  .report-page .star-detail .qa-text:nth-of-type(3) {
+    padding-left: 14px;
+    border-left: 2px solid var(--signal);
+  }
+
+  /* 日历带折成每行三格，避免横向溢出 */
+  .report-page .training-day-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .report-page .training-day-list > li {
+    border-left-width: 1px;
+    border-radius: var(--rp-radius);
+    padding: 9px;
+  }
+
+  .report-page .training-task-text {
+    -webkit-line-clamp: 3;
+    font-size: 11px;
+  }
+
+  .report-page .training-today {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .report-page .report-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .report-page .report-card {
+    padding: 18px 0;
+    border-left: 0;
+    border-top: 1px solid var(--rp-hair);
+  }
+
+  .report-page .report-card:first-child {
+    border-top: 0;
+  }
+
+  .report-page .share-body {
+    gap: 16px;
+  }
+
+  .report-page .focus-row {
+    flex-direction: column;
+  }
+
+  .report-page .focus-pill + .focus-pill {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .report-page .cta-row .btn {
+    flex: 1 1 auto;
+  }
+
+  .report-page .cta-row .btn-large {
+    width: 100%;
+  }
+}
+
+@media (max-width: 390px) {
+  .report-page .meta-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .report-page .training-day-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-page .score-block :deep(.report-score-ring),
+  .report-page .score-block :deep(.report-score-ring svg) {
+    width: 158px;
+    height: 158px;
+  }
+
+  .report-page .score-block :deep(.ring-number) {
+    font-size: 66px;
+  }
+}
+
+/* ---- 17. 无障碍动效 ---- */
+@media (prefers-reduced-motion: reduce) {
+  .report-page,
+  .report-page * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .report-page .score-block :deep(.ring-fill) {
+    transition: none;
+  }
+}
+
+/* ---- 18. 打印 / 导出：只留细线，去阴影与底色 ---- */
+@media print {
+  .report-page {
+    gap: 18px;
+  }
+
+  .report-page .card,
+  .report-page .card.share-card,
+  .report-page .card.quick-highlight,
+  .report-page .card.sample-cta,
+  .report-page .report-hero,
+  .report-page .training-day-list > li,
+  .report-page .training-day-list > li.done {
+    border-color: #d8d2c4 !important;
+    background: none !important;
+    box-shadow: none !important;
+  }
+
+  .report-page .qa-detail,
+  .report-page .training-group,
+  .report-page .knowledge-row,
+  .report-page .report-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-page .cta-row,
+  .report-page .qa-feedback-row,
+  .report-page .evidence-jump,
+  .report-page .qa-recording,
+  .report-page .share-card,
+  .report-page #report-feedback .actions,
+  .report-page :deep(.ring-center)::after {
+    display: none !important;
+  }
+
+  .report-page :deep(.ring-fill) {
+    stroke: #111316 !important;
+  }
+
+  .report-page :deep(.radar-area) {
+    fill: rgba(17, 19, 22, 0.06) !important;
+  }
+}
+</style>
