@@ -25,7 +25,7 @@ from json import loads
 
 import pymysql
 
-from supplement_all import DB_CONFIG, DOMAIN_META, TEMPLATES, TYPES, ctx_for
+from supplement_all import DB_CONFIG, DOMAIN_META, TEMPLATES, TYPES, ctx_for, domain_skills
 
 # 每个行业额外上下文：交付物、常见挑战、协作对象
 DOMAIN_EXTRA = {
@@ -414,7 +414,7 @@ def main() -> None:
                                 text,
                                 hint,
                                 answer_tpl.format(**ctx),
-                                json.dumps([ctx["s1"], ctx["s2"]], ensure_ascii=False),
+                                json.dumps(domain_skills(domain), ensure_ascii=False),
                                 domain,
                                 BATCH_SOURCE,
                                 now,
