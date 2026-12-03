@@ -7030,4 +7030,319 @@ body::after {
   color: var(--ink);
 }
 
+/* ================================================================
+   编辑式纸面收口层（千问改版覆盖层）
+   目标：移除历史「色谱升级」段引入的蓝紫渐变、四色光斑动画、
+   玻璃拟态（backdrop-filter）与冷色角晕；统一为珊瑚 / 墨 /
+   米白 / 玉绿编辑式纸面，保持浅色模式与白玉印章材质。
+   本层置于文件末尾，同特异性规则按后声明覆盖历史段落，
+   仅调整视觉，不改动任何类名与业务结构。
+   ================================================================ */
+
+/* 1. 辅助色收口：把 --cobalt / --plum 从蓝紫改为暖金 / 玫瑰，
+      使共享样式里所有引用它们的渐变自动脱离蓝紫系。 */
+:root {
+  --cobalt: #f2b75e; /* 暗色：暖金 */
+  --plum: #f58ba6;   /* 暗色：玫瑰（极小面积） */
+}
+:root[data-theme="light"] {
+  --cobalt: #a16207; /* 浅色：琥珀金，纸面可读 */
+  --plum: #9a3554;   /* 浅色：玫瑰 */
+}
+
+/* 2. 纸面背景：去掉蓝 / 紫光斑，仅保留暖纸 + 极淡玉绿 / 珊瑚角晕 */
+:root[data-theme="light"] body {
+  background:
+    radial-gradient(rgba(60, 46, 28, 0.04) 1px, transparent 1px) 0 0 / 22px 22px,
+    radial-gradient(1100px 640px at 92% -6%, rgba(20, 121, 90, 0.06), transparent 60%),
+    radial-gradient(900px 560px at 6% 96%, rgba(244, 81, 44, 0.05), transparent 62%),
+    linear-gradient(180deg, #fbf7ec 0%, #f6f0e2 100%);
+  background-attachment: fixed;
+}
+
+/* 3. 氛围动画层：停止四色光斑漂移，浅色下撤掉背景图，暗色改极简暖晕 */
+body::before,
+body::after {
+  animation: none !important;
+}
+:root[data-theme="light"] body::before,
+:root[data-theme="light"] body::after {
+  background-image: none;
+}
+:root[data-theme="dark"] body::before {
+  background-image:
+    radial-gradient(closest-side, rgba(20, 121, 90, 0.16), transparent 70%),
+    radial-gradient(closest-side, rgba(244, 81, 44, 0.1), transparent 72%);
+}
+:root[data-theme="dark"] body::after {
+  background-image:
+    radial-gradient(closest-side, rgba(244, 81, 44, 0.08), transparent 72%);
+}
+
+/* 4. 去玻璃拟态：顶栏改为不透明纸面 + 1px 细线，取消毛玻璃 */
+.app-header {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-theme="light"] .app-header {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 var(--line);
+}
+
+/* 5. 卡片：去蓝紫角晕，回归暖纸 + 1px 细线，浅阴影或无阴影 */
+.card {
+  background: var(--surface);
+}
+:root[data-theme="light"] .card {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+:root[data-theme="light"] .stat-card {
+  background:
+    radial-gradient(360px 180px at 100% 0%, color-mix(in srgb, var(--stat-accent, var(--jade)) 8%, transparent), transparent 72%),
+    linear-gradient(180deg, #fffdf8, var(--surface));
+}
+
+/* 6. 主按钮：去冷色渐变，回归墨色（登录/主 CTA 由视图改用珊瑚） */
+.btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--ink-deep);
+  border-color: var(--ink-deep);
+}
+
+/* 7. 数据条 / 进度条：去钴蓝→玉渐变，改玉绿（细而克制） */
+.bar-fill {
+  background: var(--jade);
+}
+.progress-fill {
+  background: var(--ink);
+}
+
+/* 8. stat-card 竖条轮换收口为品牌四色（玉 / 金 / 珊瑚 / 玫瑰），无蓝紫 */
+.stat-card:nth-child(5n + 1) { --stat-accent: var(--jade); }
+.stat-card:nth-child(5n + 2) { --stat-accent: var(--amber); }
+.stat-card:nth-child(5n + 3) { --stat-accent: var(--signal); }
+.stat-card:nth-child(5n + 4) { --stat-accent: var(--plum); }
+.stat-card:nth-child(5n + 5) { --stat-accent: var(--jade); }
+
+/* 9. 输入聚焦：去蓝色柔光，改墨色边框 + 极淡珊瑚聚焦环 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+select:focus,
+textarea:focus {
+  box-shadow: none;
+  border-color: var(--ink);
+}
+
+/* 10. 消息 / 用户头像：去冷色渐变，改墨 / 玉单色印章质感 */
+.msg-ai .msg-avatar {
+  background: var(--jade);
+  color: var(--cream);
+}
+.msg-user .msg-avatar {
+  background: var(--ink);
+  color: var(--cream);
+}
+.user-avatar,
+.profile-avatar {
+  background: var(--ink);
+  color: var(--cream);
+  box-shadow: none;
+}
+
+/* 11. 白玉印章材质保持不变（历史段落 6719-6745 为白/暖 rgba，非蓝紫），
+      此处不再覆盖 .brand-mark / .login-mark 的材质渐变。 */
+
+/* 12. 首页 LIVE 卡 / CTA 的浅色角晕中性化：历史段落用 .sim-card.sim-card
+      双类名抬高特异性，这里同等写法后置覆盖，改为纯净暖纸。 */
+:root[data-theme="light"] .sim-card.sim-card,
+:root[data-theme="light"] .cta.cta {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+/* 13. 深色主题 body 光晕：去钴蓝/亮玉，改极淡玉绿与珊瑚暖晕 */
+:root[data-theme="dark"] body {
+  background:
+    radial-gradient(rgba(247, 243, 234, 0.035) 1px, transparent 1px) 0 0 / 24px 24px,
+    radial-gradient(1100px 640px at 10% -12%, rgba(20, 121, 90, 0.12), transparent 62%),
+    radial-gradient(780px 540px at 80% 100%, rgba(244, 81, 44, 0.08), transparent 64%),
+    var(--navy);
+}
+
+/* ================================================================
+   岗位库改版类契约（JobsView 新结构，供编辑式行列表使用）
+   左侧 240px 筛选栏（文字列表 + 细线），右侧 88px 行列表。
+   ================================================================ */
+.jobs-shell {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.jobs-aside {
+  position: sticky;
+  top: 92px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-right: 4px;
+}
+
+.jobs-aside-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jobs-aside-title {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.jobs-aside-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.jobs-aside-opt:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+
+.jobs-aside-opt.active {
+  color: var(--ink);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: inset 2px 0 0 var(--signal);
+}
+
+.jobs-aside-opt .count {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.jobs-search-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.jobs-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.jobs-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.jobs-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 20px;
+  align-items: center;
+  min-height: 88px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.jobs-row:hover {
+  background: color-mix(in srgb, var(--jade) 6%, transparent);
+  text-decoration: none;
+}
+
+.jobs-row.active {
+  background: color-mix(in srgb, var(--jade) 8%, transparent);
+  box-shadow: inset 3px 0 0 var(--signal);
+}
+
+.jobs-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.jobs-row-title {
+  font-family: var(--serif);
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.jobs-row-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.jobs-row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.jobs-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .jobs-shell {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .jobs-aside {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 14px 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .jobs-aside-group {
+    flex: 1 1 160px;
+  }
+}
+
 
