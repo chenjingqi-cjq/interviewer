@@ -81,7 +81,12 @@ def call(method, path, payload=None, expect=(200,), multipart=None, quiet=False,
 
 
 print("health=", json.dumps(raw_call("GET", "/api/health")[2].decode("utf-8", "replace"))[:180])
-auth, _ = call("POST", "/api/auth/login", {"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}, quiet=True)
+auth, _ = call(
+    "POST",
+    "/api/auth/login",
+    {"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD, "agree_terms": True},
+    quiet=True,
+)
 TOKEN["v"] = (auth or {}).get("token") or ""
 
 resumes, _ = call("GET", "/api/resumes", quiet=True)
