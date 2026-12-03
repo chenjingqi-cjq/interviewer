@@ -122,47 +122,59 @@ function dismiss() {
 </template>
 
 <style scoped>
+/* 两列编辑式引导：去大卡片外壳，步骤用细线分隔 */
 .onboarding-checklist {
-  padding: 18px 20px;
+  padding: 6px 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .checklist-head {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 0;
+}
+
+.checklist-head .card-title {
+  font-size: 22px;
 }
 
 .checklist-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 44px;
+  margin-top: 16px;
 }
 
 .checklist-step {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  gap: 12px;
+  padding: 16px 2px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.18s var(--ease), transform 0.18s var(--ease),
-    box-shadow 0.18s var(--ease);
+  transition: border-color 0.18s var(--ease);
 }
 
 .checklist-step:hover {
-  border-color: var(--primary);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-sm);
+  border-color: var(--line-strong);
+  transform: none;
+  box-shadow: none;
 }
 
 .checklist-step:active {
-  transform: translateY(0) scale(0.99);
+  transform: none;
   transition-duration: 0.08s;
 }
 

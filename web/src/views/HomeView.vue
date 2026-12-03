@@ -2447,64 +2447,280 @@ a.report-card:hover .report-go {
 </style>
 
 <style scoped>
-/* 首页局部色谱：主视觉与练习卡不再只有单一深蓝 */
+/* ================================================================
+   首页改版层：编辑式纸面（Ink & Signal）
+   首屏压缩约 680px；LIVE 卡改为纸质面试记录单；数据带收成一条细线；
+   练习卡降圆角、去重阴影，用 1px 细线 + 左侧色条；无深色大块、无蓝紫。
+   ================================================================ */
+
+/* ---------- 首屏节奏：压缩高度 ---------- */
 .hero {
   position: relative;
   isolation: isolate;
+  padding: 18px 0 34px;
 }
 
 .hero::before {
   content: "";
   position: absolute;
-  top: -60px;
+  top: -40px;
   right: 0;
-  width: min(620px, 70%);
-  height: 420px;
+  width: min(560px, 62%);
+  height: 360px;
   z-index: -1;
   background:
-    radial-gradient(closest-side, rgba(124, 156, 255, 0.18), transparent 72%),
-    radial-gradient(closest-side at 76% 62%, rgba(91, 211, 174, 0.14), transparent 70%),
-    radial-gradient(closest-side at 30% 80%, rgba(244, 81, 44, 0.12), transparent 70%);
-  filter: blur(8px);
+    radial-gradient(closest-side at 76% 62%, rgba(20, 121, 90, 0.1), transparent 70%),
+    radial-gradient(closest-side at 30% 80%, rgba(244, 81, 44, 0.08), transparent 70%);
   pointer-events: none;
 }
 
-.sim-card {
-  background:
-    radial-gradient(420px 260px at 100% 0%, rgba(91, 211, 174, 0.22), transparent 62%),
-    radial-gradient(340px 240px at 0% 100%, rgba(124, 156, 255, 0.2), transparent 60%),
-    var(--navy);
+.hero-grid {
+  gap: 46px;
 }
 
+.hero-title {
+  margin-bottom: 16px;
+  font-size: clamp(36px, 3.6vw, 52px);
+}
+
+.hero-sub {
+  margin-bottom: 20px;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.start {
+  gap: 10px;
+}
+
+.trust {
+  margin-top: 16px;
+  gap: 8px 20px;
+}
+
+/* ---------- LIVE 卡：纸质面试记录单 ---------- */
+.hero-stage {
+  padding: 16px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 30px, var(--line) 30px 31px),
+    var(--cream);
+  box-shadow: 0 14px 30px -26px rgba(60, 46, 28, 0.5);
+}
+
+/* 记录单左侧装订孔，强化「纸质单据」的现场感 */
+.hero-stage::before {
+  content: "";
+  position: absolute;
+  top: 28px;
+  bottom: 28px;
+  left: 4px;
+  width: 1px;
+  background: var(--signal);
+  opacity: 0.55;
+}
+
+.live-badge {
+  top: -11px;
+  right: 14px;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.sim-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 8px 2px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
+
+.sim-top {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+}
+
+.sim-live {
+  color: var(--ink-2);
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+}
+
+.sim-dot {
+  background: var(--signal);
+}
+
+.sim-timer {
+  color: var(--muted);
+}
+
+.sim-question {
+  padding: 2px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sim-qtag {
+  color: var(--signal-deep);
+  font-size: 9.5px;
+}
+
+.sim-q {
+  font-size: 19px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.wave {
+  height: 22px;
+  padding: 0;
+}
+
+.wave-bar {
+  background: var(--jade);
+  opacity: 0.55;
+}
+
+.sim-answer {
+  padding: 8px 0 0;
+  border-left: 2px solid var(--signal);
+  border-top: 0;
+}
+
+.sim-answer p {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.caret {
+  background: var(--ink);
+}
+
+.sim-pill {
+  height: 24px;
+  border-color: var(--line-strong);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.sim-go {
+  color: var(--jade);
+}
+
+.sim-note {
+  right: -6px;
+  bottom: -22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+/* ---------- 数据带：一条细线，不做四个盒子 ---------- */
+.metrics {
+  border-top: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.metrics-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 26px;
+  padding: 14px 2px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.metrics-inner span {
+  position: relative;
+}
+
+.metrics-inner b {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* ---------- 练习卡：1px 细线 + 左侧色条，低圆角、无重阴影 ---------- */
 .p-card {
   position: relative;
   overflow: hidden;
+  padding: 20px 20px 20px 24px;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: none;
 }
 
 .p-card::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: linear-gradient(90deg, var(--p-accent, var(--cobalt)), transparent 88%);
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--p-accent, var(--jade));
 }
 
 .practice-grid .p-card:nth-child(3n + 1) {
-  --p-accent: var(--cobalt);
-}
-
-.practice-grid .p-card:nth-child(3n + 2) {
   --p-accent: var(--jade);
 }
 
-.practice-grid .p-card:nth-child(3n + 3) {
+.practice-grid .p-card:nth-child(3n + 2) {
   --p-accent: var(--signal);
 }
 
-/* 报告卡：纸面加一点暖光 */
+.practice-grid .p-card:nth-child(3n + 3) {
+  --p-accent: var(--amber);
+}
+
+.p-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: none;
+  transform: none;
+}
+
+/* ---------- 报告卡：暖纸面，无冷色角晕 ---------- */
 .report-card {
-  background:
-    radial-gradient(320px 200px at 100% 0%, rgba(244, 81, 44, 0.1), transparent 70%),
-    linear-gradient(180deg, #FFFDF7, var(--cream));
+  background: var(--cream);
+  border-radius: 6px;
+}
+</style>
+
+<style scoped>
+/* ---------- 首屏压缩与移动端单列 ---------- */
+@media (min-width: 1081px) {
+  .hero {
+    min-height: 0;
+  }
+
+  .hero-grid {
+    align-items: start;
+  }
+}
+
+@media (max-width: 760px) {
+  .hero {
+    padding-bottom: 40px;
+  }
+
+  /* 移动端：纸质记录单收起，避免与首屏抢高度 */
+  .hero-stage {
+    display: none;
+  }
 }
 </style>

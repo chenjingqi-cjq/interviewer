@@ -3078,3 +3078,1066 @@ function difficultyClass(difficulty) {
   }
 }
 </style>
+
+<style scoped>
+/* ================================================================
+   面试间改版层（千问 · 编辑式纸面）
+   目的：把「聊天工具」改造成「面试现场的一张面试纸 + 右侧时间轴」。
+   做法：本块置于文件末尾，只追加、不重写上方既有规则；用同等或更高
+        特异性的选择器覆盖历史声明。浅色主题下 .page.interview-page
+        在 global.css 中已被重映射为纸面体系（--room-solid: var(--ink)
+        等），本层不再与它争夺 --room-* 变量，而是自定义一套 --rm-*
+        局部令牌：基础值沿用原深色体系（深色主题不受影响），
+        浅色主题段落（html[data-theme="light"]，特异性高于 global）
+        统一切换为墨 / 米白 / 珊瑚 / 玉绿的纸面色板。
+   范围：顶栏 56px、主问题去卡片外壳改宋体大字、标签改细线 mono、
+        对话流改账本式 1px 细线、右栏改竖向时间轴、作答区改信纸、
+        白玉球降级为环境装饰、去发光与玻璃拟态、移动端单列。
+   约束：仅视觉，不动任何类名、结构、事件与业务逻辑。
+   注意：浅色主题下 --cream 在本页被 global 重映射为 var(--ink)，
+        因此珊瑚按钮上的文字使用 --rm-paper 显式取奶油色。
+   ================================================================ */
+
+/* ---- 0. 局部令牌 ---- */
+/* 基础值：等价于原深色写法，保证深色主题观感不被破坏 */
+.interview-page {
+  --rm-page: var(--navy);
+  --rm-paper: var(--cream);
+  --rm-panel: var(--surface);
+  --rm-hair: var(--room-line);
+  --rm-hair-strong: var(--room-line-strong);
+  --rm-text: var(--room-ink);
+  --rm-text-2: var(--room-ink);
+  --rm-text-muted: var(--room-muted);
+  --rm-text-faint: var(--room-faint);
+  --rm-accent: var(--signal);
+  --rm-accent-soft: color-mix(in srgb, var(--signal) 45%, transparent);
+  --rm-node-done: var(--lime);
+  --rm-radius: 3px;
+  --rm-radius-lg: 4px;
+}
+
+/* 浅色值：纸面色板。global.css 里的 :root[data-theme="light"] .page.interview-page
+   特异性为 (0,4,0)，这里用 html 元素选择器 + :not([属性]) 抬到 (0,4,1)，
+   保证米白纸感背景稳定压过历史的青绿 / 钴蓝光斑，且不依赖样式加载顺序。 */
+html[data-theme="light"] .page.interview-page:not([data-room-legacy]) {
+  --rm-page: var(--paper);
+  --rm-paper: #F7F3EA;
+  --rm-panel: var(--surface);
+  --rm-hair: var(--line);
+  --rm-hair-strong: var(--line-strong);
+  --rm-text: var(--ink);
+  --rm-text-2: var(--ink-2);
+  --rm-text-muted: var(--muted);
+  --rm-text-faint: #8A8377;
+  --rm-accent: var(--signal);
+  --rm-accent-soft: color-mix(in srgb, var(--signal) 55%, transparent);
+  --rm-node-done: var(--jade);
+  /* 纸感：暖米白底 + 极淡横向细线，去掉 global 的青绿 / 钴蓝光斑 */
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(60, 46, 28, 0.022) 0 1px,
+      transparent 1px 34px
+    ),
+    var(--paper);
+  color: var(--ink);
+}
+
+.interview-page :focus-visible {
+  outline: 2px solid var(--rm-accent);
+  outline-offset: 2px;
+}
+
+/* ---- 1. 顶栏压到 56px ---- */
+.room-head {
+  height: 56px;
+  min-height: 56px;
+  gap: 12px;
+  border-bottom: 1px solid var(--rm-hair);
+}
+
+.head-left,
+.head-right {
+  gap: 8px;
+}
+
+.back-link {
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: var(--rm-radius);
+  color: var(--rm-text-muted);
+  font-size: 12px;
+}
+
+.back-link:hover {
+  color: var(--rm-text);
+}
+
+.head-rule {
+  height: 14px;
+  background: var(--rm-hair);
+}
+
+.head-title {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.head-live {
+  font-size: 12px;
+}
+
+.head-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--rm-hair-strong);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.head-quick.mode-chip {
+  border-color: var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+}
+
+.head-meta {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+
+.head-progress {
+  font-family: var(--mono);
+}
+
+.pill-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--rm-hair-strong);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-2);
+  font-size: 11px;
+}
+
+.pill-btn:hover:not(:disabled) {
+  border-color: var(--rm-text-muted);
+  background: transparent;
+  color: var(--rm-text);
+}
+
+.head-mode.mode-chip,
+.mode-chip {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--rm-radius);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+/* 浮层提示条：跟着顶栏一起上移，纸面细线，不用深色块 */
+.interview-page > :deep(.alert) {
+  top: 66px;
+  box-shadow: var(--shadow-sm);
+}
+
+.interview-page :deep(.alert) {
+  border-radius: var(--rm-radius-lg);
+  font-size: 12px;
+}
+
+/* info 态：原深色用薄荷绿，纸面上改墨字 + 玉绿细线，global 未覆盖此条；
+   选择器抬到 (0,4,1) 以稳定压过 global 的 .alert 浅色规则。 */
+html[data-theme="light"] .page.interview-page :deep(.alert-info) {
+  border-color: color-mix(in srgb, var(--jade) 34%, transparent);
+  background: color-mix(in srgb, var(--jade) 5%, transparent);
+  color: var(--ink-2);
+}
+
+/* ---- 2. 主问题：面试纸上的大字 ---- */
+.room-main {
+  gap: 16px;
+}
+
+.question-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.q-meta {
+  gap: 12px;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+}
+
+.q-idx {
+  color: var(--rm-accent);
+  font-weight: 500;
+}
+
+.q-followup {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+}
+
+.q-job {
+  color: var(--rm-text-faint);
+  letter-spacing: 0.2em;
+}
+
+.q-text {
+  margin: 14px 0 12px;
+  color: var(--rm-text);
+  font-family: var(--serif);
+  font-size: clamp(34px, 2.6vw, 40px);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+
+.q-hint {
+  color: var(--rm-text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.q-kbd {
+  color: var(--rm-text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+}
+
+/* ---- 3. 标签：无底色 + 1px 细线 + mono 小字，最多 3 个 ---- */
+.q-tags {
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.q-tags .q-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  box-shadow: none;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+}
+
+.q-tags .q-chip.difficulty,
+.q-tags .q-chip.difficulty-basic,
+.q-tags .q-chip.difficulty-mid,
+.q-tags .q-chip.difficulty-hard {
+  padding: 2px 8px;
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-muted);
+  font-size: 9.5px;
+  font-weight: 400;
+}
+
+.q-tags .q-chip.difficulty-hard {
+  border-color: var(--rm-accent-soft);
+  color: var(--rm-accent);
+}
+
+.q-tags .q-chip:nth-child(n + 4) {
+  display: none;
+}
+
+/* ---- 4. 对话记录：账本式细线 ---- */
+.thread {
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--rm-hair);
+}
+
+.msg {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: start;
+  gap: 0 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rm-hair);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.msg-avatar {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--rm-hair-strong);
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.interview-page .msg-ai .msg-avatar {
+  border-color: var(--rm-hair-strong);
+  background: transparent;
+  color: var(--rm-text-muted);
+}
+
+.interview-page .msg-user .msg-avatar {
+  border: 1px solid var(--rm-hair);
+  background: transparent;
+  color: var(--rm-text-faint);
+}
+
+.msg-body {
+  position: relative;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.msg-ai .msg-body::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: -14px;
+  width: 2px;
+  height: 13px;
+  background: var(--rm-accent);
+}
+
+.msg-name {
+  color: var(--rm-text-faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+}
+
+.msg-text {
+  color: var(--rm-text-2);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.interview-page .msg-ai .msg-text {
+  color: var(--rm-text-2);
+}
+
+.retake-strip {
+  padding: 9px 12px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius-lg);
+  background: transparent;
+  color: var(--rm-text-muted);
+  font-size: 11.5px;
+}
+
+/* ---- 5. 右栏：竖向时间轴 ---- */
+.room-side {
+  gap: 0;
+  align-self: start;
+  padding-right: 0;
+}
+
+.side-card {
+  padding: 15px 0 14px;
+  border: 0;
+  border-top: 1px solid var(--rm-hair);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.room-side > .side-card:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.side-title {
+  margin: 0 0 10px;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+}
+
+.prog-top {
+  margin-bottom: 7px;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.prog-track {
+  height: 2px;
+  margin-bottom: 12px;
+  border-radius: 0;
+  background: var(--rm-hair);
+}
+
+.prog-fill {
+  height: 2px;
+  border-radius: 0;
+  background: var(--rm-node-done);
+}
+
+.prog-list {
+  position: relative;
+  gap: 0;
+}
+
+/* 贯穿竖线（spine）+ 每行节点圆点 */
+.prog-list::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 4px;
+  width: 1px;
+  background: var(--rm-hair);
+}
+
+.prog-row {
+  position: relative;
+  gap: 10px;
+  padding: 9px 0 9px 20px;
+  border-bottom: 0;
+  color: var(--rm-text-faint);
+  font-size: 12px;
+}
+
+.prog-row::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  margin-top: -4px;
+  border: 1px solid var(--rm-hair-strong);
+  border-radius: 50%;
+  background: var(--rm-page);
+}
+
+.prog-row.is-done {
+  color: var(--rm-text-2);
+}
+
+.prog-row.is-done::before {
+  border-color: var(--rm-node-done);
+  background: var(--rm-node-done);
+}
+
+.prog-row.is-current {
+  color: var(--rm-accent);
+}
+
+.prog-row.is-current::before {
+  border: 1px solid var(--rm-accent);
+  background: transparent;
+  box-shadow: 0 0 0 2px var(--rm-page);
+}
+
+.prog-row.is-todo,
+.prog-row.is-pending {
+  color: var(--rm-text-faint);
+}
+
+.prog-row.is-todo::before,
+.prog-row.is-pending::before {
+  border-color: var(--rm-hair-strong);
+  background: transparent;
+}
+
+.prog-num {
+  width: 18px;
+  color: var(--rm-text-faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.prog-row.is-current .prog-num {
+  color: var(--rm-accent);
+}
+
+.prog-state {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.side-foot {
+  margin: 12px 0 0;
+  color: var(--rm-text-faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.hint-list li {
+  color: var(--rm-text-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.hint-dash {
+  color: var(--rm-text-faint);
+}
+
+.signal-empty-title {
+  color: var(--rm-text-2);
+  font-size: 12.5px;
+}
+
+.signal-empty-text,
+.side-note,
+.media-hint {
+  color: var(--rm-text-faint);
+  font-size: 11.5px;
+}
+
+.side-chips {
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.side-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+/* 折叠工具区：只留细线区块，不做卡片 */
+.side-summary {
+  min-height: 24px;
+}
+
+.chev {
+  color: var(--rm-text-faint);
+}
+
+.tools-body select {
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-2);
+  font-size: 11.5px;
+}
+
+.tools-body .btn {
+  height: 28px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-2);
+  font-size: 11.5px;
+}
+
+.tools-body .btn:hover:not(:disabled) {
+  border-color: var(--rm-hair-strong);
+  background: transparent;
+  color: var(--rm-text);
+}
+
+.tools-body .badge {
+  border: 1px solid var(--rm-accent-soft);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.media-toggle input[type="checkbox"] {
+  accent-color: var(--rm-accent);
+}
+
+.camera-preview {
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+}
+
+.live-caption,
+.compose-caption {
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  color: var(--rm-text-2);
+  font-size: 12px;
+}
+
+/* ---- 6. 作答区：一张信纸 ---- */
+.compose {
+  padding: 13px 16px 11px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius-lg);
+  background: var(--rm-panel);
+  box-shadow: none;
+}
+
+.compose:focus-within {
+  border-color: var(--rm-hair-strong);
+}
+
+.compose textarea,
+.compose textarea:focus {
+  min-height: 56px;
+  padding: 2px 2px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--rm-hair);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--rm-text);
+  font-size: 14.5px;
+  line-height: 1.75;
+}
+
+.compose textarea::placeholder {
+  color: var(--rm-text-faint);
+}
+
+.compose-head {
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.compose-label {
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.24em;
+}
+
+.compose-count {
+  color: var(--rm-text-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.compose-note {
+  color: var(--rm-text-faint);
+  font-size: 11px;
+}
+
+.compose-foot {
+  margin-top: 10px;
+  gap: 8px;
+}
+
+.tool-btn {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-2);
+}
+
+.tool-btn:hover:not(:disabled) {
+  border-color: var(--rm-hair-strong);
+  background: transparent;
+  color: var(--rm-text);
+}
+
+.tool-btn.recording {
+  border-color: var(--rm-accent-soft);
+  background: transparent;
+}
+
+.mode-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.mini-btn {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-muted);
+  font-size: 11.5px;
+}
+
+.mini-btn:hover:not(:disabled) {
+  border-color: var(--rm-hair-strong);
+  background: transparent;
+  color: var(--rm-text);
+}
+
+.send-btn {
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--rm-accent);
+  border-radius: var(--rm-radius);
+  background: var(--rm-accent);
+  color: var(--rm-paper);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.send-btn:hover:not(:disabled) {
+  border-color: var(--signal-deep);
+  background: var(--signal-deep);
+  color: var(--rm-paper);
+}
+
+.kbd-line {
+  margin: 9px 0 0;
+  color: var(--rm-text-faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+}
+
+.compose-off {
+  padding: 14px 16px;
+}
+
+.compose-off-text {
+  color: var(--rm-text-muted);
+  font-size: 12.5px;
+}
+
+.completion-card {
+  gap: 8px;
+  padding: 36px 20px;
+  border: 0;
+  border-top: 1px solid var(--rm-hair);
+  border-radius: 0;
+  background: transparent;
+}
+
+.completion-title {
+  font-size: 22px;
+}
+
+/* ---- 7. 白玉球：降级为环境装饰（材质不重画） ---- */
+.interviewer {
+  gap: 12px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rm-hair);
+}
+
+.sphere-wrap {
+  width: 38px;
+  height: 38px;
+  perspective: none;
+  opacity: 0.62;
+}
+
+/* 去外层柔光、去环绕轨道、去脉冲环 */
+.sphere-wrap::before {
+  display: none;
+}
+
+.sphere-wrap::after {
+  display: none;
+}
+
+.sphere-orbit {
+  display: none;
+}
+
+.sphere {
+  box-shadow:
+    inset -4px -5px 9px rgba(4, 20, 16, 0.4),
+    inset 4px 4px 7px rgba(233, 255, 194, 0.12),
+    0 0 0 1px var(--rm-hair-strong);
+  animation: none;
+  will-change: auto;
+}
+
+/* 去扫光与内部旋带动画，弱化冷青流质 */
+.sphere::after {
+  display: none;
+}
+
+.sphere::before {
+  animation: none;
+  opacity: 0.5;
+}
+
+.sphere-fluid {
+  background:
+    radial-gradient(circle at 28% 32%, rgba(233, 255, 194, 0.5) 0%, transparent 44%),
+    radial-gradient(circle at 72% 64%, color-mix(in srgb, var(--jade) 42%, transparent) 0%, transparent 48%),
+    radial-gradient(circle at 52% 46%, rgba(18, 76, 62, 0.24) 0%, transparent 58%);
+  mix-blend-mode: normal;
+  opacity: 0.45;
+  animation: none;
+}
+
+.sphere-grid {
+  opacity: 0.22;
+  animation: none;
+}
+
+.sphere-sheen {
+  animation: none;
+}
+
+.sphere-sheen::before {
+  opacity: 0.3;
+  animation: none;
+}
+
+.sphere-sheen::after {
+  opacity: 0.22;
+  animation: none;
+}
+
+.interviewer-name {
+  color: var(--rm-text);
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.interviewer-sub {
+  color: var(--rm-text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+}
+
+.interviewer-status {
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+}
+
+.status-dot {
+  width: 5px;
+  height: 5px;
+  background: var(--rm-text-faint);
+}
+
+.interviewer-status.live .status-dot {
+  background: var(--rm-node-done);
+  box-shadow: none;
+  animation: none;
+}
+
+/* ---- 8. 其余浮层 / 状态页：细线、小圆角、无毛玻璃 ---- */
+.subtitle-bar {
+  bottom: 18px;
+  padding: 9px 16px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-size: 12px;
+}
+
+.pause-overlay {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.pause-panel {
+  padding: 24px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--rm-radius-lg);
+}
+
+.pause-title {
+  font-size: 20px;
+}
+
+.room-state-kicker,
+.completion-kicker,
+.pause-kicker {
+  font-size: 9.5px;
+  letter-spacing: 0.24em;
+}
+
+.room-state-title {
+  font-size: 28px;
+}
+
+.room-btn {
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--rm-hair-strong);
+  border-radius: var(--rm-radius);
+  background: transparent;
+  color: var(--rm-text-2);
+  font-size: 12px;
+}
+
+.room-btn-primary {
+  border-color: var(--rm-text);
+  background: var(--rm-text);
+  color: var(--rm-page);
+}
+
+.room-btn-primary:hover:not(:disabled) {
+  border-color: var(--rm-text);
+  background: var(--rm-text);
+  color: var(--rm-page);
+}
+
+/* ---- 9. 布局高度与移动端（单列、无横向滚动、触控 ≥44px） ---- */
+/* 宽屏：顶栏收口后重算主体高度，并把右栏收到 300px；
+   761–1080px 仍沿用上方既有的单列方案，不改断点语义。 */
+@media (min-width: 1081px) {
+  .room-stage {
+    height: calc(100vh - 56px);
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 34px;
+    padding: 20px 0 18px;
+  }
+}
+
+@media (min-width: 761px) {
+  .room-stage {
+    padding: 20px 0 18px;
+  }
+}
+
+@media (max-width: 760px) {
+  .room-head {
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 6px 10px;
+    padding: 6px 0 8px;
+  }
+
+  .head-left {
+    flex: 1 1 auto;
+  }
+
+  .head-right {
+    gap: 8px;
+  }
+
+  /* 窄屏保留题号与计时（功能不丢），隐藏次要模式胶囊 */
+  .head-timer {
+    display: inline-flex;
+  }
+
+  .head-mode,
+  .head-quick {
+    display: none;
+  }
+
+  .back-link,
+  .pill-btn,
+  .mini-btn,
+  .send-btn,
+  .tool-btn {
+    min-height: 44px;
+  }
+
+  .pill-btn {
+    padding: 0 13px;
+  }
+
+  .send-btn,
+  .mini-btn {
+    padding: 0 15px;
+  }
+
+  .tool-btn {
+    width: 44px;
+  }
+
+  .room-stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding: 16px 0 24px;
+  }
+
+  .question-card {
+    padding: 0;
+  }
+
+  .q-text {
+    margin: 12px 0 10px;
+    font-size: clamp(26px, 7.4vw, 32px);
+  }
+
+  .q-meta {
+    gap: 8px;
+    font-size: 9.5px;
+    letter-spacing: 0.14em;
+  }
+
+  .msg {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 0 12px;
+  }
+
+  .msg-ai .msg-body::before {
+    left: -12px;
+  }
+
+  .interviewer {
+    gap: 10px;
+  }
+
+  .interviewer-name {
+    font-size: 15px;
+  }
+
+  .room-side {
+    border-top: 1px solid var(--rm-hair);
+  }
+
+  .prog-row {
+    min-height: 40px;
+  }
+
+  .room-state {
+    min-height: calc(100vh - 120px);
+  }
+}
+
+/* ---- 10. 动效降级 ---- */
+@media (prefers-reduced-motion: reduce) {
+  .interview-page *,
+  .interview-page *::before,
+  .interview-page *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+</style>
