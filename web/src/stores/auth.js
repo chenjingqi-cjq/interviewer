@@ -52,6 +52,8 @@ export const useAuthStore = defineStore("auth", {
       this.token = token || "";
       this.user = user || null;
       setToken(this.token);
+      // 游客会话同时记下游客令牌：登录正式账号后 claim 用它找回本场记录。
+      if (this.token && user && user.is_guest) setGuestToken(this.token);
       persistUser(this.user);
       this.legal = null;
     },

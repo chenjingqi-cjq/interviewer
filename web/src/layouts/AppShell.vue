@@ -13,6 +13,7 @@ const route = useRoute();
 const auth = useAuthStore();
 const ui = useUiStore();
 const isExamMode = computed(() => route.meta.examMode === true);
+const isCandidate = computed(() => route.meta.candidate === true);
 // 登录页为独立版式，不展示顶部导航。
 const showHeader = computed(() => !isExamMode.value && route.name !== "login");
 
@@ -62,7 +63,7 @@ watch(
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'exam-mode': isExamMode }">
+  <div class="app-shell" :class="{ 'exam-mode': isExamMode, 'candidate-v2': isCandidate }">
     <AppHeader v-if="showHeader" :compact="showLegalGate" />
 
     <main id="app-main" class="container app-main" aria-live="polite">
@@ -71,8 +72,8 @@ watch(
     </main>
 
     <ConsentModal />
-    <BackToTop v-if="!isExamMode" />
-    <AppFooter v-if="!isExamMode && !auth.hasAdminAccess" />
+    <BackToTop v-if="!isExamMode && !isCandidate" />
+    <AppFooter v-if="!isExamMode && !auth.hasAdminAccess && !isCandidate" />
   </div>
 </template>
 

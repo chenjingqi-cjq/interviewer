@@ -25,12 +25,13 @@ import { SAMPLE_REPORT } from "@/fixtures/sampleReport.js";
 import { track } from "@/utils/track.js";
 import { toSvg } from "@/vendor/qrcode.js";
 import { useUiStore } from "@/stores/ui.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { useNotice } from "@/composables/ui.js";
 import ReportScoreRing from "@/components/report/ScoreRing.vue";
-import DimensionRadar from "@/components/report/DimensionRadar.vue";
 import AlertBox from "@/components/ui/AlertBox.vue";
 
 const route = useRoute();
+const auth = useAuthStore();
 const ui = useUiStore();
 const { notice, show, clear, showError } = useNotice();
 
@@ -340,6 +341,27 @@ const radarDimensions = computed(() =>
     value: Math.round(Number(raw) || 0),
   })),
 );
+
+const topEvidence = computed(() => {
+  const result = [];
+  for (const question of questions.value) {
+    const items = improvementItemsOf(question.feedback);
+    for (const item of items) {
+      const quote = String(item.evidence || question.answer_text || "").trim();
+      if (!quote) continue;
+      result.push({
+        idx: question.idx,
+        question: question.text,
+        advice: item.text,
+        quote: quote.length > 180 ? `${quote.slice(0, 180)}…` : quote,
+        timeMs: item.time_ms,
+        fallback: !item.evidence,
+      });
+      if (result.length >= 3) return result;
+    }
+  }
+  return result;
+});
 const isLowScore = (value) => Number(value) < 65;
 
 const modeText = computed(() => {
@@ -911,6 +933,11 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <p class="sample-desc">这是一份真实结构的示例报告，你可直接浏览，也可用自己的简历练一场。</p>
       </div>
 
+      <div v-if="auth.isGuest && !isSample" class="guest-save-bar">
+        <span>这场排练还没保存。登录后可以继续练、看历史。</span>
+        <router-link class="guest-save-link" :to="{ path: '/login', query: { next: route.fullPath } }">保存这场排练</router-link>
+      </div>
+
       <div v-if="shareOpen" class="card share-card">
         <div class="card-head">
           <div>
@@ -967,9 +994,20 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
           <p class="hero-note">{{ regen.reason || "报告生成后 7 天内可重新生成 1 次，旧版本保留可追溯。" }}</p>
         </div>
 
-        <div class="hero-radar">
-          <DimensionRadar :dimensions="radarDimensions" />
-          <p class="radar-caption">{{ radarDimensions.length || dimensionCards.length }} 维能力分布</p>
+        <div class="hero-evidence">
+          <div class="hero-evidence-head">
+            <span class="mono-label">EVIDENCE</span>
+            <span>先看这三句</span>
+          </div>
+          <article v-for="item in topEvidence" :key="`${item.idx}-${item.advice}`" class="evidence-top-card">
+            <div class="evidence-top-index">第 {{ item.idx }} 题</div>
+            <p class="evidence-top-advice">{{ item.advice }}</p>
+            <blockquote class="evidence-top-quote">{{ item.quote }}</blockquote>
+            <button type="button" class="evidence-top-link" @click="jumpToEvidence(item.idx, item.timeMs)">
+              {{ item.timeMs !== null && item.timeMs !== undefined ? `看视频 ${formatClock(item.timeMs)}` : "回到那一题" }} →
+            </button>
+          </article>
+          <p v-if="!topEvidence.length" class="hero-evidence-empty">这场暂无可用原话证据，先看下方能力账本。</p>
         </div>
       </section>
 
@@ -982,6 +1020,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <div class="dim-grid">
           <div v-for="row in dimensionCards" :key="row.key" class="dim-card" :aria-label="`${row.label} ${row.value} 分`">
             <span class="dim-en">{{ row.en }}</span>
+            <span class="dim-label">{{ row.label }}</span>
             <span class="dim-value" :class="{ 'is-low': isLowScore(row.value) }">{{ row.value }}</span>
             <div class="dim-track"><span class="dim-fill" :style="{ width: row.width + '%' }"></span></div>
           </div>
@@ -3942,6 +3981,480 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
   .report-page :deep(.radar-area) {
     fill: rgba(17, 19, 22, 0.06) !important;
+  }
+}
+</style>
+
+<style scoped>
+/* Candidate-facing rehearsal notes. */
+.report-page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 8px 0 46px;
+}
+
+.report-page .report-topbar {
+  min-height: 34px;
+  border-bottom: 1px solid var(--cue-line);
+}
+
+.report-page .report-brand {
+  display: none;
+}
+
+.report-page .report-back {
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.report-page .report-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 410px;
+  gap: 58px;
+  align-items: start;
+  padding: 34px 0 28px;
+  border-bottom: 1px solid var(--cue-line);
+}
+
+.report-page .report-hero .eyebrow {
+  color: var(--cue-red-deep);
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.report-page .report-title {
+  margin: 13px 0 5px;
+  color: var(--cue-ink);
+  font-family: var(--sans);
+  font-size: clamp(34px, 4.5vw, 55px);
+  font-weight: 900;
+  letter-spacing: -0.07em;
+  line-height: 1.15;
+}
+
+.report-page .report-sub {
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.report-page .score-block {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 22px;
+}
+
+.report-page :deep(.score-ring) {
+  width: 174px;
+  height: 174px;
+}
+
+.report-page :deep(.ring-center) {
+  color: var(--cue-ink);
+}
+
+.report-page :deep(.ring-label) {
+  color: var(--cue-muted);
+}
+
+.report-page .score-copy {
+  min-width: 0;
+}
+
+.report-page .score-delta {
+  color: var(--cue-jade);
+  font-size: 10px;
+}
+
+.report-page .headline {
+  max-width: 560px;
+  margin: 8px 0 12px;
+  color: var(--cue-ink-2);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.report-page .pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.report-page .pill {
+  border: 1px solid var(--cue-line-strong);
+  border-radius: 2px;
+  color: var(--cue-muted);
+  font-size: 9px;
+}
+
+.report-page .pill-signal {
+  border-color: #d3a69d;
+  color: var(--cue-red-deep);
+}
+
+.report-page .meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 15px;
+}
+
+.report-page .badge {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--cue-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.report-page .hero-note {
+  margin-top: 12px;
+  color: var(--cue-muted);
+  font-size: 9px;
+}
+
+.report-page .hero-radar {
+  display: none;
+}
+
+.report-page .hero-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 22px;
+  border-left: 1px solid var(--cue-line);
+}
+
+.report-page .guest-save-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--cue-amber);
+  background: rgba(217, 164, 65, 0.08);
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+.report-page .guest-save-link {
+  margin-left: auto;
+  color: var(--cue-red-deep);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.hero-evidence-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--cue-line);
+}
+
+.hero-evidence-head span:last-child {
+  color: var(--cue-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.hero-evidence .evidence-top-card {
+  min-height: 0;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--cue-line);
+  background: transparent;
+}
+
+.hero-evidence .evidence-top-card:last-of-type {
+  border-bottom: 0;
+}
+
+.hero-evidence .evidence-top-advice {
+  margin: 5px 0 6px;
+  font-size: 11px;
+}
+
+.hero-evidence .evidence-top-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 10px;
+  line-height: 1.65;
+}
+
+.hero-evidence .evidence-top-link {
+  padding-top: 5px;
+  font-size: 9px;
+}
+
+.hero-evidence-empty {
+  margin: 0;
+  color: var(--cue-muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.report-page .evidence-top {
+  padding: 28px 0 30px;
+  border-bottom: 1px solid var(--cue-line);
+}
+
+.report-page .sec-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.report-page .mono-label {
+  color: var(--cue-red-deep);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.report-page .sec-head h2 {
+  margin: 6px 0 4px;
+  color: var(--cue-ink);
+  font-family: var(--sans);
+  font-size: 25px;
+  font-weight: 850;
+  letter-spacing: -0.05em;
+}
+
+.report-page .sec-note {
+  margin: 0;
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+.evidence-top-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+  margin-top: 18px;
+}
+
+.evidence-top-card {
+  display: flex;
+  min-height: 190px;
+  flex-direction: column;
+  padding: 15px 16px 13px;
+  border: 1px solid var(--cue-line);
+  border-top: 3px solid var(--cue-jade);
+  background: var(--cue-paper);
+}
+
+.evidence-top-index {
+  color: var(--cue-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.evidence-top-advice {
+  margin: 8px 0 10px;
+  color: var(--cue-ink);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.65;
+}
+
+.evidence-top-quote {
+  margin: 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--cue-red);
+  color: var(--cue-muted);
+  font-family: var(--serif);
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.evidence-top-link {
+  align-self: flex-start;
+  margin-top: auto;
+  padding-top: 10px;
+  color: var(--cue-jade);
+  font-size: 10px;
+}
+
+.report-page .dim-block {
+  padding: 28px 0 30px;
+  margin: 0;
+  border-bottom: 1px solid var(--cue-line);
+}
+
+.report-page .dim-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 16px;
+}
+
+.report-page .dim-card {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--cue-line);
+  background: transparent;
+}
+
+.report-page .dim-card:last-child {
+  border-bottom: 0;
+}
+
+.report-page .dim-en {
+  display: none;
+}
+
+.report-page .dim-label {
+  grid-column: 1;
+  grid-row: 1;
+  overflow: hidden;
+  color: var(--cue-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-page .dim-value {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--cue-ink);
+  font-family: var(--mono);
+  font-size: 17px;
+  text-align: right;
+}
+
+.report-page .dim-track {
+  grid-column: 2;
+  grid-row: 1;
+  height: 7px;
+  background: #dfe4db;
+}
+
+.report-page .dim-fill {
+  height: 100%;
+  background: var(--cue-jade);
+}
+
+.report-page .dim-value.is-low {
+  color: var(--cue-red-deep);
+}
+
+.report-page .dim-card:has(.dim-value.is-low) .dim-fill {
+  background: var(--cue-red);
+}
+
+.report-page .overall-card,
+.report-page .qa-section,
+.report-page .quick-highlight,
+.report-page #report-feedback {
+  margin-top: 22px;
+  padding: 20px 22px;
+  border: 1px solid var(--cue-line);
+  border-radius: 2px;
+  background: var(--cue-paper);
+  box-shadow: none;
+}
+
+.report-page .qa-section {
+  padding: 20px 0;
+  border-right: 0;
+  border-left: 0;
+  background: transparent;
+}
+
+.report-page .qa-detail {
+  border-top: 1px solid var(--cue-line);
+}
+
+.report-page .qa-detail summary {
+  color: var(--cue-ink);
+}
+
+.report-page .qa-detail[open] summary {
+  color: var(--cue-red-deep);
+}
+
+.report-page .qa-answer {
+  background: var(--cue-chalk);
+}
+
+.report-page .qa-recording,
+.report-page .qa-feedback-row {
+  border-radius: 2px;
+}
+
+@media (max-width: 900px) {
+  .report-page .report-hero {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding-top: 24px;
+  }
+
+  .report-page .hero-evidence {
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--cue-line);
+    padding-top: 18px;
+  }
+
+  .evidence-top-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .evidence-top-card {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .report-page {
+    padding-top: 0;
+  }
+
+  .report-page .score-block {
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .report-page :deep(.score-ring) {
+    width: 132px;
+    height: 132px;
+    flex: none;
+  }
+
+  .report-page .score-block .headline {
+    font-size: 14px;
+  }
+
+  .report-page .dim-card {
+    grid-template-columns: 88px minmax(0, 1fr) 42px;
+    gap: 10px;
+  }
+
+  .report-page .dim-card::before {
+    display: none;
+  }
+
+  .report-page .dim-label {
+    font-size: 10px;
+  }
+
+  .report-page .overall-card,
+  .report-page .quick-highlight,
+  .report-page #report-feedback {
+    padding: 16px;
   }
 }
 </style>
