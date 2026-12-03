@@ -11,9 +11,17 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
+const isCandidate = computed(() => route.meta.candidate === true);
 
 /* 主导航：管理员只保留运营后台；普通用户保留练习相关入口。 */
 const NAV_ITEMS = computed(() => {
+  if (isCandidate.value) {
+    return [
+      { key: "new", label: "怎么练", to: "/start" },
+      { key: "jobs", label: "岗位库", to: "/jobs" },
+      { key: "sample", label: "示例报告", to: "/report/sample" },
+    ];
+  }
   if (auth.hasAdminAccess) {
     return [{ key: "admin", label: "运营后台", to: "/admin" }];
   }
@@ -31,7 +39,7 @@ const NAV_ITEMS = computed(() => {
 function isNavActive(item) {
   if (item.key === "new") {
     // 上传、准备、答题、简历诊断都属于「新建面试」这条线。
-    return ["/upload", "/prepare", "/interview", "/screening", "/diagnosis"].some(
+    return ["/upload", "/prepare", "/interview", "/screening", "/diagnosis", "/start"].some(
       (path) => route.path === path || route.path.startsWith(`${path}/`),
     );
   }
@@ -226,7 +234,7 @@ function acceptMode(event) {
 
         <div class="header-user">
           <RouterLink v-if="!auth.isLoggedIn" class="header-login-link" to="/login">登录</RouterLink>
-          <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" to="/prepare?quick=1">
+          <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" :to="isCandidate ? '/start' : '/prepare?quick=1'">
             免费练一场
           </RouterLink>
           <template v-else>

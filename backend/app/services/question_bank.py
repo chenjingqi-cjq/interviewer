@@ -747,6 +747,7 @@ QUESTIONS = [
 
 # 每个 question_count 的类别编排，保证同一 category 不连续出现。
 _PLANS = {
+    3: ["self_intro", "project", "technical"],
     5: ["self_intro", "project", "technical", "project", "motivation"],
     6: ["self_intro", "project", "technical", "design", "project", "motivation"],
     7: ["self_intro", "project", "technical", "design", "collab", "project", "motivation"],
@@ -1094,7 +1095,9 @@ def pick_questions(
     user_id: int | None = None,
     target_skills: list[str] | None = None,
 ) -> list[dict]:
-    count = max(5, min(12, int(count)))
+    # 快速体验允许 3 题；正式模式仍保持至少 5 题。
+    minimum = 3 if mode == "quick" else 5
+    count = max(minimum, min(12, int(count)))
     plan = _plan_for(count)
     stress = mode == "stress"
     difficulty = difficulty if difficulty in {"basic", "mid", "hard"} else "adaptive"

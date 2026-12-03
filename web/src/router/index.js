@@ -8,19 +8,20 @@ import { track } from "@/utils/track.js";
 
 const routes = [
   { path: "/", redirect: "/home" },
-  { path: "/home", name: "home", component: () => import("@/views/HomeView.vue"), meta: { nav: "home", title: "首页" } },
-  { path: "/login", name: "login", component: () => import("@/views/LoginView.vue"), meta: { nav: "", public: true } },
-  { path: "/jobs", name: "jobs", component: () => import("@/views/JobsView.vue"), meta: { nav: "jobs" } },
-  { path: "/jobs/:id", name: "jobDetail", component: () => import("@/views/JobsView.vue"), meta: { nav: "jobs" } },
+  { path: "/home", name: "home", component: () => import("@/views/HomeView.vue"), meta: { nav: "home", candidate: true, title: "首页" } },
+  { path: "/start", name: "start", component: () => import("@/views/StartView.vue"), meta: { nav: "", public: true, candidate: true, title: "开始排练" } },
+  { path: "/login", name: "login", component: () => import("@/views/LoginView.vue"), meta: { nav: "", public: true, candidate: true } },
+  { path: "/jobs", name: "jobs", component: () => import("@/views/JobsView.vue"), meta: { nav: "jobs", public: true, candidate: true } },
+  { path: "/jobs/:id", name: "jobDetail", component: () => import("@/views/JobsView.vue"), meta: { nav: "jobs", candidate: true } },
   { path: "/diagnosis/:id?", name: "diagnosis", component: () => import("@/views/DiagnosisView.vue"), meta: { nav: "new" } },
   { path: "/notifications", name: "notifications", component: () => import("@/views/NotificationsView.vue"), meta: { nav: "" } },
   { path: "/profile", name: "profile", component: () => import("@/views/ProfileView.vue"), meta: { nav: "profile" } },
   { path: "/upload", name: "upload", component: () => import("@/views/UploadView.vue"), meta: { nav: "new" } },
   { path: "/screening/:id?", name: "screening", component: () => import("@/views/ScreeningView.vue"), meta: { nav: "new" } },
   { path: "/prepare/:id?", name: "prepare", component: () => import("@/views/PrepareView.vue"), meta: { nav: "new" } },
-  { path: "/interview/:id?", name: "interview", component: () => import("@/views/InterviewView.vue"), meta: { nav: "new", examMode: true } },
-  { path: "/report/sample", name: "reportSample", component: () => import("@/views/ReportView.vue"), meta: { nav: "", public: true, sample: true, title: "示例报告" } },
-  { path: "/report/:id?", name: "report", component: () => import("@/views/ReportView.vue"), meta: { nav: "new" } },
+  { path: "/interview/:id?", name: "interview", component: () => import("@/views/InterviewView.vue"), meta: { nav: "new", candidate: true, examMode: true } },
+  { path: "/report/sample", name: "reportSample", component: () => import("@/views/ReportView.vue"), meta: { nav: "", public: true, sample: true, candidate: true, title: "示例报告" } },
+  { path: "/report/:id?", name: "report", component: () => import("@/views/ReportView.vue"), meta: { nav: "new", candidate: true } },
   { path: "/coverage", name: "coverage", component: () => import("@/views/CoverageView.vue"), meta: { nav: "", public: true } },
   { path: "/feedback-wall", name: "feedbackWall", component: () => import("@/views/FeedbackWallView.vue"), meta: { nav: "", public: true } },
   { path: "/changelog", name: "changelog", component: () => import("@/views/ChangelogView.vue"), meta: { nav: "", public: true } },
@@ -44,7 +45,8 @@ export const router = createRouter({
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
 
-  if (to.name === "login" && auth.isLoggedIn) {
+  // 游客也能进入登录页：报告页「保存这场排练」需要带 next 回到当前报告再 claim。
+  if (to.name === "login" && auth.isLoggedIn && !auth.isGuest) {
     return { path: "/home" };
   }
   if (!to.meta.public && !auth.isLoggedIn) {

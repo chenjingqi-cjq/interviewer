@@ -945,3 +945,89 @@ onBeforeUnmount(() => {
   }
 }
 </style>
+
+<style scoped>
+/* Candidate login: paper form, no orb decoration. */
+.login-page {
+  background: var(--cue-chalk);
+}
+
+.login-page .login-shell {
+  max-width: 1160px;
+  margin: 0 auto;
+}
+
+.login-page .login-aside {
+  padding-top: 20px;
+}
+
+.login-page .login-orbs {
+  display: none;
+}
+
+.login-page .login-headline {
+  margin: 28px 0 18px;
+  color: var(--cue-ink);
+  font-family: var(--sans);
+  font-size: clamp(38px, 4.6vw, 64px);
+  font-weight: 900;
+  letter-spacing: -0.075em;
+  line-height: 1.02;
+}
+
+.login-page .login-hl {
+  color: var(--cue-red-deep);
+}
+
+.login-page .login-lede {
+  max-width: 430px;
+  color: var(--cue-muted);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.login-page .login-points {
+  gap: 12px;
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
+.login-page .login-card {
+  border: 1px solid var(--cue-line-strong);
+  border-radius: 2px;
+  background: var(--cue-paper);
+  box-shadow: none;
+}
+
+.login-page .login-tabs {
+  border-bottom: 1px solid var(--cue-line);
+}
+
+.login-page .login-tabs .tab-btn {
+  color: var(--cue-muted);
+}
+
+.login-page .login-tabs .tab-btn.active {
+  color: var(--cue-ink);
+  border-bottom: 2px solid var(--cue-red);
+}
+
+.login-page .login-card .btn-primary {
+  border-radius: 2px;
+  background: var(--cue-ink);
+  color: var(--cue-paper);
+}
+
+.login-page .login-card input,
+.login-page .login-card select {
+  border-radius: 2px;
+  border-color: var(--cue-line);
+  background: var(--cue-chalk);
+}
+
+@media (max-width: 900px) {
+  .login-page .login-headline {
+    font-size: clamp(34px, 8vw, 48px);
+  }
+}
+</style>
