@@ -20,7 +20,7 @@ DB_CONFIG = dict(
     port=3306,
     user="teae",
     password=os.environ.get("MYSQL_PASSWORD", ""),
-    database="teae",
+    database=os.environ.get("MYSQL_DATABASE", "teae"),
     charset="utf8mb4",
     cursorclass=pymysql.cursors.DictCursor,
 )
@@ -377,6 +377,30 @@ DIFFICULTY = {
     "self_intro": "basic",
 }
 
+# 题库覆盖的 12 个行业核心技能词表。
+# 模板题是行业级通用题，标签应覆盖该行业的核心能力，而不是只挂前两个词，
+# 否则抽题时无法判断一套题是否覆盖目标岗位技能。
+DOMAIN_CORE_SKILLS = {
+    "it": ["微服务", "Redis", "MySQL", "高并发", "分布式", "系统设计"],
+    "semiconductor": ["IC设计", "工艺制程", "流片", "良率", "DFT", "EDA"],
+    "maritime": ["船舶设计", "建造工艺", "船舶动力", "海事法规", "焊接技术", "港口调度"],
+    "law": ["合同审查", "法律检索", "合规管理", "诉讼技巧", "民商法", "知识产权"],
+    "retail": ["门店运营", "品类管理", "库存", "供应链", "补货", "销售分析"],
+    "new_energy": ["BMS", "储能", "电池包", "光伏系统", "EMS", "充电桩"],
+    "education": ["课程设计", "教研", "课堂管理", "家长沟通", "教学研发", "提分"],
+    "gaming": ["数值平衡", "玩法设计", "性能优化", "留存", "编辑器", "数值"],
+    "logistics": ["仓配运营", "路径优化", "WMS", "调度", "库存计划", "配送管理"],
+    "textile": ["面料开发", "服装制版", "织造", "版型", "生产跟单", "排产计划"],
+    "hospitality": ["收益管理", "RevPAR", "OTA", "前厅管理", "服务管理", "应急"],
+    "consulting": ["行业研究", "战略", "转型", "估值建模", "财务分析", "组织诊断"],
+}
+
+
+def domain_skills(domain: str) -> list[str]:
+    """返回行业技能词表，保留原有词并补齐金标准覆盖词，去重不丢顺序。"""
+    base = list(DOMAIN_META.get(domain, (None, None, [], None, None, None, None))[2])
+    return list(dict.fromkeys(base + DOMAIN_CORE_SKILLS.get(domain, [])))
+
 
 def ctx_for(domain: str) -> dict:
     industry, role, skills, scene, metric, stakeholder, tool = DOMAIN_META[domain]
@@ -457,7 +481,7 @@ def fill_questions(cur) -> int:
                         text_tpl.format(**ctx),
                         hint,
                         answer_tpl.format(**ctx),
-                        json.dumps([ctx["s1"], ctx["s2"]], ensure_ascii=False),
+                        json.dumps(domain_skills(domain), ensure_ascii=False),
                         domain,
                         now,
                         now,
