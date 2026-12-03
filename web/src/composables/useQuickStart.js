@@ -5,7 +5,7 @@
  * 再用内置示例简历发起面试，全程不需要上传文件、摄像头或麦克风。
  */
 import { ref } from "vue";
-import { createInterview, loginAsGuest, uploadResume } from "@/api/index.js";
+import { createInterview, uploadResume } from "@/api/index.js";
 import { track } from "@/utils/track.js";
 import { useAuthStore } from "@/stores/auth.js";
 
@@ -38,21 +38,28 @@ export function useQuickStart() {
   const busy = ref(false);
   const error = ref("");
 
+  function newClientToken() {
+    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
+      return `quick-${globalThis.crypto.randomUUID()}`;
+    }
+    return `quick-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
   /**
    * 发起一场极速面试。
    * @param {string} jobTitle 岗位名称
-   * @param {{ source?: string }} options 埋点来源
+   * @param {{ source?: string, clientToken?: string }} options 埋点来源与幂等键
    * @returns {Promise<object|null>} 成功返回创建结果，失败返回 null 并写入 error
    */
-  async function startQuick(jobTitle, { source = "quick" } = {}) {
+  async function startQuick(jobTitle, { source = "quick", clientToken = "" } = {}) {
     if (busy.value) return null;
     busy.value = true;
     error.value = "";
     try {
       if (!auth.isLoggedIn) {
-        const guest = await loginAsGuest({ agree_terms: true });
+        // 走 store 的 loginAsGuest，才能同时写入游客令牌，登录后 claim 才不会丢记录。
+        const guest = await auth.loginAsGuest({ agree_terms: true });
         if (!guest || !guest.token) throw new Error("游客会话创建失败，请稍后重试");
-        auth.setSession(guest.token, guest.user || null);
       }
       const file = new File([quickResumeText(jobTitle)], "quick-start.txt", { type: "text/plain" });
       const form = new FormData();
@@ -68,6 +75,7 @@ export function useQuickStart() {
         difficulty: "adaptive",
         question_count: 3,
         duration_minutes: 10,
+        client_token: clientToken || newClientToken(),
         settings: {
           voice: "female_warm",
           rate: 1,

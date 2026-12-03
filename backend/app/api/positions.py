@@ -103,7 +103,6 @@ def list_positions(
     experience: str = Query(""),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user: dict = Depends(current_user),
 ):
     where = ["status = 'active'"]
     params: list[object] = []
@@ -149,7 +148,6 @@ def list_positions(
 def autocomplete_positions(
     q: str = Query(..., min_length=1, description="搜索关键词（岗位名称/公司/技能）"),
     limit: int = Query(15, ge=1, le=50, description="返回条数上限"),
-    user: dict = Depends(current_user),
 ):
     """实时自动补全：按 title / company / skills 加权模糊匹配，返回排序后的候选。"""
     keyword = q.strip()
