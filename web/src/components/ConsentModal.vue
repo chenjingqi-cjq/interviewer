@@ -69,8 +69,10 @@ watch(
     }
     const granted = modal.granted || {};
     checked.privacy = true;
-    checked.av_capture = Boolean(granted.av_capture);
+    // 创建面试时主动选了语音问答，则预勾选音视频采集（仍需用户点「同意并开始」）。
+    checked.av_capture = Boolean(granted.av_capture) || Boolean(modal.preferMedia);
     checked.ai_eval = Boolean(granted.ai_eval);
+    modal.preferMedia = false;
     Object.keys(expanded).forEach((key) => delete expanded[key]);
     busy.value = false;
     message.value = "";

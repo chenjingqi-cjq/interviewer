@@ -12,6 +12,8 @@ export const useConsentModalStore = defineStore("consentModal", {
   state: () => ({
     visible: false,
     granted: null,
+    // 用户在创建面试时主动选了「语音问答」，授权弹窗据此预勾选音视频采集。
+    preferMedia: false,
   }),
 
   actions: {
@@ -25,6 +27,7 @@ export const useConsentModalStore = defineStore("consentModal", {
 
     settle(result) {
       this.visible = false;
+      this.preferMedia = false;
       const resolve = pendingResolve;
       pendingResolve = null;
       if (resolve) {

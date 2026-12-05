@@ -76,7 +76,7 @@ async function loadAnnouncements() {
   }
 }
 
-/* ---------------- 首屏直接开练（3 分钟极速体验） ---------------- */
+/* ---------------- 首屏直接开练（5 题极速体验） ---------------- */
 const { jobs: quickJobs, busy: quickBusy, error: quickError, startQuick } = useQuickStart();
 const quickJob = ref(quickJobs[0]);
 const agreed = ref(false);
@@ -317,7 +317,7 @@ const faqs = [
   },
   {
     q: "需要注册才能用吗？",
-    a: "不需要。可以先看示例报告、走一遍 3 分钟体验；想保存练习记录与报告时再注册。",
+    a: "不需要。可以先看示例报告、走一遍 5 题体验；想保存练习记录与报告时再注册。",
   },
   {
     q: "录音会不会上传？",
@@ -410,7 +410,7 @@ async function markDone(planId) {
             提前<span class="hero-hl">练一遍</span>。
           </h1>
           <p class="hero-sub">
-            选个岗位，答 3 道题。AI 会追问，答完能看到哪里没说清。
+            选个岗位，答 5 道题。AI 会追问，答完能看到哪里没说清。
           </p>
           <div class="start">
             <div class="start-head">
@@ -434,7 +434,7 @@ async function markDone(planId) {
                 :to="{ path: '/start', query: { job: quickJob } }"
                 @click="track('entry_click', { source: 'hero_start' })"
               >
-                先练 3 题
+                先练 5 题
                 <span class="btn-arrow" aria-hidden="true">→</span>
               </router-link>
               <a
@@ -443,10 +443,10 @@ async function markDone(planId) {
                 @click="track('entry_click', { source: 'hero_sample' })"
               >先看示例报告</a>
             </div>
-            <p class="start-meta">约 3 分钟，不用上传简历</p>
+            <p class="start-meta">约 5 分钟，不用上传简历</p>
           </div>
           <ul class="trust">
-            <li v-for="item in ['不用注册', '3 道题', '纯文字']" :key="item">
+            <li v-for="item in ['不用注册', '5 道题', '文字 / 语音作答']" :key="item">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                 <path d="M4 10.5 8 14.5 16 5.5" />
               </svg>
@@ -458,7 +458,7 @@ async function markDone(planId) {
             <div class="how-head">怎么练</div>
             <div class="how-row">
               <div class="how-step"><b>01</b><span>选岗位</span><small>选一个目标岗位</small></div>
-              <div class="how-step"><b>02</b><span>答 3 题</span><small>AI 会追问</small></div>
+              <div class="how-step"><b>02</b><span>答 5 题</span><small>AI 会追问</small></div>
               <div class="how-step"><b>03</b><span>看报告</span><small>标出没说清的句子</small></div>
             </div>
           </div>
@@ -731,10 +731,10 @@ async function markDone(planId) {
         <div class="cta">
           <div class="cta-body">
             <h2 class="cta-title">先在这里，被追问一次。</h2>
-            <p class="cta-sub">3 道题，3 分钟，不用注册。</p>
+            <p class="cta-sub">5 道题，约 5 分钟，不用注册。</p>
           </div>
           <div class="cta-actions">
-            <a class="btn btn-signal btn-large" href="#/start">3 分钟体验<span class="btn-arrow" aria-hidden="true">→</span></a>
+            <a class="btn btn-signal btn-large" href="#/start">先练 5 题<span class="btn-arrow" aria-hidden="true">→</span></a>
             <a class="btn btn-large cta-ghost" href="#/upload">上传简历</a>
           </div>
         </div>
@@ -896,7 +896,7 @@ async function markDone(planId) {
   z-index: -1;
   height: 12px;
   border-radius: 3px;
-  background: var(--lime);
+  background: var(--cue-red);
   opacity: 0.85;
   transform: skewX(-9deg) rotate(-0.6deg);
   transform-origin: left center;
@@ -1079,7 +1079,7 @@ async function markDone(planId) {
   z-index: 2;
   padding: 5px 10px;
   border-radius: var(--pill);
-  background: var(--lime);
+  background: var(--cue-red);
   color: var(--ink);
   font-size: 9.5px;
   font-weight: 600;
@@ -2546,7 +2546,7 @@ a.report-card:hover .report-go {
   padding: 4px 9px;
   border: 1px solid var(--line-strong);
   border-radius: 2px;
-  background: var(--lime);
+  background: var(--cue-red);
   color: var(--ink);
   font-size: 9px;
   letter-spacing: 0.14em;
@@ -2752,34 +2752,27 @@ a.report-card:hover .report-go {
 }
 
 .landing .hero {
-  padding: 34px 0 36px;
+  padding: 34px 0 32px;
 }
 
 .landing .hero::before {
   display: none;
 }
 
+/* P0：去掉左侧独立绿色色块，改为整屏 chalk 底 */
 .landing .hero::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  top: 0;
-  left: 0;
-  width: 47%;
-  height: calc(100% + 84px);
-  background: #e4e9e0;
-  border-right: 1px solid rgba(22, 26, 24, 0.06);
-  pointer-events: none;
+  display: none;
 }
 
+/* P0：左右栏 58 / 42，证据卡与标题顶部对齐 */
 .landing .hero-grid {
-  grid-template-columns: minmax(0, 1fr) 450px;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
   gap: 66px;
   align-items: start;
 }
 
 .landing .hero-copy {
-  padding-top: 20px;
+  padding-top: 0;
 }
 
 .landing .eyebrow {
@@ -2805,16 +2798,29 @@ a.report-card:hover .report-go {
 
 .landing .hero-title {
   max-width: 690px;
-  margin: 24px 0 23px;
+  margin: 22px 0 20px;
   font-family: var(--sans);
-  font-size: clamp(48px, 5.6vw, 78px);
+  font-size: clamp(44px, 4.7vw, 72px);
   font-weight: 900;
   letter-spacing: -0.075em;
-  line-height: 0.99;
+  line-height: 1.04;
 }
 
 .landing .hero-hl {
   color: var(--signal);
+}
+
+/* P1：标题高亮由 lime 色块改为 cue-red 下划线 */
+.landing .hero-hl::after {
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  height: 2px;
+  border-radius: 0;
+  background: var(--cue-red);
+  opacity: 1;
+  transform: none;
+  animation: none;
 }
 
 .landing .hero-sub {
@@ -2883,7 +2889,7 @@ a.report-card:hover .report-go {
 
 .landing .btn-signal {
   display: inline-flex;
-  height: 52px;
+  height: 54px;
   align-items: center;
   gap: 11px;
   padding: 0 22px;
@@ -2941,7 +2947,7 @@ a.report-card:hover .report-go {
 
 .landing .how {
   max-width: 565px;
-  margin-top: 34px;
+  margin-top: 26px;
   padding-top: 13px;
   border-top: 1px solid rgba(22, 26, 24, 0.16);
 }
@@ -2993,7 +2999,7 @@ a.report-card:hover .report-go {
   position: relative;
   display: block;
   min-height: 0;
-  padding: 17px 0 0;
+  padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -3240,11 +3246,12 @@ a.report-card:hover .report-go {
   }
 
   .landing .hero-title {
-    font-size: clamp(42px, 11vw, 58px);
+    font-size: clamp(32px, 9vw, 38px);
+    line-height: 1.12;
   }
 
   .landing .hero::after {
-    height: 50%;
+    display: none;
   }
 
   .landing .hero-stage {
@@ -3299,6 +3306,43 @@ a.report-card:hover .report-go {
 
   .landing .proof-score {
     font-size: 68px;
+  }
+}
+
+/* P0：390 移动端主 CTA 吸底，指标条两列 */
+@media (max-width: 640px) {
+  .landing {
+    padding-bottom: 86px;
+  }
+
+  .landing .start-actions {
+    align-items: stretch;
+  }
+
+  /* 入场动画结束时会在 .start 上留下单位矩阵 transform，
+     使 position: fixed 相对它定位；移动端取消动画以保证真正吸底。 */
+  .landing .start {
+    animation: none;
+    transform: none;
+  }
+
+  .landing .start-actions .btn-signal {
+    position: fixed;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    left: 16px;
+    z-index: 40;
+    justify-content: center;
+  }
+
+  .landing .start-actions .start-sample {
+    align-self: flex-start;
+  }
+
+  .landing .metrics-inner {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
   }
 }
 </style>

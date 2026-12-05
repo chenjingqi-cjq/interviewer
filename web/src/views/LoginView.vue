@@ -665,7 +665,7 @@ onBeforeUnmount(() => {
   height: 300px;
   right: -70px;
   bottom: -90px;
-  background: radial-gradient(circle, rgba(216, 242, 107, 0.18), transparent 70%);
+  background: radial-gradient(circle, rgba(30, 107, 87, 0.14), transparent 70%);
 }
 
 .orb-3 {
@@ -732,11 +732,10 @@ onBeforeUnmount(() => {
   right: -2%;
   bottom: 4px;
   z-index: -1;
-  height: 10px;
-  border-radius: 3px;
-  background: var(--lime);
-  opacity: 0.75;
-  transform: skewX(-8deg);
+  height: 2px;
+  border-radius: 0;
+  background: var(--cue-red);
+  opacity: 1;
 }
 
 .login-lede {

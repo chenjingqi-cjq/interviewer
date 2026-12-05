@@ -16,12 +16,29 @@ export const SpeechRecognitionCtor =
   typeof window !== "undefined"
     ? window.SpeechRecognition || window.webkitSpeechRecognition
     : null;
+export const recognitionSupported = Boolean(SpeechRecognitionCtor);
 export const cameraSupported =
   typeof navigator !== "undefined" &&
   Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
 export const CAMERA_LOST_TEXT =
   "摄像头信号中断：重新插上设备后再开一次；之前题目的录像不受影响。";
+
+// 语音转写的常见识别错误纠正表：点击提示即可把误识别词替换成正确写法。
+const TERM_FIXES = [
+  { from: "缓村", to: "缓存" },
+  { from: "缩引", to: "索引" },
+  { from: "数据裤", to: "数据库" },
+  { from: "算发", to: "算法" },
+  { from: "代马", to: "代码" },
+  { from: "复载均衡", to: "负载均衡" },
+  { from: "并法", to: "并发" },
+  { from: "分布试", to: "分布式" },
+];
+// 口头语检测：累计出现 3 次以上时提示精简。
+const FILLER_WORDS = ["嗯", "呃", "啊", "那个", "就是说"];
+// 相邻重复片段，如「然后然后」「我们我们」。
+const REPEAT_PATTERN = /([\u4e00-\u9fa5]{2,4})\1+/g;
 
 const RECORDING_MIME_CANDIDATES = [
   "video/webm;codecs=vp8,opus",
@@ -94,6 +111,10 @@ export function useInterviewMedia(options = {}) {
     lastSavedIndex: null,
     recordWarned: false,
     uploadWarned: false,
+    // 实时转写：当前回答框、最终文本缓存与输入监听
+    transcriptTarget: null,
+    transcriptHandler: null,
+    sessionFinal: "",
   };
 
   // 模板绑定用的响应式状态
@@ -105,6 +126,9 @@ export function useInterviewMedia(options = {}) {
   const voiceHint = ref("");
   const liveCaption = ref("");
   const liveCaptionOn = ref(true);
+  const liveFinal = ref("");
+  const liveInterim = ref("");
+  const corrections = ref([]);
   const envEvents = ref([]);
 
   let lastFaceMissingAt = 0;
@@ -169,6 +193,70 @@ export function useInterviewMedia(options = {}) {
     internal.liveCaptionOn = Boolean(value);
     liveCaptionOn.value = internal.liveCaptionOn;
     if (!internal.liveCaptionOn) clearLiveCaption();
+  }
+
+  /* ---------------- 实时转写 / 纠错提示 ---------------- */
+  /** 根据当前转写文本重新计算纠错提示（识别错误、重复表达、口头语）。 */
+  function computeCorrections(text) {
+    const value = String(text || "");
+    const items = [];
+    TERM_FIXES.forEach((rule) => {
+      if (!value.includes(rule.from)) return;
+      items.push({
+        kind: "replace",
+        from: rule.from,
+        to: rule.to,
+        message: `「${rule.from}」疑似识别错误，点击替换为「${rule.to}」`,
+      });
+    });
+    const repeated = value.match(REPEAT_PATTERN) || [];
+    repeated.slice(0, 2).forEach((segment) => {
+      const half = segment.slice(0, segment.length / 2);
+      items.push({
+        kind: "replace",
+        from: segment,
+        to: half,
+        message: `重复表达「${segment}」，点击精简为「${half}」`,
+      });
+    });
+    const fillerHits = FILLER_WORDS.map((word) => ({
+      word,
+      count: value.split(word).length - 1,
+    })).filter((item) => item.count > 0);
+    const fillerTotal = fillerHits.reduce((sum, item) => sum + item.count, 0);
+    if (fillerTotal >= 3) {
+      items.push({
+        kind: "warn",
+        message: `口头语偏多（${fillerHits.map((item) => `${item.word}×${item.count}`).join("、")}），建议删掉后补成完整句子`,
+      });
+    }
+    corrections.value = items.slice(0, 4);
+  }
+
+  function detachTranscript() {
+    if (internal.transcriptTarget && internal.transcriptHandler) {
+      internal.transcriptTarget.removeEventListener("input", internal.transcriptHandler);
+    }
+    internal.transcriptHandler = null;
+  }
+
+  /** 清空实时转写状态；切题、提交或重置作答时调用。 */
+  function resetTranscript() {
+    detachTranscript();
+    internal.transcriptTarget = null;
+    internal.sessionFinal = "";
+    liveFinal.value = "";
+    liveInterim.value = "";
+    corrections.value = [];
+  }
+
+  /** 应用一条纠错提示：把误识别片段替换成建议写法。 */
+  function applyCorrection(item) {
+    const target = internal.transcriptTarget;
+    if (!target || !item || !item.to || !item.from) return;
+    target.value = String(target.value).split(item.from).join(item.to);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    target.focus();
   }
 
   /* ---------------- 环境事件 ---------------- */
@@ -469,6 +557,8 @@ export function useInterviewMedia(options = {}) {
     internal.recognizing = false;
     recognizing.value = false;
     clearLiveCaption();
+    liveInterim.value = "";
+    detachTranscript();
     if (internal.recognition) {
       try {
         // 停止后不再接收旧会话的结果，避免切题后写入新的回答框。
@@ -489,6 +579,19 @@ export function useInterviewMedia(options = {}) {
       voiceHint.value = "当前浏览器不支持语音作答（可尝试 Chrome / Edge），请直接键盘输入。";
       return null;
     }
+    // 从现有回答框内容开始转写；输入变化时同步刷新纠错提示。
+    internal.transcriptTarget = textarea || null;
+    internal.sessionFinal = textarea ? textarea.value : "";
+    liveFinal.value = internal.sessionFinal;
+    computeCorrections(internal.sessionFinal);
+    if (textarea) {
+      internal.transcriptHandler = () => {
+        internal.sessionFinal = textarea.value;
+        liveFinal.value = textarea.value;
+        computeCorrections(textarea.value);
+      };
+      textarea.addEventListener("input", internal.transcriptHandler);
+    }
     const recognition = new SpeechRecognitionCtor();
     recognition.lang = "zh-CN";
     recognition.continuous = true;
@@ -499,6 +602,11 @@ export function useInterviewMedia(options = {}) {
         const result = event.results[i];
         const transcript = result[0] && result[0].transcript ? result[0].transcript : "";
         if (result.isFinal) {
+          const confidence = Number(result[0] && result[0].confidence) || 0;
+          // 浏览器给出置信度时，低于 0.6 提醒用户核对这句转写。
+          if (confidence > 0 && confidence < 0.6) {
+            voiceHint.value = "有一句识别把握不高，请核对转写内容。";
+          }
           if (transcript.trim()) {
             textarea.value = `${textarea.value}${textarea.value.endsWith(" ") || !textarea.value ? "" : " "}${transcript.trim()} `;
             textarea.dispatchEvent(new Event("input", { bubbles: true }));
@@ -507,10 +615,12 @@ export function useInterviewMedia(options = {}) {
           interim += transcript;
         }
       }
+      liveInterim.value = interim.trim();
       setLiveCaption(interim.trim());
     };
     recognition.onerror = (event) => {
       clearLiveCaption();
+      liveInterim.value = "";
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         voiceHint.value = "麦克风权限被拒绝，请在浏览器中允许后重试。";
         stopRecognition();
@@ -532,6 +642,7 @@ export function useInterviewMedia(options = {}) {
     };
     recognition.onend = () => {
       clearLiveCaption();
+      liveInterim.value = "";
       if (internal.recognizing) {
         try {
           recognition.start();
@@ -593,6 +704,9 @@ export function useInterviewMedia(options = {}) {
     voiceHint,
     liveCaption,
     liveCaptionOn,
+    liveFinal,
+    liveInterim,
+    corrections,
     envEvents,
     // state accessors (read internals when needed by view logic)
     isSpeechOn: () => internal.speechOn,
@@ -622,6 +736,8 @@ export function useInterviewMedia(options = {}) {
     rollRecording,
     bindRecognition,
     stopRecognition,
+    resetTranscript,
+    applyCorrection,
     releaseMedia,
   };
 }

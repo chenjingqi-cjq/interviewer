@@ -1,8 +1,12 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { listWeakPoints } from "@/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useQuickStart } from "@/composables/useQuickStart.js";
+import { recognitionSupported } from "@/composables/useInterviewMedia.js";
+import { useConsentModalStore } from "@/stores/consentModal.js";
+import { formatDate } from "@/utils/format.js";
 import { track } from "@/utils/track.js";
 
 const route = useRoute();
@@ -15,16 +19,26 @@ const initialJob = typeof route.query.job === "string" && jobs.includes(route.qu
   ? route.query.job
   : jobs[0];
 const job = ref(initialJob);
+const answerMode = ref("text"); // text | voice
+const voiceSupported = recognitionSupported;
 const agreed = ref(false);
 const localError = ref("");
 const deviceOpen = ref(false);
 const started = ref(false);
+const memory = ref(null);
 
 const canContinue = computed(() => Boolean(job.value));
 const isLast = computed(() => step.value === 3);
 
-onMounted(() => {
+onMounted(async () => {
   track("start_view", { job: job.value, logged_in: auth.isLoggedIn });
+  if (!auth.isLoggedIn || auth.isGuest) return;
+  try {
+    const res = await listWeakPoints(3);
+    memory.value = res && res.memory ? res.memory : null;
+  } catch (_error) {
+    memory.value = null;
+  }
 });
 
 function goStep(next) {
@@ -46,7 +60,12 @@ async function begin() {
   localError.value = "";
   started.value = true;
   track("start_begin", { source: "start" });
-  const created = await startQuick(job.value, { source: "start" });
+  // 选了语音问答时，进场授权弹窗默认勾选音视频采集，避免选了语音却无法使用麦克风。
+  useConsentModalStore().preferMedia = answerMode.value === "voice";
+  const created = await startQuick(job.value, {
+    source: "start",
+    speechInput: answerMode.value === "voice",
+  });
   if (created && created.interview_id) {
     router.replace(`/interview/${created.interview_id}?mode=quick&source=start`);
     return;
@@ -60,18 +79,18 @@ async function begin() {
     <header class="start-head">
       <router-link class="start-back" to="/home">← 返回</router-link>
       <span class="start-word">排练设置</span>
-      <span class="start-meta">约 3 分钟</span>
+      <span class="start-meta">约 5 分钟</span>
     </header>
 
     <div class="start-shell">
       <aside class="start-aside">
         <div class="cue-kicker">开始前</div>
         <h1 class="start-title">把每一次面试，<br>提前练一遍。</h1>
-        <p class="start-lede">不用注册，不用上传简历。先答 3 题，看看哪里没说清。</p>
+        <p class="start-lede">不用注册，不用上传简历。先答 5 题，看看哪里没说清。</p>
         <div class="start-steps" aria-label="设置进度">
           <div v-for="n in 3" :key="n" class="start-step" :class="{ on: step === n, done: step > n }">
             <span class="start-step-no">0{{ n }}</span>
-            <span>{{ n === 1 ? "选岗位" : n === 2 ? "看环境" : "读规则" }}</span>
+            <span>{{ n === 1 ? "选岗位" : n === 2 ? "选方式" : "读规则" }}</span>
           </div>
         </div>
       </aside>
@@ -85,6 +104,16 @@ async function begin() {
         <div v-if="step === 1" class="panel-body">
           <h2>选一个目标岗位</h2>
           <p class="panel-note">先用内置示例简历出题，不需要上传任何文件。</p>
+          <aside v-if="memory && memory.weak_point" class="memory-card">
+            <p class="memory-kicker">上次重点 · {{ memory.job_title }} · {{ formatDate(memory.created_at) }}</p>
+            <p class="memory-main">优先补「{{ memory.weak_point.name }}」（{{ memory.weak_point.score }} 分）</p>
+            <p v-if="memory.quote" class="memory-quote">上次你说：「{{ memory.quote }}」</p>
+            <p v-if="memory.error_pattern" class="memory-stuck">
+              上次卡点：<b>{{ memory.error_pattern.name }}</b>
+              （累计 {{ memory.error_pattern.count }} 次）<template v-if="memory.error_pattern.quote">，当时你说：「{{ memory.error_pattern.quote }}」</template>
+            </p>
+            <p class="memory-note">本场会把「{{ memory.weak_point.name }}」作为出题重点。</p>
+          </aside>
           <div class="job-grid">
             <button
               v-for="item in jobs"
@@ -95,25 +124,50 @@ async function begin() {
               @click="chooseJob(item)"
             >
               <span class="job-option-main">{{ item }}</span>
-              <span class="job-option-sub">3 道核心题</span>
+              <span class="job-option-sub">5 道核心题</span>
             </button>
           </div>
           <router-link class="panel-link" to="/jobs">换一个岗位 →</router-link>
         </div>
 
         <div v-else-if="step === 2" class="panel-body">
-          <h2>这一场是纯文字排练</h2>
-          <p class="panel-note">不需要摄像头或麦克风。找一个安静的地方，把答案写完整。</p>
+          <h2>选一种作答方式</h2>
+          <p class="panel-note">文字作答不需要麦克风；语音问答会调用浏览器语音识别，边说边转成文字。</p>
+          <div class="answer-mode-grid" role="radiogroup" aria-label="作答方式">
+            <button
+              type="button"
+              class="job-option"
+              role="radio"
+              :aria-checked="answerMode === 'text'"
+              :class="{ on: answerMode === 'text' }"
+              @click="answerMode = 'text'"
+            >
+              <span class="job-option-main">文字作答</span>
+              <span class="job-option-sub">键盘输入，不需要麦克风</span>
+            </button>
+            <button
+              type="button"
+              class="job-option"
+              role="radio"
+              :aria-checked="answerMode === 'voice'"
+              :class="{ on: answerMode === 'voice' }"
+              :disabled="!voiceSupported"
+              @click="answerMode = 'voice'"
+            >
+              <span class="job-option-main">语音问答</span>
+              <span class="job-option-sub">{{ voiceSupported ? "麦克风作答，自动转成文字" : "当前浏览器不支持语音识别" }}</span>
+            </button>
+          </div>
           <div class="env-list">
-            <div><b>3</b><span>道核心题</span></div>
-            <div><b>3</b><span>分钟左右</span></div>
+            <div><b>5</b><span>道核心题</span></div>
+            <div><b>5</b><span>分钟左右</span></div>
             <div><b>0</b><span>个文件要上传</span></div>
           </div>
           <button type="button" class="device-toggle" @click="deviceOpen = !deviceOpen">
             {{ deviceOpen ? "收起设备说明" : "看看设备要求" }}
           </button>
           <div v-if="deviceOpen" class="device-note">
-            只要浏览器能正常输入文字即可。语音和摄像头是可选项，这一场不会调用。
+            文字作答只需要键盘；选择语音问答时请允许浏览器使用麦克风，识别结果会自动填入回答框。这一场不会调用摄像头。
           </div>
         </div>
 
@@ -181,9 +235,10 @@ async function begin() {
 
 .start-shell {
   display: grid;
-  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
-  gap: 76px;
-  padding-top: 58px;
+  grid-template-columns: minmax(0, 0.6fr) minmax(0, 1.4fr);
+  gap: 64px;
+  padding-top: 44px;
+  align-items: start;
 }
 
 .start-aside {
@@ -191,9 +246,9 @@ async function begin() {
 }
 
 .start-title {
-  margin: 24px 0 20px;
+  margin: 20px 0 16px;
   font-family: var(--sans);
-  font-size: clamp(42px, 4.7vw, 68px);
+  font-size: clamp(34px, 3.6vw, 46px);
   font-weight: 900;
   letter-spacing: -0.075em;
   line-height: 1.02;
@@ -211,7 +266,7 @@ async function begin() {
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin-top: 54px;
+  margin-top: 26px;
   border-top: 1px solid var(--cue-line);
 }
 
@@ -241,8 +296,11 @@ async function begin() {
   color: var(--cue-jade);
 }
 
+/* P0：面板高度由内容决定，主按钮贴底 */
 .start-panel {
-  min-height: 500px;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
   border: 1px solid var(--cue-line-strong);
   background: var(--cue-paper);
 }
@@ -265,7 +323,7 @@ async function begin() {
 }
 
 .panel-body {
-  min-height: 360px;
+  flex: 0 0 auto;
   padding: 30px 28px 24px;
 }
 
@@ -283,11 +341,73 @@ async function begin() {
   line-height: 1.7;
 }
 
+.memory-card {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--cue-line);
+  border-left: 2px solid var(--cue-jade);
+  background: color-mix(in srgb, var(--cue-jade) 5%, transparent);
+}
+
+.memory-kicker {
+  margin: 0;
+  color: var(--cue-jade);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.memory-main {
+  margin: 7px 0 0;
+  color: var(--cue-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.memory-quote {
+  margin: 6px 0 0;
+  color: #4e574f;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.memory-stuck {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-left: 2px solid rgba(179, 120, 42, 0.5);
+  background: rgba(179, 120, 42, 0.06);
+  color: #7a5318;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.memory-stuck b {
+  font-weight: 650;
+}
+
+.memory-note {
+  margin: 6px 0 0;
+  color: var(--cue-muted);
+  font-size: 11px;
+}
+
 .job-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-top: 26px;
+}
+
+.answer-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 26px;
+}
+
+.job-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .job-option {

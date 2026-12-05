@@ -6,14 +6,21 @@ import logging
 import threading
 
 from ..db import db_session, dumps
-from . import content_guard, interviewer, wrong_book
+from . import agent_trace, content_guard, interviewer, wrong_book
 
 logger = logging.getLogger("app.services.report_worker")
 
-# 内存进度：{interview_id: {"progress": 0-100, "estimated_seconds": N|None}}。
+# 内存进度：{interview_id: {"progress": 0-100, "estimated_seconds": N|None, "stage": str}}。
 # 进程重启后进度丢失，status 接口回退读 reports.status，不影响正确性。
 _PROGRESS: dict[int, dict] = {}
 _PROGRESS_LOCK = threading.Lock()
+STAGES = {
+    0: "排队等待生成",
+    10: "读取作答与维度汇总",
+    30: "生成总评与改进建议",
+    85: "整理训练计划与报告版本",
+    100: "生成完成",
+}
 
 # 经验值：LLM 引擎下单次报告生成约 15 秒，fallback 引擎远快于此。
 ESTIMATED_SECONDS = 15
@@ -30,6 +37,7 @@ def _set_progress(interview_id: int, progress: int, estimated_seconds) -> None:
         _PROGRESS[interview_id] = {
             "progress": progress,
             "estimated_seconds": estimated_seconds,
+            "stage": STAGES.get(progress, ""),
         }
 
 
@@ -62,6 +70,15 @@ def _build_report_content(conn, interview, question_rows) -> dict:
         conn,
         interview["user_id"] if "user_id" in interview.keys() else None,
         interview["id"],
+        questions,
+    )
+    # 跨场记忆：知识点掌握度、错误模式与上次原话，供下一场出题复用。
+    agent_trace.record_memory(
+        conn,
+        interview["user_id"] if "user_id" in interview.keys() else None,
+        interview["id"],
+        interview["job_title"] or "",
+        report["extra"],
         questions,
     )
     return report
