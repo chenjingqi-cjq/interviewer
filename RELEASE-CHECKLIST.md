@@ -15,7 +15,7 @@
 - [x] 加入 `THIRD_PARTY_NOTICES.md`，保留 Nayuki QR 的 MIT 声明
 - [x] 加入 `CONTACT.md`：商业/安全/行为准则使用三个独立邮箱
 - [x] 填写 `CONTACT.md`：商业 `3656384771@qq.com`、安全 `2847789219@qq.com`、行为准则 `cjq18906979042@qq.com`
-- [x] 填写 `NOTICE`：陈竞棋（chenjingqi）
+- [x] 填写 `NOTICE`：陈竞棋（chenjingqi-cjq）
 - [x] 填写 `SECURITY.md`、`CODE_OF_CONDUCT.md` 的联系方式
 - [ ] 可选：在首份付费合同/商标申请前请律师复核（不阻塞 AGPL 公开）
 - [x] 确认 `web/public/hero-illustration.png`：作者用 DeepSeek 生成，未使用第三方图库

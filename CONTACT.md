@@ -48,4 +48,4 @@
 
 ## 版权方
 
-陈竞棋（chenjingqi）
+陈竞棋（chenjingqi-cjq）
