@@ -19,6 +19,7 @@ import { CUSTOM_JOB, jobTitleOptions, SCREENING_STORAGE_KEY } from "@/utils/labe
 import { fetchJdSuggestions, resolveJdItem } from "@/utils/positionSearch.js";
 import AutocompleteSelect from "@/components/ui/AutocompleteSelect.vue";
 import { INTERVIEW_PRESET_KEY, useUiStore } from "@/stores/ui.js";
+import { useConsentModalStore } from "@/stores/consentModal.js";
 import { formatDate } from "@/utils/format.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
@@ -342,6 +343,7 @@ const subtitles = ref(true);
 const dynamicFollowup = ref(true);
 const videoRecording = ref(false);
 const strictTiming = ref(true);
+const speechInput = ref(true);
 const noticeConfirm = ref(false);
 const noticeItems = ref(DEFAULT_NOTICE_ITEMS);
 
@@ -356,6 +358,7 @@ function collectSettings() {
     dynamic_followup: dynamicFollowup.value,
     video_recording: videoRecording.value,
     strict_timing: strictTiming.value,
+    speech_input: speechInput.value,
     prep_seconds: Number(prepSeconds.value),
     answer_seconds: Number(answerSeconds.value),
     followup_seconds: Number(followupSeconds.value),
@@ -471,6 +474,8 @@ async function onInterview() {
   await interviewBusy.run(async () => {
     try {
       const created = await createInterview(buildPayload(true));
+      // 选了语音问答时，准备页的授权弹窗默认勾选音视频采集。
+      useConsentModalStore().preferMedia = speechInput.value;
       router.push(`/prepare/${created.interview_id}`);
     } catch (error) {
       showError(error);
@@ -783,8 +788,9 @@ onBeforeUnmount(() => {
           <label class="check-row"><input type="checkbox" v-model="dynamicFollowup" @change="schedulePreview"> <span>动态追问</span></label>
           <label class="check-row"><input type="checkbox" v-model="videoRecording" @change="schedulePreview"> <span>开启视频录制</span></label>
           <label class="check-row"><input type="checkbox" v-model="strictTiming" @change="schedulePreview"> <span>严格计时（超时自动提交）</span></label>
+          <label class="check-row"><input type="checkbox" v-model="speechInput" @change="schedulePreview"> <span>语音问答（麦克风作答）</span></label>
         </div>
-        <p class="field-hint">开启视频录制后，作答录像会上传到本服务器保存并在本机留存副本，保留 <span>{{ ui.videoRetentionLabel }}</span>后自动清理；关闭严格计时后，超时只提醒、不自动提交。</p>
+        <p class="field-hint">开启视频录制后，作答录像会上传到本服务器保存并在本机留存副本，保留 <span>{{ ui.videoRetentionLabel }}</span>后自动清理；关闭严格计时后，超时只提醒、不自动提交。开启语音问答后，作答时可点麦克风说话，识别结果自动填入回答框，需要允许浏览器使用麦克风。</p>
       </div>
 
       <div class="section">
@@ -822,6 +828,7 @@ onBeforeUnmount(() => {
               <span>{{ bpSettings.dynamic_followup ? "动态追问" : "固定题目" }}</span>
               <span>{{ bpSettings.subtitles ? "显示字幕" : "隐藏字幕" }}</span>
               <span>{{ bpSettings.video_recording ? "开启录制" : "不录制" }}</span>
+              <span>{{ bpSettings.speech_input ? "语音问答" : "文字作答" }}</span>
             </div>
             <div class="bp-columns">
               <div>

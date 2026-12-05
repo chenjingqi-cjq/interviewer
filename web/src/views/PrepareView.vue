@@ -5,7 +5,8 @@ import { getInterview } from "@/api/index.js";
 import { track } from "@/utils/track.js";
 import { ensureConsents } from "@/composables/useConsents.js";
 import { useQuickStart } from "@/composables/useQuickStart.js";
-import { useInterviewMedia, describeMediaError } from "@/composables/useInterviewMedia.js";
+import { useInterviewMedia, describeMediaError, recognitionSupported } from "@/composables/useInterviewMedia.js";
+import { useConsentModalStore } from "@/stores/consentModal.js";
 import { useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 
@@ -23,10 +24,17 @@ let interviewStarted = false;
 /* ---------------- 极速体验（无需面试 id） ---------------- */
 const { jobs: QUICK_JOBS, busy: quickBusy, error: quickError, startQuick } = useQuickStart();
 const quickJob = ref(QUICK_JOBS[0]);
+const quickAnswerMode = ref("text"); // text | voice
+const quickVoiceSupported = recognitionSupported;
 
 async function startSelectedQuick() {
   clear();
-  const created = await startQuick(quickJob.value, { source: "prepare" });
+  // 选了语音问答时，进场授权弹窗默认勾选音视频采集。
+  useConsentModalStore().preferMedia = quickAnswerMode.value === "voice";
+  const created = await startQuick(quickJob.value, {
+    source: "prepare",
+    speechInput: quickAnswerMode.value === "voice",
+  });
   if (created && created.interview_id) {
     router.replace(`/interview/${created.interview_id}?mode=quick`);
   } else if (quickError.value) {
@@ -435,7 +443,7 @@ function skipToInterview() {
     <template v-else-if="phase === 'quick'">
       <div class="page-head">
         <div>
-          <h1>3 分钟极速体验</h1>
+          <h1>5 分钟极速体验</h1>
           <p class="page-sub">不用上传简历，选一个岗位就能开始。</p>
         </div>
       </div>
@@ -444,7 +452,7 @@ function skipToInterview() {
         <div class="card-head">
           <div>
             <h2 class="card-title">极速体验</h2>
-            <p class="muted">3 道核心题 · 约 3 分钟 · 纯文字作答 · 无需上传文件/摄像头/麦克风</p>
+            <p class="muted">5 道核心题 · 约 5 分钟 · 可选文字或语音作答 · 无需上传文件</p>
           </div>
         </div>
         <div class="quick-jobs">
@@ -460,9 +468,30 @@ function skipToInterview() {
             {{ job }}
           </button>
         </div>
+        <p class="muted">作答方式</p>
+        <div class="quick-jobs">
+          <button
+            type="button"
+            class="quick-job"
+            :class="{ active: quickAnswerMode === 'text' }"
+            :disabled="quickBusy"
+            @click="quickAnswerMode = 'text'"
+          >
+            文字作答
+          </button>
+          <button
+            type="button"
+            class="quick-job"
+            :class="{ active: quickAnswerMode === 'voice' }"
+            :disabled="quickBusy || !quickVoiceSupported"
+            @click="quickAnswerMode = 'voice'"
+          >
+            语音问答{{ quickVoiceSupported ? "" : "（当前浏览器不支持）" }}
+          </button>
+        </div>
         <div class="actions">
           <button type="button" class="btn btn-primary btn-large" :disabled="quickBusy" @click="startSelectedQuick">
-            {{ quickBusy ? "正在为你准备 3 道题…" : "开始 3 分钟体验" }}
+            {{ quickBusy ? "正在为你准备 5 道题…" : "开始 5 分钟体验" }}
           </button>
           <router-link class="btn btn-ghost" to="/report/sample">先看看示例报告</router-link>
         </div>
@@ -500,6 +529,7 @@ function skipToInterview() {
           <div><dt>单题时长</dt><dd>{{ answerMinutes }} 分钟 / 题（含准备）</dd></div>
           <div><dt>动态追问</dt><dd>{{ settings.dynamic_followup === false ? "关闭" : "开启" }}</dd></div>
           <div><dt>视频录制</dt><dd>{{ settings.video_recording ? "开启" : "关闭" }}</dd></div>
+          <div><dt>作答方式</dt><dd>{{ settings.speech_input ? "语音问答（麦克风）" : "文字作答" }}</dd></div>
           <div><dt>计时方式</dt><dd>{{ settings.strict_timing === false ? "宽松（超时可继续作答）" : "严格（超时自动提交）" }}</dd></div>
         </dl>
       </div>

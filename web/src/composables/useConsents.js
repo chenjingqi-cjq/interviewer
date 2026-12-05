@@ -44,6 +44,8 @@ export async function ensureConsents() {
     saveConsent({ media: consents.av_capture, ai_eval: consents.ai_eval });
   }
   if (consents && consents.privacy && consents.ai_eval) {
+    // 不需要弹窗时清掉创建面试时暂存的语音偏好，避免影响后续无关的授权弹窗。
+    useConsentModalStore().preferMedia = false;
     return true;
   }
   return useConsentModalStore().open(consents);

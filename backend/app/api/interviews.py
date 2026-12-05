@@ -14,6 +14,7 @@ from ..db import IntegrityError, db_session, dumps, loads
 from ..models import error_response
 from ..services import analytics as analytics_service
 from ..services import (
+    agent_trace,
     coach,
     company_packs,
     content_guard,
@@ -101,6 +102,7 @@ DEFAULT_SETTINGS = {
     "dynamic_followup": True,
     "video_recording": False,
     "strict_timing": True,
+    "speech_input": True,
     "prep_seconds": PREP_SECONDS,
     "answer_seconds": ANSWER_SECONDS,
     "followup_seconds": FOLLOWUP_SECONDS,
@@ -175,7 +177,7 @@ def _normalize_settings(raw: dict | None) -> dict:
     except (TypeError, ValueError):
         rate = settings["rate"]
     settings["rate"] = rate if rate in RATE_OPTIONS else 1.0
-    for key in ("subtitles", "dynamic_followup", "video_recording", "strict_timing"):
+    for key in ("subtitles", "dynamic_followup", "video_recording", "strict_timing", "speech_input"):
         if key in source:
             settings[key] = bool(source[key])
     for key, options in (
@@ -305,6 +307,106 @@ def _focus_summary(
     return focus, matched
 
 
+def _coverage_matrix(
+    plan_categories: list[str],
+    questions: list[dict],
+    followup_enabled: bool = True,
+) -> list[dict]:
+    """按类别计划与六维实际分布生成考察矩阵。"""
+    targets: dict[str, int] = {}
+    for category in plan_categories:
+        dimension = interviewer.CATEGORY_TO_DIMENSION.get(category)
+        if dimension:
+            targets[dimension] = targets.get(dimension, 0) + 1
+
+    actual: dict[str, int] = {}
+    followups = 0
+    for question in questions:
+        dimension = interviewer.question_dimension(question)
+        actual[dimension] = actual.get(dimension, 0) + 1
+        if question.get("follow_up_text") or question.get("follow_up"):
+            followups += 1
+
+    if followup_enabled:
+        targets["adaptability"] = max(targets.get("adaptability", 0), 1)
+    actual["adaptability"] = followups
+
+    rows = []
+    for key, label in DIMENSIONS:
+        target = targets.get(key, 0)
+        count = actual.get(key, 0)
+        planned = followup_enabled if key == "adaptability" else count >= target
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "target": target,
+                "actual": count,
+                "covered": bool(planned),
+                "source": "追问" if key == "adaptability" else "题目",
+            }
+        )
+    return rows
+
+
+def _donor_index(questions: list[dict], actual: dict[str, int], targets: dict[str, int]):
+    """找一道超额覆盖的题作为被替换对象，优先靠后且非介绍/动机题。"""
+    for index in range(len(questions) - 1, -1, -1):
+        category = questions[index].get("category") or ""
+        dimension = interviewer.question_dimension(questions[index])
+        if category in ("self_intro", "motivation"):
+            continue
+        if actual.get(dimension, 0) > targets.get(dimension, 0):
+            return index
+    return None
+
+
+def _ensure_coverage(
+    questions: list[dict],
+    plan_categories: list[str],
+    domain: str,
+    user_id: int,
+    parsed: dict,
+    followup_enabled: bool,
+) -> tuple[list[dict], list[str], bool]:
+    """覆盖校验：缺维度时用同方向题库替换超额题，记录补题结果。"""
+    targets: dict[str, int] = {}
+    for category in plan_categories:
+        dimension = interviewer.CATEGORY_TO_DIMENSION.get(category)
+        if dimension:
+            targets[dimension] = targets.get(dimension, 0) + 1
+
+    filled: list[str] = []
+    actual: dict[str, int] = {}
+    for question in questions:
+        dimension = interviewer.question_dimension(question)
+        actual[dimension] = actual.get(dimension, 0) + 1
+
+    for dimension, need in targets.items():
+        while actual.get(dimension, 0) < need:
+            donor = _donor_index(questions, actual, targets)
+            used = {question.get("id") for question in questions}
+            replacement = (
+                question_bank.pick_dimension_replacement(
+                    domain, dimension, used, parsed=parsed, user_id=user_id
+                )
+                if donor is not None
+                else None
+            )
+            if replacement is None or donor is None:
+                break
+            old_dimension = interviewer.question_dimension(questions[donor])
+            actual[old_dimension] = max(0, actual.get(old_dimension, 0) - 1)
+            replacement["focus"] = False
+            questions[donor] = replacement
+            actual[dimension] = actual.get(dimension, 0) + 1
+            filled.append(dimension)
+
+    rows = _coverage_matrix(plan_categories, questions, followup_enabled)
+    ok = all(row["covered"] for row in rows if row["key"] != "adaptability")
+    return rows, filled, ok
+
+
 def _format_distribution(questions: list[dict]) -> list[dict]:
     categories: dict[str, int] = {}
     for question in questions:
@@ -413,6 +515,7 @@ def _report_question_items(
 
 
 def _question_dict(row) -> dict:
+    keys = row.keys()
     follow_up = None
     if row["follow_up_text"]:
         follow_up = {
@@ -420,8 +523,11 @@ def _question_dict(row) -> dict:
             "dimension": row["dimension"],
             "answer": row["follow_up_answer"],
             "score": row["follow_up_score"],
+            "gap": (row["follow_up_gap"] if "follow_up_gap" in keys else "") or "",
+            "gap_label": interviewer.GAP_LABELS.get(
+                row["follow_up_gap"] if "follow_up_gap" in keys else "", ""
+            ),
         }
-    keys = row.keys()
     follow_up2 = None
     if "follow_up2_text" in keys and row["follow_up2_text"]:
         follow_up2 = {
@@ -429,6 +535,10 @@ def _question_dict(row) -> dict:
             "dimension": row["dimension"],
             "answer": row["follow_up2_answer"],
             "score": row["follow_up2_score"],
+            "gap": (row["follow_up2_gap"] if "follow_up2_gap" in keys else "") or "",
+            "gap_label": interviewer.GAP_LABELS.get(
+                row["follow_up2_gap"] if "follow_up2_gap" in keys else "", ""
+            ),
         }
     return {
         "idx": row["idx"],
@@ -624,6 +734,15 @@ def _generate_report(conn, interview, question_rows) -> None:
         interview["id"],
         questions,
     )
+    # 跨场记忆：知识点掌握度、错误模式与上次原话，供下一场出题复用。
+    agent_trace.record_memory(
+        conn,
+        interview["user_id"] if "user_id" in interview.keys() else None,
+        interview["id"],
+        interview["job_title"] or "",
+        report["extra"],
+        questions,
+    )
     conn.execute(
         "INSERT INTO reports (interview_id, total_score, dimension_scores_json, "
         "strengths_json, weaknesses_json, suggestions_json, hire_verdict, engine, "
@@ -641,6 +760,35 @@ def _generate_report(conn, interview, question_rows) -> None:
             _now(),
             dumps(report["extra"]),
         ),
+    )
+
+    # 轨迹：评分汇总与复盘教练。
+    engine_name, model_name = agent_trace.engine_meta(report.get("engine"))
+    dimension_text = "、".join(
+        f"{QUESTION_DIMENSION_LABELS.get(key, key)} {value}"
+        for key, value in (report.get("dimension_scores") or {}).items()
+    )
+    agent_trace.add(
+        conn,
+        interview["id"],
+        "评分",
+        "report_scoring",
+        f"汇总 {len(questions)} 题，总分 {report['total_score']}；{dimension_text}。",
+        engine=engine_name,
+        model=model_name,
+        tool_name="report_aggregator",
+        hits=len(questions),
+        fallback_reason="" if (engine_name or "").lower() in ("llm", "local-ft") else "规则引擎汇总",
+    )
+    agent_trace.add(
+        conn,
+        interview["id"],
+        "复盘教练",
+        "coach_report",
+        f"生成 {len(report.get('suggestions') or [])} 条建议与训练计划，覆盖 {len((report.get('extra') or {}).get('knowledge_points') or [])} 个知识点。",
+        engine="rule",
+        model="规则引擎",
+        tool_name="coach",
     )
 
 
@@ -706,6 +854,17 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
         interview=interview,
         conn=conn,
     )
+    payload["engine_model"] = agent_trace.engine_meta(payload.get("engine"))[1]
+    blueprint = loads(interview["blueprint_json"], {}) or {}
+    plan_categories = blueprint.get("plan_categories") or question_bank.plan_for(len(questions))
+    payload["coverage"] = _coverage_matrix(
+        plan_categories,
+        questions,
+        bool(_settings_of(interview).get("dynamic_followup", True)),
+    )
+    payload["coverage_ok"] = all(
+        row["covered"] for row in payload["coverage"] if row["key"] != "adaptability"
+    )
     extra = payload.get("extra") or {}
     missing_dims = [
         key for key, _name in DIMENSIONS if key not in payload["dimension_scores"]
@@ -733,6 +892,7 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
                 payload["dimension_scores"],
             )
         )
+        base_extra["error_patterns"] = _error_patterns(questions)
         payload["extra"] = base_extra
 
     extra = payload["extra"] or {}
@@ -742,6 +902,7 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
     payload["dimension_names"] = [name for _key, name in DIMENSIONS]
     payload["job_match"] = extra.get("job_match") or {}
     payload["knowledge_points"] = extra.get("knowledge_points") or []
+    payload["error_patterns"] = extra.get("error_patterns") or []
     recording_rows = conn.execute(
         "SELECT question_index, duration FROM recordings WHERE interview_id = ?",
         (interview["id"],),
@@ -755,6 +916,7 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
         str(question["idx"]): coach.build_reference(question, domain)
         for question in questions
     }
+    payload["agent_trace"] = agent_trace.list_for_interview(conn, interview["id"])
 
     # 报告模块开关：缺失字段默认全开，关闭后不输出对应模块。
     modules = {
@@ -812,14 +974,37 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
     return payload
 
 
+def _error_patterns(questions: list[dict]) -> list[dict]:
+    """按追问缺口聚合错误模式，并附一条对应作答原话。"""
+    buckets: dict[str, dict] = {}
+    for question in questions:
+        for key in ("follow_up", "follow_up2"):
+            item = question.get(key) or {}
+            gap = (item.get("gap") or "").strip()
+            if not gap:
+                continue
+            label = interviewer.GAP_LABELS.get(gap, gap)
+            entry = buckets.setdefault(
+                label, {"name": label, "gap": gap, "count": 0, "quote": ""}
+            )
+            entry["count"] += 1
+            if not entry["quote"]:
+                text = str(question.get("answer_text") or "").strip()
+                if text and text != TIMEOUT_ANSWER:
+                    entry["quote"] = re.sub(r"\s+", " ", text)[:80]
+    return sorted(buckets.values(), key=lambda item: -item["count"])
+
+
 def _report_extra(conn, interview, questions, dimension_scores) -> dict:
     resume_row = conn.execute(
         "SELECT * FROM resumes WHERE id = ?", (interview["resume_id"],)
     ).fetchone()
     parsed = (loads(resume_row["parsed_json"], {}) if resume_row else {}) or {}
-    return coach.build_extra(
+    extra = coach.build_extra(
         parsed, interview["jd_text"] or "", questions, dimension_scores
     )
+    extra["error_patterns"] = _error_patterns(questions)
+    return extra
 
 
 def _duplicate_interview_response(conn, row) -> dict:
@@ -923,14 +1108,33 @@ def create_interview(
         if not resume_row:
             return error_response("NOT_FOUND", "简历不存在", 404)
 
+        parsed_resume = loads(resume_row["parsed_json"], {}) or {}
+        settings = config["settings"]
+        # 跨场次记忆：游客不参与，避免一次性会话污染画像。
+        memory_point = None
+        memory_info = None
+        if not user.get("is_guest") and not (payload.focus_knowledge or "").strip():
+            memory_info = agent_trace.memory_snapshot(conn, user["id"])
+            memory_point = memory_info["weak_point"] if memory_info else None
+            if memory_point:
+                payload.focus_knowledge = memory_point["name"]
+
         questions, engine, domain = _plan_questions(
             resume_row, payload, config, True, user["id"]
         )
         if not questions:
             return error_response("INTERNAL_ERROR", "题目生成失败，请稍后重试", 500)
+        plan_categories = question_bank.plan_for(len(questions))
+        coverage_rows, coverage_filled, coverage_ok = _ensure_coverage(
+            questions,
+            plan_categories,
+            domain,
+            user["id"],
+            parsed_resume,
+            bool(settings.get("dynamic_followup", True)),
+        )
         focus_knowledge, focus_matched = _focus_summary(payload, questions)
 
-        settings = config["settings"]
         created_at = _now()
         blueprint = {
             "mode": config["mode"],
@@ -951,6 +1155,10 @@ def create_interview(
             "notice_confirmed": bool(payload.confirm_notice),
             "focus_knowledge": focus_knowledge,
             "focus_matched": focus_matched,
+            "plan_categories": plan_categories,
+            "coverage": coverage_rows,
+            "coverage_ok": coverage_ok,
+            "coverage_filled": coverage_filled,
             "created_at": created_at,
         }
         try:
@@ -1014,6 +1222,94 @@ def create_interview(
                     created_at if index == 1 else None,
                 ),
             )
+
+        # 智能体决策轨迹：画像、匹配、记忆、规划与工具调用。
+        skills = [str(item) for item in (parsed_resume.get("skills") or [])][:8]
+        engine_name, model_name = agent_trace.engine_meta(engine)
+        fallback_reason = (
+            "" if (engine_name or "").lower() in ("llm", "local-ft") else "未启用 LLM 或调用失败，使用规则引擎兜底"
+        )
+        agent_trace.add(
+            conn,
+            interview_id,
+            "简历画像",
+            "resume_profile",
+            f"识别技能 {len(skills)} 项：{'、'.join(skills) or '未识别'}；目标岗位「{payload.job_title or '未填写'}」。",
+            engine="rule",
+            model="规则引擎",
+            tool_name="resume_parser",
+            tool_query=payload.job_title or "",
+        )
+        pack = company_packs.get_pack(settings.get("company_pack"))
+        agent_trace.add(
+            conn,
+            interview_id,
+            "岗位匹配",
+            "job_match",
+            f"岗位方向 {domain_label(domain)}，公司包「{(pack or {}).get('name') or '无'}」，按岗位与技能标签匹配题目。",
+            engine="rule",
+            model="规则引擎",
+            tool_name="job_matcher",
+            tool_query=f"{payload.job_title} {(payload.jd_text or '')[:80]}".strip(),
+        )
+        if memory_point:
+            pattern = (memory_info or {}).get("error_pattern") or {}
+            pattern_text = (
+                f"，上次卡点「{pattern['name']}」出现 {pattern.get('count', 0)} 次"
+                if pattern.get("name")
+                else ""
+            )
+            agent_trace.add(
+                conn,
+                interview_id,
+                "记忆",
+                "weak_point_memory",
+                (
+                    f"读取跨场记忆，最薄弱知识点「{memory_point['name']}」"
+                    f"（掌握度 {memory_point.get('score')}）{pattern_text}，作为本场出题聚焦。"
+                ),
+                engine="rule",
+                model="规则引擎",
+                tool_name="user_agent_memory",
+                tool_query=memory_point["name"],
+                hits=1,
+            )
+        category_text = "、".join(
+            f"{item['label']}×{item['count']}" for item in blueprint["categories"]
+        )
+        agent_trace.add(
+            conn,
+            interview_id,
+            "面试规划",
+            "question_plan",
+            f"生成 {len(questions)} 题；类别分布：{category_text}；聚焦「{focus_knowledge or '无'}」，命中 {focus_matched} 题，覆盖 {sum(1 for row in coverage_rows if row['covered'])}/{len(coverage_rows)} 个维度。",
+            engine=engine_name,
+            model=model_name,
+            tool_name="question_bank",
+            tool_query=f"{payload.job_title} {'、'.join(skills[:5])}".strip(),
+            hits=len(questions),
+            fallback_reason=fallback_reason,
+        )
+        missing = [
+            row["label"] for row in coverage_rows
+            if not row["covered"] and row["key"] != "adaptability"
+        ]
+        agent_trace.add(
+            conn,
+            interview_id,
+            "覆盖校验",
+            "coverage_check",
+            (
+                f"考察矩阵覆盖 {sum(1 for row in coverage_rows if row['covered'])}/{len(coverage_rows)}；"
+                + (f"补题 {len(coverage_filled)} 道（{'、'.join(coverage_filled)}）。" if coverage_filled else "无需补题。")
+            ),
+            engine="rule",
+            model="规则引擎",
+            tool_name="coverage_check",
+            tool_query="、".join(row["label"] for row in coverage_rows),
+            hits=sum(1 for row in coverage_rows if row["covered"]),
+            fallback_reason=(f"未覆盖：{'、'.join(missing)}" if missing else ""),
+        )
 
     analytics_service.record_event(
         user["id"],
@@ -1286,6 +1582,7 @@ def weak_knowledge_points(
             )
             if points:
                 snapshots.append(points)
+        memory = agent_trace.memory_snapshot(conn, user["id"])
 
     buckets: dict[str, list[int]] = {}
     earliest: dict[str, int] = {}
@@ -1319,7 +1616,7 @@ def weak_knowledge_points(
             }
         )
     items.sort(key=lambda item: (item["score"], -item["count"], item["name"]))
-    return {"items": items[:limit], "total": len(items)}
+    return {"items": items[:limit], "total": len(items), "memory": memory}
 
 
 @router.get("/insights/trend")
@@ -1478,6 +1775,22 @@ def get_interview(interview_id: int, user: dict = Depends(current_user)):
     return data
 
 
+@router.get("/{interview_id}/trace")
+def get_interview_trace(interview_id: int, user: dict = Depends(current_user)):
+    """智能体决策轨迹：只对本人开放，供报告页与调试查看。"""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id FROM interviews WHERE id = ? AND user_id = ?",
+            (interview_id, user["id"]),
+        ).fetchone()
+        if not row:
+            return error_response("NOT_FOUND", "面试会话不存在", 404)
+        return {
+            "interview_id": interview_id,
+            "items": agent_trace.list_for_interview(conn, interview_id),
+        }
+
+
 @router.post("/{interview_id}/skip")
 def skip_question(interview_id: int, user: dict = Depends(current_user)):
     """跳过当前题：计 0 分并推进到下一题；全部处理完时提示可结束面试。"""
@@ -1620,8 +1933,9 @@ def retake_question(interview_id: int, user: dict = Depends(current_user)):
         conn.execute(
             "UPDATE questions SET answer_text = NULL, answer_score = NULL, "
             "feedback_json = NULL, follow_up_text = NULL, follow_up_answer = NULL, "
-            "follow_up_score = NULL, follow_up2_text = NULL, follow_up2_answer = NULL, "
-            "follow_up2_score = NULL, skipped = 0, retake_history_json = ?, "
+            "follow_up_score = NULL, follow_up_gap = '', follow_up2_text = NULL, "
+            "follow_up2_answer = NULL, follow_up2_score = NULL, follow_up2_gap = '', "
+            "skipped = 0, retake_history_json = ?, "
             "retake_count = retake_count + 1, started_at = ? WHERE id = ?",
             (dumps(history), now, target["id"]),
         )
@@ -1825,29 +2139,47 @@ def submit_answer(
                 result = interviewer.evaluate_answer(
                     follow_up_question, follow_up_answer, interview["mode"]
                 )
-            # 压力模式：第一轮追问仍偏弱时追加第二轮质疑型追问（超时不再追问）。
+            # 动态追问开启时，第一轮追问仍偏弱则追加第二轮（标准 / 压力模式均支持）。
             follow_up2 = None
             if (
                 not timed_out
                 and _settings_of(interview).get("dynamic_followup", True)
-                and interview["mode"] == "stress"
                 and result["score"] < 75
                 and not pending["follow_up2_text"]
             ):
                 follow_up2 = interviewer.build_second_follow_up(
-                    dict(pending), follow_up_answer
+                    dict(pending), follow_up_answer, interview["mode"]
                 )
             conn.execute(
                 "UPDATE questions SET follow_up_answer = ?, follow_up_score = ?, "
-                "follow_up2_text = ?, engine = ? WHERE id = ?",
+                "follow_up2_text = ?, follow_up2_gap = ?, engine = ? WHERE id = ?",
                 (
                     follow_up_answer,
                     result["score"],
                     follow_up2["text"] if follow_up2 else None,
+                    (follow_up2 or {}).get("gap") or "",
                     result["engine"],
                     pending["id"],
                 ),
             )
+            if follow_up2:
+                engine_name, model_name = agent_trace.engine_meta(result.get("engine"))
+                agent_trace.add(
+                    conn,
+                    interview_id,
+                    "二轮追问",
+                    "followup_second",
+                    (
+                        f"第 {pending['idx']} 题追问得分 {result['score']}，"
+                        f"追加第二轮追问，缺口「{follow_up2.get('gap_label') or '继续深挖'}」。"
+                    ),
+                    question_idx=int(pending["idx"]),
+                    engine=engine_name,
+                    model=model_name,
+                    tool_name="followup_policy",
+                    tool_query=(follow_up2["text"] or "")[:120],
+                    hits=1,
+                )
             return {
                 "score": result["score"],
                 "strengths": result["strengths"],
@@ -1892,6 +2224,45 @@ def submit_answer(
         if not _settings_of(interview).get("dynamic_followup", True):
             result["follow_up"] = None
 
+        engine_name, model_name = agent_trace.engine_meta(result.get("engine"))
+        dimension_label = QUESTION_DIMENSION_LABELS.get(
+            current["dimension"], "综合能力"
+        )
+        agent_trace.add(
+            conn,
+            interview_id,
+            "评分",
+            "answer_scoring",
+            f"第 {current['idx']} 题得分 {result['score']}；评分维度「{dimension_label}」。",
+            question_idx=int(current["idx"]),
+            engine=engine_name,
+            model=model_name,
+            tool_name="answer_scorer",
+            hits=1,
+            fallback_reason="规则引擎评分" if (engine_name or "").lower() not in ("llm", "local-ft") else "",
+        )
+        follow_up = result.get("follow_up")
+        agent_trace.add(
+            conn,
+            interview_id,
+            "追问策略",
+            "followup_decision",
+            (
+                f"第 {current['idx']} 题得分 {result['score']}，触发追问，"
+                f"缺口「{follow_up.get('gap_label') or '待补充'}」，"
+                f"聚焦「{dimension_label}」。"
+                if follow_up
+                else f"第 {current['idx']} 题得分 {result['score']}，未触发追问（阈值 70）。"
+            ),
+            question_idx=int(current["idx"]),
+            engine=engine_name,
+            model=model_name,
+            tool_name="answer_gap_analysis",
+            tool_query=((follow_up or {}).get("text") or "")[:120],
+            hits=1 if follow_up else 0,
+            fallback_reason=((follow_up or {}).get("reason") or ""),
+        )
+
         feedback = {
             "strengths": result["strengths"],
             "improvements": result["improvements"],
@@ -1901,12 +2272,13 @@ def submit_answer(
         )
         conn.execute(
             "UPDATE questions SET answer_text = ?, answer_score = ?, feedback_json = ?, "
-            "follow_up_text = ?, engine = ? WHERE id = ?",
+            "follow_up_text = ?, follow_up_gap = ?, engine = ? WHERE id = ?",
             (
                 answer,
                 result["score"],
                 dumps(feedback),
                 result["follow_up"]["text"] if result["follow_up"] else None,
+                (result["follow_up"] or {}).get("gap") or "",
                 result["engine"],
                 current["id"],
             ),
@@ -2126,15 +2498,17 @@ def report_status(interview_id: int, user: dict = Depends(current_user)):
         progress = report_worker.get_progress(interview_id) or {
             "progress": 0,
             "estimated_seconds": report_worker.ESTIMATED_SECONDS,
+            "stage": "排队等待生成",
         }
         return {
             "status": "generating",
             "progress": progress["progress"],
             "estimated_seconds": progress["estimated_seconds"],
+            "stage": progress.get("stage", ""),
         }
     if status == "ready":
-        return {"status": "ready", "progress": 100, "estimated_seconds": 0}
-    return {"status": status, "progress": None, "estimated_seconds": None}
+        return {"status": "ready", "progress": 100, "estimated_seconds": 0, "stage": "生成完成"}
+    return {"status": status, "progress": None, "estimated_seconds": None, "stage": ""}
 
 
 @router.get("/{interview_id}/report.pdf")

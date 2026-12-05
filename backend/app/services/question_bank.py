@@ -1261,3 +1261,57 @@ def pick_replacement(
         question["text"] = _enrich_text(question, _project_name(parsed or {}))
         return question
     return None
+
+
+# 六维覆盖目标反查题库类别：追问维度不靠题干预先覆盖，由追问链路承担。
+SCORING_CATEGORIES = {
+    "professional": ("project", "technical", "design"),
+    "logic": ("problem_solving",),
+    "expression": ("collab",),
+    "job_match": ("motivation",),
+    "professionalism": ("self_intro",),
+    "adaptability": (),
+}
+
+
+def plan_for(count: int) -> list[str]:
+    """对外暴露题量对应的类别编排，供面试蓝图与覆盖校验复用。"""
+    return list(_plan_for(max(3, min(12, int(count or 5)))))
+
+
+def pick_dimension_replacement(
+    domain: str,
+    scoring_dimension: str,
+    used_ids: set[int],
+    parsed: dict | None = None,
+    user_id: int | None = None,
+) -> dict | None:
+    """按六维目标补题：同方向优先已审核题库，取不到再回退静态题库。"""
+    categories = SCORING_CATEGORIES.get(scoring_dimension or "", ())
+    if not categories:
+        return None
+    recent = _recent_used_ids(user_id, domain)
+    pools = (
+        _bank_questions(domain),
+        [q for q in QUESTIONS if q.get("domain", "it") == domain],
+    )
+    for pool in pools:
+        candidates = [
+            question
+            for question in pool
+            if question["category"] in categories
+            and not _is_used(question["id"], used_ids)
+        ]
+        if not candidates:
+            continue
+        candidates.sort(
+            key=lambda question: (
+                0 if not _is_used(question["id"], recent or set()) else 1,
+                0 if question.get("bank_id") else 1,
+            )
+        )
+        question = dict(candidates[0])
+        question["text"] = _enrich_text(question, _project_name(parsed or {}))
+        question["focus"] = False
+        return question
+    return None

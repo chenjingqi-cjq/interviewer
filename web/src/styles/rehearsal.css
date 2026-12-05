@@ -61,50 +61,17 @@
   --radius-sm: 2px;
   --radius-md: 2px;
   --radius-lg: 2px;
+  --pill: 2px;
   --wrap: 1240px;
   --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
 
   position: relative;
   min-height: 100vh;
-  padding-left: 64px;
   overflow-x: clip;
   background: var(--cue-chalk);
   color: var(--cue-ink);
   font-family: var(--sans);
-}
-
-.candidate-v2::before {
-  content: "排练场";
-  position: fixed;
-  z-index: 30;
-  inset: 0 auto 0 0;
-  display: flex;
-  width: 64px;
-  align-items: center;
-  justify-content: center;
-  background: var(--cue-ink);
-  color: var(--cue-chalk);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  writing-mode: vertical-rl;
-  text-orientation: upright;
-  pointer-events: none;
-}
-
-.candidate-v2::after {
-  content: "";
-  position: fixed;
-  z-index: 31;
-  top: 26px;
-  left: 27px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--cue-red);
-  box-shadow: 0 0 0 5px rgba(226, 75, 54, 0.12);
-  pointer-events: none;
 }
 
 .candidate-v2 .app-header {
@@ -280,15 +247,6 @@
 }
 
 @media (max-width: 900px) {
-  .candidate-v2 {
-    padding-left: 0;
-  }
-
-  .candidate-v2::before,
-  .candidate-v2::after {
-    display: none;
-  }
-
   .candidate-v2 .header-inner {
     height: 64px;
     padding: 0 18px;

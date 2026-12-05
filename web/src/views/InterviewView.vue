@@ -22,6 +22,7 @@ import { clamp } from "@/utils/format.js";
 import { track } from "@/utils/track.js";
 import { useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
+import AigcBadge from "@/components/AigcBadge.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -50,6 +51,22 @@ const media = useInterviewMedia({
   onFaceMissing: () => {},
   elapsedSeconds: () => elapsedState.seconds,
 });
+
+// 组合式函数返回的是 ref，模板里只有 setup 顶层的 ref 会自动解包；
+// 解构出来供模板使用，避免 recognizing 永远是 truthy 的 ref 对象。
+const {
+  recognizing,
+  voiceHint,
+  liveCaption,
+  liveCaptionOn,
+  liveFinal,
+  liveInterim,
+  corrections,
+  cameraOn,
+  recordOn,
+  recordingUrl,
+  cameraHint,
+} = media;
 
 const phase = ref("loading"); // loading | notfound | expired | ready
 const data = ref(null);
@@ -206,16 +223,18 @@ const engineMode = computed(() => {
   if (!engine) return "";
   return engine === "llm" ? "online" : "demo";
 });
+// 语音作答：面试设置里选了「语音问答」，且浏览器支持实时识别、已授权音视频采集时才可用。
+const voiceSelected = computed(() => settings.value.speech_input === true);
+const speechInputSupported = computed(() => Boolean(media.recognitionSupported));
+const textFallback = computed(
+  () => !voiceSelected.value || !speechInputSupported.value || !media.consent().media,
+);
 const modeLabel = computed(() => {
   if (engineMode.value === "demo") return "演示模式 · 离线可用";
   if (engineMode.value === "online") return "在线模式";
-  return "文字作答模式";
+  return voiceSelected.value ? "语音作答模式" : "文字作答模式";
 });
 const modeChipClass = computed(() => `mode-chip mode-chip-${engineMode.value || "text"}`);
-// 语音播报与语音作答都不可用时隐藏语音按钮；摄像头不可用或开启失败时同样按文字作答提示。
-const speechInputSupported = computed(() => Boolean(media.speechSupported));
-const cameraUnavailable = computed(() => !media.cameraSupported || cameraFailed.value);
-const textFallback = computed(() => isQuick.value || !speechInputSupported.value || cameraUnavailable.value);
 const prepSeconds = computed(() => {
   const t = (data.value && data.value.timing) || {};
   return Number(t.prep_seconds ?? (data.value && data.value.prep_seconds) ?? 30) || 30;
@@ -237,6 +256,7 @@ const configChips = computed(() =>
     settings.value.dynamic_followup === false ? "固定题目" : "动态追问",
     strictTiming.value ? "严格计时" : "宽松计时",
     settings.value.video_recording ? "视频录制" : "",
+    voiceSelected.value ? "语音问答" : "",
     DIFFICULTY_LABELS[data.value && data.value.difficulty] || "",
   ].filter(Boolean),
 );
@@ -294,17 +314,30 @@ function nameOf(names, key, fallback) {
 
 /* ---------------- 展示辅助（只读派生，不改业务状态） ---------------- */
 const roomStatus = computed(() => {
-  if (media.recognizing.value) return "正在听你说";
-  if (media.recordOn.value) return "正在录音…";
+  if (recognizing.value) return "正在听你说";
+  if (recordOn.value) return "正在录音…";
   if (engineMode.value === "demo") return "演示模式";
   if (engineMode.value === "online") return "在线模式";
-  return "文字作答模式";
+  return voiceSelected.value ? "语音作答模式" : "文字作答模式";
 });
-const roomLive = computed(() => Boolean(media.recognizing.value || media.recordOn.value));
+const roomLive = computed(() => Boolean(recognizing.value || recordOn.value));
 const headTimerText = computed(() => (pending.value ? followUpTimerText.value : questionTimerText.value));
 function canUseVoiceInput() {
-  return Boolean(speechInputSupported.value && media.recognitionSupported && media.consent().media && !isQuick.value);
+  return Boolean(voiceSelected.value && speechInputSupported.value && media.consent().media);
 }
+// 作答方式标签：语音未授权或浏览器不支持时如实提示。
+const answerModeLabel = computed(() => {
+  if (!voiceSelected.value) return "文字作答";
+  if (!speechInputSupported.value) return "浏览器不支持语音";
+  if (!media.consent().media) return "语音待授权";
+  return recognizing.value ? "语音作答中" : "语音作答";
+});
+// 实时转写与纠错提示（语音作答时展示）。
+const liveTranscriptText = computed(() => String(liveFinal.value || ""));
+const liveInterimText = computed(() => String(liveInterim.value || ""));
+const transcriptCorrections = computed(() =>
+  Array.isArray(corrections.value) ? corrections.value : [],
+);
 const progressRows = computed(() =>
   questions.value.map((question) => {
     const isCurrent = Boolean(currentQuestion.value && question.idx === currentQuestion.value.idx);
@@ -457,6 +490,8 @@ function applyInterview(interview, scrollToCurrent) {
       voice: settings.value.voice || "female_warm",
       rate: Number(settings.value.rate) || 1,
       pitch: VOICE_PITCH[settings.value.voice || "female_warm"] || 1,
+      // 语音作答模式下默认自动播报题目；文字作答保持静默，可在面试工具里手动开启。
+      speechOn: voiceSelected.value,
     });
     media.setRecordOn(Boolean(settings.value.video_recording));
   }
@@ -522,7 +557,7 @@ onMounted(() => {
 });
 onUnmounted(cleanup);
 
-// 极速体验为纯文字作答：题目出现后自动聚焦回答框，减少操作步骤。
+// 极速体验：题目出现后自动聚焦回答框，减少操作步骤（语音作答时也可直接点麦克风）。
 watch(
   () => (isQuick.value && !pending.value && currentQuestion.value ? currentQuestion.value.idx : null),
   (idx) => {
@@ -728,6 +763,7 @@ async function onSubmitAnswer() {
   startWait("正在提交回答…");
   try {
     await submitAnswer(id.value, { answer });
+    media.resetTranscript();
     clearDraft("q", currentQuestion.value.idx);
     if (media.consent().media) {
       media.persistRecording(id.value, currentQuestion.value.idx, answer);
@@ -760,6 +796,7 @@ async function onSkip() {
   startWait("正在跳过本题并进入下一题…");
   try {
     const result = await skipInterview(id.value);
+    media.resetTranscript();
     clearDraft("q", currentQuestion.value.idx);
     if (media.consent().media) {
       media.persistRecording(id.value, currentQuestion.value.idx, answerText.value.trim());
@@ -863,6 +900,7 @@ async function onSubmitFollowUp() {
         ? { answer: "", follow_up2_answer: answer }
         : { answer: "", follow_up_answer: answer };
     await submitAnswer(id.value, payload);
+    media.resetTranscript();
     clearDraft("fu", pending.value.idx);
     const fresh = await getInterview(id.value);
     stopWait();
@@ -885,6 +923,7 @@ function onResetAnswer() {
   if (paused.value) return;
   stopSpeechForTransition();
   answerText.value = "";
+  media.resetTranscript();
   if (currentQuestion.value) clearDraft("q", currentQuestion.value.idx);
   answerDraftRestored.value = false;
   timeoutHintVisible.value = false;
@@ -899,14 +938,14 @@ function onResetAnswer() {
 /* ---------------- 媒体工具 ---------------- */
 const videoEl = ref(null);
 async function toggleCamera() {
-  if (media.cameraOn.value) {
+  if (cameraOn.value) {
     media.turnCameraOff("摄像头已关闭。");
     return;
   }
   if (!videoEl.value) return;
   await media.startCamera(videoEl.value);
   // 权限拒绝、设备缺失等导致开启失败时，降级为文字作答，不影响面试流程。
-  cameraFailed.value = !media.cameraOn.value;
+  cameraFailed.value = !cameraOn.value;
   if (settings.value.video_recording) {
     media.setRecordOn(true);
   }
@@ -935,9 +974,9 @@ function startSpeechInput() {
   if (el) media.bindRecognition(el);
 }
 function stopSpeechForTransition() {
-  const wasRecognizing = media.recognizing.value;
+  const wasRecognizing = recognizing.value;
   media.stopRecognition();
-  if (wasRecognizing) media.voiceHint.value = "语音作答已停止。";
+  if (wasRecognizing) voiceHint.value = "语音作答已停止。";
 }
 function stopSpeechInput() {
   stopSpeechForTransition();
@@ -960,11 +999,11 @@ function handleGlobalKeydown(event) {
   if (event.repeat) return;
   if (event.key !== " " && event.code !== "Space") return;
   if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-  if (!canUseVoiceInput()) return; // 含 speechInputSupported / 极速文字模式判断
+  if (!canUseVoiceInput()) return; // 含语音问答设置、识别能力与音视频授权判断
   if (actionInFlight.value || paused.value) return; // 提交中或暂停弹窗打开时不录音
   if (isTypingTarget(event.target)) return;
   event.preventDefault();
-  if (media.recognizing.value) stopSpeechInput();
+  if (recognizing.value) stopSpeechInput();
   else startSpeechInput();
 }
 const subtitleText = computed(() => (ui.display.subtitles && speechTarget.value ? speechTarget.value.text : ""));
@@ -1079,7 +1118,7 @@ function difficultyClass(difficulty) {
           <span class="head-rule" aria-hidden="true"></span>
           <h1 class="head-title" :title="jobTitle">{{ jobTitle }}<span class="head-sep"> · </span><span class="head-live">模拟中</span></h1>
           <span v-if="isStress" class="head-tag">压力面试</span>
-          <span v-if="isQuick" class="mode-chip mode-chip-text head-quick">极速体验 · 文字作答</span>
+          <span v-if="isQuick" class="mode-chip mode-chip-text head-quick">极速体验 · {{ voiceSelected ? "语音作答" : "文字作答" }}</span>
         </div>
         <div class="head-right">
           <span class="head-meta head-progress">第 {{ currentQuestion ? currentQuestion.idx : total }} / {{ total }} 题</span>
@@ -1124,13 +1163,20 @@ function difficultyClass(difficulty) {
               <div class="q-meta">
                 <span class="q-idx">第 {{ pendingQuestion.idx }} 题</span>
                 <span class="q-followup">追问 {{ pending.round }} / 2</span>
+                <AigcBadge title="追问由 AI 或规则引擎根据上一题作答生成。" />
                 <span class="q-job">{{ jobTitle }}</span>
               </div>
               <h2 class="q-text">{{ pendingFollowUp.text }}</h2>
               <div class="q-tags">
                 <span class="q-chip">{{ nameOf(QUESTION_DIMENSION_NAMES, pendingFollowUp.dimension, "综合能力") }}</span>
                 <span class="q-chip">{{ pending.round === 2 ? "第二轮追问" : "第一轮追问" }}</span>
+                <span v-if="pendingFollowUp.gap_label" class="q-chip q-chip-gap">
+                  缺口：{{ pendingFollowUp.gap_label }}
+                </span>
               </div>
+              <p class="q-followup-reason">
+                追问依据：上一题得分 {{ pendingQuestion.answer_score ?? "—" }}，低于追问阈值（70），聚焦「{{ nameOf(QUESTION_DIMENSION_NAMES, pendingFollowUp.dimension, "综合能力") }}」<template v-if="pendingFollowUp.reason">；{{ pendingFollowUp.reason }}</template>。
+              </p>
             </section>
 
             <section v-else-if="currentQuestion && !pending" class="question-card" id="current-question">
@@ -1167,6 +1213,12 @@ function difficultyClass(difficulty) {
               </article>
             </div>
 
+            <!-- P0：记录区空态占位，避免题目与回答框之间出现大块留白 -->
+            <div v-else class="record-empty" aria-live="polite">
+              <span class="record-empty-title">记录区</span>
+              <p>回答后，这里会逐条记下你和 AI 的对话，可以随时回看。</p>
+            </div>
+
             <div v-if="latestAnsweredQuestion && retakeInfoFor(latestAnsweredQuestion)" class="retake-strip">
               <span class="retake-text">上一题已提交 · 已完成 {{ answeredCount }} / {{ total }} 题</span>
               <button type="button" class="mini-btn" :disabled="actionInFlight || retakeInfoFor(latestAnsweredQuestion).remaining <= 0" @click="onRetake">
@@ -1191,19 +1243,39 @@ function difficultyClass(difficulty) {
               <span v-if="timeoutHintVisible" class="compose-note">作答时间已到，仍可继续作答，完成后请手动提交</span>
             </div>
             <textarea id="answer-input" v-model="answerText" rows="2" :disabled="paused" placeholder="请结合具体经历展开回答，建议覆盖背景、方案与结果" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitAnswer)"></textarea>
-            <div v-if="media.voiceHint" class="compose-hint" role="status">{{ media.voiceHint }}</div>
-            <div v-if="media.liveCaption" class="compose-caption" aria-live="polite">{{ media.liveCaption }}</div>
+            <div v-if="canUseVoiceInput()" class="live-transcript">
+              <div class="lt-head">
+                <span class="lt-title">实时转写</span>
+                <span class="lt-state" :class="{ on: recognizing }">{{ recognizing ? "正在听你说…" : "已暂停" }}</span>
+                <span class="lt-count">{{ liveTranscriptText.length }} 字</span>
+              </div>
+              <p v-if="liveCaptionOn && liveInterimText" class="lt-interim">{{ liveInterimText }}<span class="lt-caret" aria-hidden="true"></span></p>
+              <p v-else-if="!recognizing" class="lt-idle">点麦克风开始说话，转写会实时出现在这里；也可以直接键盘输入。</p>
+              <div v-if="transcriptCorrections.length" class="lt-fixes">
+                <span class="lt-fixes-label">纠错提示</span>
+                <button
+                  v-for="(item, index) in transcriptCorrections"
+                  :key="`${item.kind}-${index}`"
+                  type="button"
+                  class="lt-fix"
+                  :class="{ 'is-warn': item.kind === 'warn' }"
+                  :disabled="!item.to"
+                  @click="item.to && media.applyCorrection(item)"
+                >{{ item.message }}</button>
+              </div>
+            </div>
+            <div v-if="voiceHint" class="compose-hint" role="status">{{ voiceHint }}</div>
             <div class="compose-foot">
               <button
                 v-if="canUseVoiceInput()"
                 type="button"
                 class="tool-btn"
-                :class="{ recording: media.recognizing }"
+                :class="{ recording: recognizing }"
                 :disabled="actionInFlight || paused"
                 aria-label="语音作答"
-                @click="media.recognizing ? stopSpeechInput() : startSpeechInput()"
+                @click="recognizing ? stopSpeechInput() : startSpeechInput()"
               >
-                <svg v-if="!media.recognizing" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <svg v-if="!recognizing" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="9" y="3" width="6" height="11" rx="3" />
                   <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
                   <path d="M12 17.5V21" />
@@ -1212,7 +1284,7 @@ function difficultyClass(difficulty) {
                   <rect x="7" y="7" width="10" height="10" rx="2" />
                 </svg>
               </button>
-              <span class="mode-btn">文字作答</span>
+              <span class="mode-btn">{{ answerModeLabel }}</span>
               <span class="compose-spacer"></span>
               <button type="button" class="mini-btn" :disabled="actionInFlight || paused" @click="onResetAnswer">重置作答</button>
               <button type="button" class="mini-btn" :disabled="actionInFlight || paused" @click="onSkip">跳过此题</button>
@@ -1228,19 +1300,39 @@ function difficultyClass(difficulty) {
               <span v-if="followUpDraftRestored" class="compose-note">已恢复上次未提交的内容</span>
             </div>
             <textarea :id="`follow-up-input-${pendingQuestion.idx}`" v-model="followUpText" rows="2" :disabled="paused" :placeholder="`请补充${pending.round === 2 ? '追问 2' : '追问'}的回答（至少 20 字）`" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitFollowUp)"></textarea>
-            <div v-if="media.voiceHint" class="compose-hint" role="status">{{ media.voiceHint }}</div>
-            <div v-if="media.liveCaption" class="compose-caption" aria-live="polite">{{ media.liveCaption }}</div>
+            <div v-if="canUseVoiceInput()" class="live-transcript">
+              <div class="lt-head">
+                <span class="lt-title">实时转写</span>
+                <span class="lt-state" :class="{ on: recognizing }">{{ recognizing ? "正在听你说…" : "已暂停" }}</span>
+                <span class="lt-count">{{ liveTranscriptText.length }} 字</span>
+              </div>
+              <p v-if="liveCaptionOn && liveInterimText" class="lt-interim">{{ liveInterimText }}<span class="lt-caret" aria-hidden="true"></span></p>
+              <p v-else-if="!recognizing" class="lt-idle">点麦克风开始说话，转写会实时出现在这里；也可以直接键盘输入。</p>
+              <div v-if="transcriptCorrections.length" class="lt-fixes">
+                <span class="lt-fixes-label">纠错提示</span>
+                <button
+                  v-for="(item, index) in transcriptCorrections"
+                  :key="`${item.kind}-${index}`"
+                  type="button"
+                  class="lt-fix"
+                  :class="{ 'is-warn': item.kind === 'warn' }"
+                  :disabled="!item.to"
+                  @click="item.to && media.applyCorrection(item)"
+                >{{ item.message }}</button>
+              </div>
+            </div>
+            <div v-if="voiceHint" class="compose-hint" role="status">{{ voiceHint }}</div>
             <div class="compose-foot">
               <button
                 v-if="canUseVoiceInput()"
                 type="button"
                 class="tool-btn"
-                :class="{ recording: media.recognizing }"
+                :class="{ recording: recognizing }"
                 :disabled="actionInFlight || paused"
                 aria-label="语音作答"
-                @click="media.recognizing ? stopSpeechInput() : startSpeechInput()"
+                @click="recognizing ? stopSpeechInput() : startSpeechInput()"
               >
-                <svg v-if="!media.recognizing" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <svg v-if="!recognizing" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="9" y="3" width="6" height="11" rx="3" />
                   <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
                   <path d="M12 17.5V21" />
@@ -1249,7 +1341,7 @@ function difficultyClass(difficulty) {
                   <rect x="7" y="7" width="10" height="10" rx="2" />
                 </svg>
               </button>
-              <span class="mode-btn">文字作答</span>
+              <span class="mode-btn">{{ answerModeLabel }}</span>
               <span class="compose-spacer"></span>
               <button type="button" class="send-btn" :disabled="actionInFlight || paused" @click="onSubmitFollowUp">提交{{ pending.round === 2 ? "追问 2" : "追问" }}回答</button>
             </div>
@@ -1296,7 +1388,7 @@ function difficultyClass(difficulty) {
             </div>
           </section>
 
-          <details v-if="!isQuick" id="media-tools" class="side-card side-details">
+          <details v-if="!isQuick || voiceSelected" id="media-tools" class="side-card side-details">
             <summary class="side-summary">
               <span class="side-title">面试工具</span>
               <svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1331,34 +1423,34 @@ function difficultyClass(difficulty) {
                 <span class="media-hint">字幕会在页面底部同步显示当前题目与追问，设置会自动保存。</span>
               </div>
               <div class="media-row">
-                <template v-if="speechInputSupported && media.recognitionSupported && media.consent().media && !isQuick">
+                <template v-if="canUseVoiceInput()">
                   <label class="media-toggle">
-                    <input type="checkbox" :checked="media.liveCaptionOn" @change="media.setLiveCaptionOn($event.target.checked)">
-                    实时字幕
+                    <input type="checkbox" :checked="liveCaptionOn" @change="media.setLiveCaptionOn($event.target.checked)">
+                    实时转写
                   </label>
-                  <button type="button" class="btn btn-ghost btn-small" @click="media.recognizing ? stopSpeechInput() : startSpeechInput()">
-                    {{ media.recognizing ? "停止语音作答" : "开始语音作答" }}
+                  <button type="button" class="btn btn-ghost btn-small" @click="recognizing ? stopSpeechInput() : startSpeechInput()">
+                    {{ recognizing ? "停止语音作答" : "开始语音作答" }}
                   </button>
-                  <span class="media-hint">{{ media.recognizing ? "正在聆听，识别中的内容会显示在实时字幕区。" : "语音作答结果会自动填入当前回答框，识别中的内容显示在实时字幕区。" }}</span>
+                  <span class="media-hint">{{ recognizing ? "正在聆听，识别中的内容会显示在实时转写区。" : "语音作答结果会自动填入当前回答框，识别中的内容显示在实时转写区。" }}</span>
                 </template>
-                <span v-else-if="!speechInputSupported" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
-                <span v-else-if="media.consent().media" class="media-hint">当前浏览器不支持语音作答（可尝试 Chrome / Edge），请直接键盘输入。</span>
+                <span v-else-if="!voiceSelected" class="media-hint">本场选择文字作答；如需语音，可在面试设置中开启「语音问答」。</span>
+                <span v-else-if="!speechInputSupported" class="media-hint">当前浏览器不支持语音作答（可尝试 Chrome / Edge），请直接键盘输入。</span>
                 <span v-else class="media-hint">已关闭音视频采集，语音作答不可用，请直接键盘输入。</span>
               </div>
               <div class="media-row">
                 <template v-if="media.cameraSupported && media.consent().media">
-                  <button type="button" class="btn btn-ghost btn-small" @click="toggleCamera">{{ media.cameraOn ? "关闭摄像头" : "开启摄像头" }}</button>
-                  <span v-if="media.recordOn" class="badge badge-ongoing">录制中</span>
-                  <a v-if="media.recordingUrl" class="btn btn-ghost btn-small" download="interview-recording.webm" :href="media.recordingUrl">下载录像</a>
-                  <video ref="videoEl" class="camera-preview" :class="{ hidden: !media.cameraOn }" autoplay playsinline muted></video>
+                  <button type="button" class="btn btn-ghost btn-small" @click="toggleCamera">{{ cameraOn ? "关闭摄像头" : "开启摄像头" }}</button>
+                  <span v-if="recordOn" class="badge badge-ongoing">录制中</span>
+                  <a v-if="recordingUrl" class="btn btn-ghost btn-small" download="interview-recording.webm" :href="recordingUrl">下载录像</a>
+                  <video ref="videoEl" class="camera-preview" :class="{ hidden: !cameraOn }" autoplay playsinline muted></video>
                   <span v-if="cameraFailed" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
-                  <span v-else class="media-hint">{{ media.cameraOn ? media.cameraHint : (settings.video_recording ? '已开启视频录制：开启摄像头后会录制，结束后上传服务器保存并按留存策略到期清理，同时在浏览器留存一份副本。' : '开启后仅本地预览，用于练习仪态，不上传、不录制。') }}</span>
+                  <span v-else class="media-hint">{{ cameraOn ? cameraHint : (settings.video_recording ? '已开启视频录制：开启摄像头后会录制，结束后上传服务器保存并按留存策略到期清理，同时在浏览器留存一份副本。' : '开启后仅本地预览，用于练习仪态，不上传、不录制。') }}</span>
                 </template>
                 <span v-else-if="media.consent().media" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
                 <span v-else class="media-hint">已关闭音视频采集，当前为纯文本作答模式。</span>
               </div>
-              <div v-if="media.voiceHint" class="media-hint" role="status">{{ media.voiceHint }}</div>
-              <div v-if="media.liveCaption" class="live-caption" aria-live="polite">{{ media.liveCaption }}</div>
+              <div v-if="voiceHint" class="media-hint" role="status">{{ voiceHint }}</div>
+              <div v-if="liveCaption" class="live-caption" aria-live="polite">{{ liveCaption }}</div>
             </div>
           </details>
 
@@ -1416,7 +1508,7 @@ function difficultyClass(difficulty) {
 }
 
 .page :focus-visible {
-  outline: 2px solid var(--lime);
+  outline: 2px solid var(--cue-jade);
   outline-offset: 2px;
 }
 
@@ -1704,7 +1796,7 @@ function difficultyClass(difficulty) {
   pointer-events: none;
   background: radial-gradient(
     circle,
-    rgba(216, 242, 107, 0.42) 0%,
+    rgba(30, 107, 87, 0.42) 0%,
     rgba(91, 211, 174, 0.18) 42%,
     transparent 70%
   );
@@ -1717,7 +1809,7 @@ function difficultyClass(difficulty) {
 .sphere-orbit {
   position: absolute;
   inset: -5px;
-  border: 1px solid rgba(216, 242, 107, 0.26);
+  border: 1px solid rgba(30, 107, 87, 0.26);
   border-radius: 50%;
   pointer-events: none;
   transform-style: preserve-3d;
@@ -1734,8 +1826,8 @@ function difficultyClass(difficulty) {
   height: 5px;
   margin-top: -2.5px;
   border-radius: 50%;
-  background: #d8f26b;
-  box-shadow: 0 0 8px rgba(216, 242, 107, 0.9);
+  background: #1e6b57;
+  box-shadow: 0 0 8px rgba(30, 107, 87, 0.9);
 }
 
 .sphere-orbit-a {
@@ -1752,7 +1844,7 @@ function difficultyClass(difficulty) {
   content: "";
   position: absolute;
   inset: -6px;
-  border: 1px solid rgba(216, 242, 107, 0.45);
+  border: 1px solid rgba(30, 107, 87, 0.45);
   border-radius: 50%;
   pointer-events: none;
   animation: sphere-pulse 3.4s ease-out infinite;
@@ -1767,8 +1859,8 @@ function difficultyClass(difficulty) {
   box-shadow:
     inset -6px -9px 16px rgba(4, 20, 16, 0.55),
     inset 6px 6px 12px rgba(233, 255, 194, 0.12),
-    0 0 0 1px rgba(216, 242, 107, 0.5),
-    0 0 24px rgba(216, 242, 107, 0.14),
+    0 0 0 1px rgba(30, 107, 87, 0.5),
+    0 0 24px rgba(30, 107, 87, 0.14),
     0 0 10px rgba(233, 255, 194, 0.18);
   animation:
     sphere-float-wobble 5.6s ease-in-out infinite,
@@ -1785,7 +1877,7 @@ function difficultyClass(difficulty) {
   background:
     radial-gradient(circle at 28% 32%, rgba(233, 255, 194, 0.64) 0%, transparent 42%),
     radial-gradient(circle at 72% 64%, rgba(91, 211, 174, 0.52) 0%, transparent 46%),
-    radial-gradient(circle at 52% 84%, rgba(216, 242, 107, 0.38) 0%, transparent 44%),
+    radial-gradient(circle at 52% 84%, rgba(30, 107, 87, 0.38) 0%, transparent 44%),
     radial-gradient(circle at 52% 46%, rgba(18, 76, 62, 0.35) 0%, transparent 58%);
   filter: blur(2.5px);
   mix-blend-mode: screen;
@@ -1826,7 +1918,7 @@ function difficultyClass(difficulty) {
   background: conic-gradient(
     from 0deg,
     transparent 0deg 38%,
-    rgba(216, 242, 107, 0.17) 46%,
+    rgba(30, 107, 87, 0.17) 46%,
     transparent 54% 100%
   );
   mix-blend-mode: screen;
@@ -1842,10 +1934,10 @@ function difficultyClass(difficulty) {
   background: conic-gradient(
     from 0deg,
     rgba(233, 255, 194, 0) 0deg,
-    rgba(216, 242, 107, 0.16) 55deg,
+    rgba(30, 107, 87, 0.16) 55deg,
     rgba(159, 215, 181, 0.06) 115deg,
     rgba(10, 35, 28, 0.3) 175deg,
-    rgba(216, 242, 107, 0.12) 240deg,
+    rgba(30, 107, 87, 0.12) 240deg,
     rgba(233, 255, 194, 0) 305deg
   );
   mix-blend-mode: soft-light;
@@ -1881,7 +1973,7 @@ function difficultyClass(difficulty) {
   width: 46%;
   height: 46%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(216, 242, 107, 0.28) 0%, rgba(216, 242, 107, 0) 70%);
+  background: radial-gradient(circle, rgba(30, 107, 87, 0.28) 0%, rgba(30, 107, 87, 0) 70%);
   animation: sphere-core 3.8s ease-in-out infinite;
 }
 
@@ -2092,8 +2184,8 @@ function difficultyClass(difficulty) {
 }
 
 .interviewer-status.live .status-dot {
-  background: var(--lime);
-  box-shadow: 0 0 0 4px rgba(216, 242, 107, 0.12);
+  background: var(--cue-jade);
+  box-shadow: 0 0 0 4px rgba(30, 107, 87, 0.12);
   animation: dot-pulse 1.6s ease-in-out infinite;
 }
 
@@ -2159,9 +2251,9 @@ function difficultyClass(difficulty) {
 
 .q-followup {
   padding: 2px 8px;
-  border: 1px solid rgba(216, 242, 107, 0.42);
+  border: 1px solid rgba(30, 107, 87, 0.42);
   border-radius: 999px;
-  color: var(--lime);
+  color: var(--cue-jade);
   font-size: 10px;
   letter-spacing: 0.06em;
 }
@@ -2245,9 +2337,9 @@ function difficultyClass(difficulty) {
 }
 
 .msg-ai .msg-avatar {
-  border-color: rgba(216, 242, 107, 0.28);
-  background: rgba(216, 242, 107, 0.12);
-  color: var(--lime);
+  border-color: rgba(30, 107, 87, 0.28);
+  background: rgba(30, 107, 87, 0.12);
+  color: var(--cue-jade);
 }
 
 .msg-user .msg-avatar {
@@ -2310,7 +2402,7 @@ function difficultyClass(difficulty) {
 }
 
 .compose:focus-within {
-  border-color: rgba(216, 242, 107, 0.32);
+  border-color: rgba(30, 107, 87, 0.32);
 }
 
 .compose textarea,
@@ -2614,7 +2706,7 @@ function difficultyClass(difficulty) {
 .prog-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--lime);
+  background: var(--cue-jade);
   transition: width 0.4s ease;
 }
 
@@ -2766,7 +2858,7 @@ function difficultyClass(difficulty) {
 }
 
 .media-toggle input[type="checkbox"] {
-  accent-color: var(--lime);
+  accent-color: var(--cue-jade);
 }
 
 .tools-body select {
@@ -3119,7 +3211,7 @@ function difficultyClass(difficulty) {
   --rm-text-faint: var(--room-faint);
   --rm-accent: var(--signal);
   --rm-accent-soft: color-mix(in srgb, var(--signal) 45%, transparent);
-  --rm-node-done: var(--lime);
+  --rm-node-done: var(--cue-jade);
   --rm-radius: 3px;
   --rm-radius-lg: 4px;
 }
@@ -3345,6 +3437,20 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   font-size: 9.5px;
   font-weight: 400;
   letter-spacing: 0.14em;
+}
+
+.q-followup-reason {
+  margin: 12px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--cue-jade, #1e6b57);
+  color: var(--rm-text-muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.q-tags .q-chip.q-chip-gap {
+  border-color: rgba(179, 120, 42, 0.42);
+  color: #9a6520;
 }
 
 .q-tags .q-chip.difficulty,
@@ -3851,79 +3957,37 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   font-size: 22px;
 }
 
-/* ---- 7. 白玉球：降级为环境装饰（材质不重画） ---- */
+/* ---- 7. 白玉球：小尺寸保留动效（呼吸 / 环绕 / 脉冲） ---- */
 .interviewer {
   gap: 12px;
   padding: 12px 0 0;
   border-top: 1px solid var(--rm-hair);
 }
 
+/* 保留 38px 小尺寸，恢复呼吸光晕 / 环绕轨道 / 脉冲环 / 内部流动动效 */
 .sphere-wrap {
   width: 38px;
   height: 38px;
-  perspective: none;
-  opacity: 0.62;
+  perspective: 180px;
+  opacity: 1;
 }
 
-/* 去外层柔光、去环绕轨道、去脉冲环 */
 .sphere-wrap::before {
-  display: none;
+  inset: -9px;
+  filter: blur(7px);
+  opacity: 0.72;
 }
 
 .sphere-wrap::after {
-  display: none;
+  inset: -4px;
 }
 
 .sphere-orbit {
-  display: none;
+  inset: -3px;
 }
 
-.sphere {
-  box-shadow:
-    inset -4px -5px 9px rgba(4, 20, 16, 0.4),
-    inset 4px 4px 7px rgba(233, 255, 194, 0.12),
-    0 0 0 1px var(--rm-hair-strong);
-  animation: none;
-  will-change: auto;
-}
-
-/* 去扫光与内部旋带动画，弱化冷青流质 */
-.sphere::after {
-  display: none;
-}
-
-.sphere::before {
-  animation: none;
-  opacity: 0.5;
-}
-
-.sphere-fluid {
-  background:
-    radial-gradient(circle at 28% 32%, rgba(233, 255, 194, 0.5) 0%, transparent 44%),
-    radial-gradient(circle at 72% 64%, color-mix(in srgb, var(--jade) 42%, transparent) 0%, transparent 48%),
-    radial-gradient(circle at 52% 46%, rgba(18, 76, 62, 0.24) 0%, transparent 58%);
-  mix-blend-mode: normal;
-  opacity: 0.45;
-  animation: none;
-}
-
-.sphere-grid {
-  opacity: 0.22;
-  animation: none;
-}
-
-.sphere-sheen {
-  animation: none;
-}
-
-.sphere-sheen::before {
-  opacity: 0.3;
-  animation: none;
-}
-
-.sphere-sheen::after {
-  opacity: 0.22;
-  animation: none;
+.sphere-orbit-b {
+  inset: -6px;
 }
 
 .interviewer-name {
@@ -4155,6 +4219,8 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   max-width: 1320px;
   margin: 0 auto;
   padding: 0 0 28px;
+  /* 页面左边缘不裁剪：球体外侧的光晕与轨道会伸出内容区，overflow:hidden 会把左侧切掉一截 */
+  overflow: visible;
 }
 
 .interview-page .room-head {
@@ -4267,13 +4333,96 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   flex: none;
 }
 
-.interview-page .sphere-orbit {
-  display: none;
-}
-
 .interview-page .sphere {
   width: 38px;
   height: 38px;
+  /* 小尺寸下不再做软体形变：56px 的 border-radius 摆动放到 38px 会让球显得被削掉一块 */
+  animation: sphere-float-wobble 5.6s ease-in-out infinite;
+  /* 3D 球体：主光、暗部、底部环境反光都用渐变叠加，避免 inset 阴影在小球上出现接缝 */
+  background:
+    radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0) 30%),
+    radial-gradient(circle at 70% 84%, rgba(2, 14, 10, 0.55) 0%, rgba(2, 14, 10, 0) 62%),
+    radial-gradient(circle at 30% 80%, rgba(120, 240, 190, 0.2) 0%, rgba(120, 240, 190, 0) 46%),
+    radial-gradient(circle at 34% 30%, #d9ffd9 0%, #a5e2bf 16%, #57a68b 38%, #25604f 62%, #0e332a 84%, #071c16 100%);
+  box-shadow:
+    0 0 0 1px rgba(30, 107, 87, 0.45),
+    0 3px 8px rgba(6, 30, 24, 0.22),
+    0 0 16px rgba(30, 107, 87, 0.16);
+}
+
+/* 38px 小球：去掉会在球面形成硬直线条带的经纬线与锥形扫光 */
+.interview-page .sphere-grid,
+.interview-page .sphere::after {
+  display: none;
+}
+
+/* 固定高光：塑造球体的受光面，让球看起来是立体的而不是平面圆点 */
+.interview-page .sphere::before {
+  content: "";
+  position: absolute;
+  inset: auto;
+  left: 18%;
+  top: 10%;
+  width: 40%;
+  height: 30%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(233, 255, 194, 0.5) 44%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  filter: blur(1px);
+  mix-blend-mode: screen;
+  animation: none;
+}
+
+.interview-page .sphere-fluid {
+  opacity: 0.85;
+}
+
+/* 受光面会随浮动轻微移动，增加球体的立体感 */
+.interview-page .sphere-sheen {
+  background: radial-gradient(
+    circle at 34% 30%,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0) 48%
+  );
+  mix-blend-mode: screen;
+}
+
+/* 轨道上的小行星点按小球比例缩小，避免看起来像球体边缘多出一个缺口 */
+.interview-page .sphere-orbit::after {
+  left: -1.5px;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  box-shadow: 0 0 5px rgba(30, 107, 87, 0.8);
+}
+
+/* 高光点按小球比例缩小，轨道半径同步收窄，避免转到边缘时被裁成缺口 */
+.interview-page .sphere-sheen::before {
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  animation: sphere-highlight-sm 6.2s linear infinite;
+}
+
+@keyframes sphere-highlight-sm {
+  from {
+    transform: rotate(0deg) translateX(11px) scale(0.85);
+    opacity: 0.8;
+  }
+
+  50% {
+    opacity: 1;
+  }
+
+  to {
+    transform: rotate(360deg) translateX(11px) scale(0.85);
+    opacity: 0.8;
+  }
 }
 
 .interview-page .interviewer-name {
@@ -4381,8 +4530,35 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
 }
 
 .interview-page .thread {
-  margin-top: 27px;
+  margin-top: 24px;
   border-top: 1px solid var(--cue-line);
+}
+
+/* P0：记录区占满剩余高度会形成峡谷，改为跟随内容；空态给一行说明 */
+.interview-page .conversation {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.interview-page .record-empty {
+  margin-top: 24px;
+  padding: 16px 0 14px;
+  border-top: 1px solid var(--cue-line);
+  border-bottom: 1px solid var(--cue-line);
+  color: var(--cue-muted);
+}
+
+.interview-page .record-empty-title {
+  display: block;
+  color: var(--cue-ink);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.interview-page .record-empty p {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.7;
 }
 
 .interview-page .msg {
@@ -4429,7 +4605,7 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   position: sticky;
   bottom: 12px;
   z-index: 5;
-  margin-top: auto;
+  margin-top: 32px;
   padding: 16px 18px 12px;
   border: 1px solid var(--cue-line-strong);
   border-left: 4px solid var(--cue-red);
@@ -4666,6 +4842,125 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   .interview-page .compose {
     bottom: 0;
     margin-top: 20px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* 语音作答：实时转写与纠错提示 */
+.interview-page .live-transcript {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--cue-line);
+  border-radius: 2px;
+  background: var(--cue-chalk);
+}
+
+.interview-page .lt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cue-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.interview-page .lt-title {
+  color: var(--cue-ink);
+  font-weight: 650;
+}
+
+.interview-page .lt-state {
+  padding-left: 8px;
+  border-left: 1px solid var(--cue-line);
+}
+
+.interview-page .lt-state.on {
+  color: var(--cue-red-deep);
+}
+
+.interview-page .lt-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.interview-page .lt-interim {
+  margin: 6px 0 0;
+  color: var(--cue-ink);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.interview-page .lt-caret {
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  margin-left: 2px;
+  background: var(--cue-red-deep);
+  vertical-align: -2px;
+  animation: lt-blink 1s steps(1) infinite;
+}
+
+@keyframes lt-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.interview-page .lt-idle {
+  margin: 6px 0 0;
+  color: var(--cue-muted);
+  font-size: 11.5px;
+}
+
+.interview-page .lt-fixes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.interview-page .lt-fixes-label {
+  color: var(--cue-muted);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.interview-page .lt-fix {
+  padding: 3px 7px;
+  border: 1px solid var(--cue-line);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--cue-ink-2);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.interview-page .lt-fix:hover:not(:disabled) {
+  border-color: var(--cue-red-deep);
+  color: var(--cue-red-deep);
+}
+
+.interview-page .lt-fix.is-warn,
+.interview-page .lt-fix:disabled {
+  border-style: dashed;
+  color: var(--cue-muted);
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .interview-page .lt-count {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  /* 吸底回答框会压住记录区空态，移动端隐藏这行占位，避免半截文字 */
+  .interview-page .record-empty {
+    display: none;
   }
 }
 

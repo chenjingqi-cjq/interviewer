@@ -348,7 +348,7 @@ def screen_resume(
             _SCREENING_SYSTEM, user_prompt, _SCREENING_SCHEMA, stage="screening"
         )
         result = _validate_llm_result(data)
-        result["engine"] = "llm"
+        result["engine"] = llm.engine_name()
         return result
     except llm.LLMFallback as exc:
         llm.log_fallback("screening", exc.reason)

@@ -17,6 +17,8 @@ logger = logging.getLogger("app.llm")
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_LOCAL_FT_BASE_URL = "http://127.0.0.1:8000/v1"
+DEFAULT_LOCAL_FT_MODEL = "teae-interviewer-7b"
 
 
 class LLMFallback(Exception):
@@ -25,15 +27,44 @@ class LLMFallback(Exception):
         self.reason = reason
 
 
+def engine_mode() -> str:
+    """引擎选择：teacher（默认，外部模型）或 local-ft（本地蒸馏模型）。"""
+    return (os.getenv("LLM_ENGINE") or "teacher").strip().lower()
+
+
+def is_local_ft() -> bool:
+    return engine_mode() in {"local-ft", "local_ft", "localft"}
+
+
+def local_ft_base_url() -> str:
+    return (
+        os.getenv("LOCAL_FT_BASE_URL")
+        or os.getenv("LLM_BASE_URL")
+        or DEFAULT_LOCAL_FT_BASE_URL
+    ).strip().rstrip("/")
+
+
+def local_ft_model() -> str:
+    return (
+        os.getenv("LOCAL_FT_MODEL")
+        or os.getenv("LLM_MODEL")
+        or DEFAULT_LOCAL_FT_MODEL
+    ).strip()
+
+
 def api_key() -> str:
     return (os.getenv("LLM_API_KEY") or "").strip()
 
 
 def base_url() -> str:
+    if is_local_ft():
+        return local_ft_base_url()
     return (os.getenv("LLM_BASE_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
 
 
 def model_name() -> str:
+    if is_local_ft():
+        return local_ft_model()
     return (os.getenv("LLM_MODEL") or DEFAULT_MODEL).strip()
 
 
@@ -54,11 +85,16 @@ def is_enabled() -> bool:
     # 演示模式下一律视为未启用 LLM，由规则引擎兜底。
     if demo_mode():
         return False
+    if is_local_ft():
+        # 本地服务通常不校验密钥，只要配置了地址即可尝试调用。
+        return bool(local_ft_base_url())
     return bool(api_key())
 
 
 def engine_name() -> str:
-    return "llm" if is_enabled() else "fallback"
+    if not is_enabled():
+        return "fallback"
+    return "local-ft" if is_local_ft() else "llm"
 
 
 def log_fallback(stage: str, reason: str) -> None:
@@ -116,7 +152,7 @@ def complete_json(
     """
     scene = _scene_of(stage)
     key = api_key()
-    if not key:
+    if not key and not is_local_ft():
         ai_log.log_ai_call(
             scene,
             model="fallback",
@@ -139,13 +175,13 @@ def complete_json(
             },
         ],
     }
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(
         f"{base_url()}/chat/completions",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
-        },
+        headers=headers,
         method="POST",
     )
     started = time.perf_counter()

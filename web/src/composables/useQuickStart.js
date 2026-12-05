@@ -1,8 +1,8 @@
 /**
- * 极速体验（3 题 / 约 3 分钟 / 纯文字作答）的统一启动逻辑。
+ * 极速体验（5 题 / 约 5 分钟 / 可选文字或语音作答）的统一启动逻辑。
  *
  * 首页 Hero 与 /prepare?quick=1 共用同一份实现：未登录时先创建一次性游客会话，
- * 再用内置示例简历发起面试，全程不需要上传文件、摄像头或麦克风。
+ * 再用内置示例简历发起面试，不需要上传文件；选择语音作答时会调用浏览器语音识别。
  */
 import { ref } from "vue";
 import { createInterview, uploadResume } from "@/api/index.js";
@@ -48,10 +48,10 @@ export function useQuickStart() {
   /**
    * 发起一场极速面试。
    * @param {string} jobTitle 岗位名称
-   * @param {{ source?: string, clientToken?: string }} options 埋点来源与幂等键
+   * @param {{ source?: string, clientToken?: string, speechInput?: boolean }} options 埋点来源、幂等键与作答方式
    * @returns {Promise<object|null>} 成功返回创建结果，失败返回 null 并写入 error
    */
-  async function startQuick(jobTitle, { source = "quick", clientToken = "" } = {}) {
+  async function startQuick(jobTitle, { source = "quick", clientToken = "", speechInput = false } = {}) {
     if (busy.value) return null;
     busy.value = true;
     error.value = "";
@@ -73,7 +73,7 @@ export function useQuickStart() {
         jd_text: "",
         mode: "quick",
         difficulty: "adaptive",
-        question_count: 3,
+        question_count: 5,
         duration_minutes: 10,
         client_token: clientToken || newClientToken(),
         settings: {
@@ -83,6 +83,7 @@ export function useQuickStart() {
           dynamic_followup: false,
           video_recording: false,
           strict_timing: false,
+          speech_input: Boolean(speechInput),
           prep_seconds: 15,
           answer_seconds: 120,
           followup_seconds: 60,
