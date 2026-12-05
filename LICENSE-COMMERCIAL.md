@@ -27,7 +27,7 @@ teae 的核心是**免费开源**：
 ## 联系
 
 商业授权联系：`3656384771@qq.com`（主题写 `[COMMERCIAL]`）
-版权方：陈竞棋（chenjingqi）
+版权方：陈竞棋（chenjingqi-cjq）
 
 > 安全与行为准则使用独立邮箱，详见 [`CONTACT.md`](CONTACT.md)。
 
