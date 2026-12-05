@@ -9,6 +9,7 @@ certs/
 
 # ---- runtime data / recordings / backups ----
 backend/data/
+backend/models/
 backend/recordings/
 /data/
 *.sql.bak
@@ -41,6 +42,8 @@ Thumbs.db
 
 # ---- generated quality report (keep golden_set.json) ----
 backend/eval/last_report*.json
+backend/eval/agent_report*.json
+backend/eval/distill_env.json
 
 # ---- binaries / deliverables (use Git LFS or release assets if needed) ----
 deliverables/

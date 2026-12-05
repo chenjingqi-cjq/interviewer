@@ -175,9 +175,11 @@ CREATE TABLE IF NOT EXISTS `questions` (
     `follow_up_text` LONGTEXT,
     `follow_up_answer` LONGTEXT,
     `follow_up_score` BIGINT,
+    `follow_up_gap` VARCHAR(32) NOT NULL DEFAULT '',
     `follow_up2_text` LONGTEXT,
     `follow_up2_answer` LONGTEXT,
     `follow_up2_score` BIGINT,
+    `follow_up2_gap` VARCHAR(32) NOT NULL DEFAULT '',
     `retake_count` BIGINT NOT NULL DEFAULT 0,
     `retake_history_json` LONGTEXT NOT NULL DEFAULT ('[]'),
     `started_at` VARCHAR(32),
@@ -202,6 +204,37 @@ SET @questions_retake_history_ddl := (
 PREPARE questions_retake_history_stmt FROM @questions_retake_history_ddl;
 EXECUTE questions_retake_history_stmt;
 DEALLOCATE PREPARE questions_retake_history_stmt;
+
+-- 兼容既有库：为追问补缺口分类列。已有列时走空操作，启动可重复执行。
+SET @questions_follow_up_gap_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `questions` ADD COLUMN `follow_up_gap` VARCHAR(32) NOT NULL DEFAULT ''''',
+        'SET @questions_follow_up_gap_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'questions'
+      AND COLUMN_NAME = 'follow_up_gap'
+);
+PREPARE questions_follow_up_gap_stmt FROM @questions_follow_up_gap_ddl;
+EXECUTE questions_follow_up_gap_stmt;
+DEALLOCATE PREPARE questions_follow_up_gap_stmt;
+
+SET @questions_follow_up2_gap_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `questions` ADD COLUMN `follow_up2_gap` VARCHAR(32) NOT NULL DEFAULT ''''',
+        'SET @questions_follow_up2_gap_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'questions'
+      AND COLUMN_NAME = 'follow_up2_gap'
+);
+PREPARE questions_follow_up2_gap_stmt FROM @questions_follow_up2_gap_ddl;
+EXECUTE questions_follow_up2_gap_stmt;
+DEALLOCATE PREPARE questions_follow_up2_gap_stmt;
 
 CREATE TABLE IF NOT EXISTS `reports` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
@@ -677,4 +710,42 @@ CREATE TABLE IF NOT EXISTS `announcements` (
     `updated_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_announcements_status` (`status`, `pinned`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 智能体决策轨迹：记录每场面试中角色分工、工具调用、引擎来源与降级原因。
+CREATE TABLE IF NOT EXISTS `interview_agent_traces` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `interview_id` BIGINT NOT NULL,
+    `question_idx` BIGINT NOT NULL DEFAULT 0,
+    `role` VARCHAR(64) NOT NULL,
+    `stage` VARCHAR(64) NOT NULL,
+    `engine` VARCHAR(32) NOT NULL DEFAULT '',
+    `model` VARCHAR(128) NOT NULL DEFAULT '',
+    `tool_name` VARCHAR(64) NOT NULL DEFAULT '',
+    `tool_query` LONGTEXT NOT NULL DEFAULT (''),
+    `hits` BIGINT,
+    `summary` LONGTEXT NOT NULL DEFAULT (''),
+    `fallback_reason` VARCHAR(255) NOT NULL DEFAULT '',
+    `latency_ms` BIGINT,
+    `created_at` VARCHAR(32) NOT NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_agent_traces_interview` (`interview_id`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 跨场次智能体记忆：沉淀知识点掌握度、错误模式与上次原话，供下一场出题复用。
+CREATE TABLE IF NOT EXISTS `user_agent_memory` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT NOT NULL,
+    `memory_type` VARCHAR(32) NOT NULL DEFAULT 'knowledge',
+    `memory_key` VARCHAR(128) NOT NULL,
+    `score` BIGINT NOT NULL DEFAULT 0,
+    `count` BIGINT NOT NULL DEFAULT 0,
+    `quote` LONGTEXT NOT NULL DEFAULT (''),
+    `interview_id` BIGINT,
+    `job_title` VARCHAR(128) NOT NULL DEFAULT '',
+    `created_at` VARCHAR(32) NOT NULL,
+    `updated_at` VARCHAR(32) NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_agent_memory_user_key` (`user_id`, `memory_type`, `memory_key`),
+    KEY `idx_agent_memory_user` (`user_id`, `updated_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

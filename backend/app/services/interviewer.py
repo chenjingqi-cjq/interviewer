@@ -303,6 +303,59 @@ _STRESS_FOLLOW_UP2_TEMPLATES = [
     "关于「{term}」，你的回答和教科书差不多。请讲一个只有真正做过的人才知道的细节。",
 ]
 
+# 标准模式第二轮追问：继续深挖依据与边界，保持追问强度但不施压。
+_STANDARD_FOLLOW_UP2_TEMPLATES = [
+    "关于「{term}」，请再具体一点：你当时的判断依据是什么？换一种方案会有什么差异？",
+    "你提到「{term}」，请补充一个可验证的细节，说明你如何确认方案确实有效。",
+    "围绕「{term}」，请说明你踩过的坑，以及后来如何规避同类问题。",
+]
+
+# 追问缺口分类：缺证据 / 缺结构 / 缺深度 / 缺岗位匹配。
+GAP_LABELS = {
+    "evidence": "缺证据",
+    "structure": "缺结构",
+    "depth": "缺深度",
+    "job_match": "缺岗位匹配",
+}
+_GAP_REASONS = {
+    "evidence": "回答缺少量化结果或明确角色",
+    "structure": "回答缺少清晰层次与结构",
+    "depth": "回答对原理与取舍展开不足",
+    "job_match": "回答与题目及岗位要求关联不足",
+}
+
+
+def classify_gap(question: dict, answer: str, rule: dict | None = None) -> str:
+    """按评分四维的最短板识别追问缺口类型。"""
+    scores = rule if isinstance(rule, dict) else _score_rule(question, answer)
+    evidence = float(scores.get("evidence") or 0)
+    structure = float(scores.get("structure") or 0)
+    depth = float(scores.get("depth") or 0)
+    relevance = float(scores.get("relevance") or 0)
+    if evidence < 12:
+        return "evidence"
+    if structure < 12:
+        return "structure"
+    if depth < 18:
+        return "depth"
+    if relevance < 15:
+        return "job_match"
+    ratios = {
+        "evidence": evidence / 20,
+        "structure": structure / 20,
+        "depth": depth / 30,
+        "job_match": relevance / 30,
+    }
+    return min(ratios, key=ratios.get)
+
+
+def gap_detail(gap: str) -> dict:
+    return {
+        "gap": gap,
+        "gap_label": GAP_LABELS.get(gap, ""),
+        "reason": _GAP_REASONS.get(gap, ""),
+    }
+
 
 def _follow_up_template(question: dict, mode: str = "normal") -> str:
     if mode == "stress":
@@ -315,29 +368,45 @@ def _follow_up_template(question: dict, mode: str = "normal") -> str:
 
 
 def _build_follow_up(
-    question: dict, answer: str, score: int, mode: str = "normal"
+    question: dict,
+    answer: str,
+    score: int,
+    mode: str = "normal",
+    rule: dict | None = None,
 ) -> dict | None:
     if score >= 70 or not answer.strip():
         return None
     terms = _extract_tech_terms(question, answer)
     if not terms:
         return None
-    term = terms[0]
+    gap = classify_gap(question, answer, rule)
     template = _follow_up_template(question, mode)
-    return {"text": template.format(term=term), "dimension": question.get("dimension")}
+    return {
+        "text": template.format(term=terms[0]),
+        "dimension": question.get("dimension"),
+        **gap_detail(gap),
+    }
 
 
-def build_second_follow_up(question: dict, follow_up_answer: str) -> dict | None:
-    """压力模式第二轮追问：针对追问回答继续施压。"""
+def build_second_follow_up(
+    question: dict, follow_up_answer: str, mode: str = "normal"
+) -> dict | None:
+    """第二轮追问：压力模式继续施压，标准模式继续深挖依据与边界。"""
     if not (follow_up_answer or "").strip():
         return None
     terms = _extract_tech_terms(question, follow_up_answer)
     if not terms:
         return None
-    template = _STRESS_FOLLOW_UP2_TEMPLATES[
-        int(question.get("idx") or 0) % len(_STRESS_FOLLOW_UP2_TEMPLATES)
-    ]
-    return {"text": template.format(term=terms[0]), "dimension": question.get("dimension")}
+    templates = (
+        _STRESS_FOLLOW_UP2_TEMPLATES if mode == "stress" else _STANDARD_FOLLOW_UP2_TEMPLATES
+    )
+    template = templates[int(question.get("idx") or 0) % len(templates)]
+    gap = classify_gap(question, follow_up_answer)
+    return {
+        "text": template.format(term=terms[0]),
+        "dimension": question.get("dimension"),
+        **gap_detail(gap),
+    }
 
 
 def _as_number(value) -> float | None:
@@ -384,7 +453,7 @@ def _validate_llm_answer(
         "strengths": _dedupe([item.strip() for item in strengths])[:3],
         "improvements": _dedupe([item.strip() for item in improvements])[:3],
         "follow_up": follow_up,
-        "engine": "llm",
+        "engine": llm.engine_name(),
     }
 
 
@@ -394,7 +463,9 @@ def evaluate_answer(question: dict, answer: str, mode: str = "normal") -> dict:
         "score": rule["score"],
         "strengths": rule["strengths"],
         "improvements": rule["improvements"],
-        "follow_up": _build_follow_up(question, answer, rule["score"], mode),
+        "follow_up": _build_follow_up(
+            question, answer, rule["score"], mode, rule=rule
+        ),
         "engine": "fallback",
     }
     user_prompt = (
@@ -408,7 +479,12 @@ def evaluate_answer(question: dict, answer: str, mode: str = "normal") -> dict:
             _ANSWER_SYSTEM, user_prompt, _ANSWER_SCHEMA, stage="answer_scoring",
             interview_id=question.get("interview_id"),
         )
-        return _validate_llm_answer(data, question, answer, mode)
+        result = _validate_llm_answer(data, question, answer, mode)
+        # LLM 只给追问文本，缺口分类沿用规则四维评分补全，保证前端展示一致。
+        follow_up = result.get("follow_up")
+        if follow_up and not follow_up.get("gap"):
+            follow_up.update(gap_detail(classify_gap(question, answer, rule)))
+        return result
     except llm.LLMFallback as exc:
         llm.log_fallback("answer_scoring", exc.reason)
         return rule_result
@@ -443,6 +519,7 @@ def generate_questions(
     user_prompt = (
         f"候选人技能：{'、'.join(parsed.get('skills') or []) or '未识别'}\n"
         f"岗位方向：{'水生医学类' if domain == 'aquatic' else 'IT类'}\n"
+        f"本场聚焦知识点：{focus_knowledge or '无'}\n"
         f"{pack_lines}"
         f"岗位 JD：{(jd_text or '')[:2000]}\n\n"
         "原题目：\n"
@@ -465,7 +542,7 @@ def generate_questions(
             rewritten.append(item["text"].strip())
         for question, text in zip(questions, rewritten):
             question["text"] = text
-        return questions, "llm"
+        return questions, llm.engine_name()
     except llm.LLMFallback as exc:
         llm.log_fallback("question_generation", exc.reason)
         return questions, "fallback"
@@ -564,6 +641,34 @@ def question_dimension(question: dict) -> str:
     return LEGACY_TO_DIMENSION.get(question.get("dimension") or "", "professional")
 
 
+def _report_evidence_lines(questions: list[dict]) -> str:
+    """把逐题得分、追问缺口、知识点标签与作答摘录拼成报告提示词证据块。"""
+    lines = []
+    for index, question in enumerate(questions, start=1):
+        if question.get("answer_score") is None:
+            continue
+        tags = "、".join(str(tag) for tag in (question.get("skill_tags") or []))
+        topic = tags or question.get("category_label") or question.get("category") or "综合能力"
+        number = question.get("idx") or index
+        line = f"第{number}题（{topic}）得分 {int(question['answer_score'])}"
+        follow_bits = []
+        for key, label in (("follow_up", "追问"), ("follow_up2", "追问2")):
+            item = question.get(key) or {}
+            if item.get("score") is None:
+                continue
+            gap = item.get("gap_label") or item.get("gap") or ""
+            follow_bits.append(
+                f"{label} {int(item['score'])} 分" + (f"（{gap}）" if gap else "")
+            )
+        if follow_bits:
+            line += "；" + "；".join(follow_bits)
+        excerpt = re.sub(r"\s+", " ", str(question.get("answer_text") or "")).strip()
+        if excerpt:
+            line += f"；作答摘录：{excerpt[:80]}"
+        lines.append(line)
+    return "\n".join(lines) or "无"
+
+
 def build_report(
     interview: dict, questions: list[dict], context: dict | None = None
 ) -> dict:
@@ -648,7 +753,10 @@ def build_report(
         f"维度得分：{dimension_scores}\n"
         f"规则引擎给出的优势：{strengths}\n"
         f"规则引擎给出的短板：{weaknesses}\n"
-        "请输出更具体、可执行的优势、短板与建议。"
+        "逐题证据（含知识点标签、追问得分与缺口、作答摘录）：\n"
+        f"{_report_evidence_lines(answered)}\n"
+        "请结合逐题证据，输出更具体、可执行的优势、短板与建议；"
+        "建议必须指向可操作的下一步，并尽量引用题目或追问中的证据。"
     )
     try:
         data = llm.complete_json(
@@ -661,7 +769,7 @@ def build_report(
                 "strengths": llm_strengths,
                 "weaknesses": llm_weaknesses,
                 "suggestions": llm_suggestions,
-                "engine": "llm",
+                "engine": llm.engine_name(),
             }
         )
     except llm.LLMFallback as exc:

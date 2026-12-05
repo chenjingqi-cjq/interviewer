@@ -28,6 +28,7 @@ import { useUiStore } from "@/stores/ui.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useNotice } from "@/composables/ui.js";
 import ReportScoreRing from "@/components/report/ScoreRing.vue";
+import AigcBadge from "@/components/AigcBadge.vue";
 import AlertBox from "@/components/ui/AlertBox.vue";
 
 const route = useRoute();
@@ -102,7 +103,8 @@ function progressText(st) {
     st && st.estimated_seconds !== null && st.estimated_seconds !== undefined
       ? `预计还需约 ${Math.max(1, Math.round(Number(st.estimated_seconds) || 0))} 秒`
       : "正在生成，请稍候…";
-  return `${progress}% · ${estimated}`;
+  const stage = st && st.stage ? `${st.stage} · ` : "";
+  return `${stage}${progress}% · ${estimated}`;
 }
 
 /* 录像补传：面试时断网漏传的题，进报告页按本地副本补一次 */
@@ -298,11 +300,21 @@ const durationText = computed(() => {
   return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
 });
 const references = computed(() => (report.value && report.value.references) || {});
+const coverage = computed(() =>
+  report.value && Array.isArray(report.value.coverage) ? report.value.coverage : [],
+);
+const coverageOk = computed(() => !report.value || report.value.coverage_ok !== false);
 const regen = computed(() => (report.value && report.value.regenerate) || {});
 
 function engineLabel(engine) {
   return engine === "llm" ? "LLM 生成" : "规则引擎";
 }
+
+const engineDetail = computed(() => {
+  const label = engineLabel(report.value && report.value.engine);
+  const model = (report.value && report.value.engine_model) || "";
+  return model && model !== label ? `${label}（${model}）` : label;
+});
 
 const DIMENSION_EN = {
   professional: "EXPERTISE",
@@ -390,6 +402,18 @@ const headlineSummary = computed(() => {
   if (firstStrength && firstWeakness) return `${firstStrength}；下一场重点：${firstWeakness}。`;
   return firstStrength || firstWeakness || suggestionList(rep.suggestions)[0] || "";
 });
+/* P0：三条诊断放在分数右侧，不另起一行 */
+const diagnostics = computed(() => {
+  const rep = report.value || {};
+  const strengths = listOf(rep.strengths);
+  const weaknesses = listOf(rep.weaknesses);
+  const suggestions = suggestionList(rep.suggestions);
+  return [
+    { k: "最有把握", v: strengths[0] || "暂无记录" },
+    { k: "最该改", v: weaknesses[0] || suggestions[0] || "暂无记录" },
+    { k: "下一场先练", v: suggestions[0] || "先给结论，再补三个数" },
+  ];
+});
 const overallFeedback = computed(() => {
   const rep = report.value || {};
   if (rep.summary) return rep.summary;
@@ -463,6 +487,18 @@ const knowledgeRows = computed(() => {
     }));
 });
 
+const errorPatterns = computed(() => {
+  const list = Array.isArray(report.value && report.value.error_patterns) ? report.value.error_patterns : [];
+  return list
+    .filter((item) => item && item.name)
+    .slice(0, 6)
+    .map((item) => ({
+      name: item.name,
+      count: Math.round(Number(item.count) || 0),
+      quote: String(item.quote || ""),
+    }));
+});
+
 const trainingGroups = computed(() =>
   Array.isArray(planGroups.value) ? planGroups.value.filter((group) => group && Array.isArray(group.days) && group.days.length) : [],
 );
@@ -483,6 +519,10 @@ function suggestionList(value) {
   return Array.isArray(value) ? value.filter(Boolean) : [];
 }
 const quickSuggestions = computed(() => suggestionList(report.value && report.value.suggestions).slice(0, 3));
+const agentTrace = computed(() => {
+  const items = report.value && report.value.agent_trace;
+  return Array.isArray(items) ? items : [];
+});
 function onFeedbackOpen() {
   if (feedbackTracked) return;
   feedbackTracked = true;
@@ -973,32 +1013,39 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
           <div class="score-block">
             <ReportScoreRing :score="totalScore" label="OVERALL" />
             <div class="score-copy">
-              <p v-if="scoreDelta !== null" class="score-delta" :class="{ 'is-down': scoreDelta < 0 }">
-                较上次 {{ scoreDelta > 0 ? "+" : "" }}{{ scoreDelta }}
-              </p>
-              <p v-if="headlineSummary" class="headline">{{ headlineSummary }}</p>
-              <div class="pill-row">
-                <span class="pill pill-signal">建议：{{ verdict.label }}</span>
-                <span v-if="jobLevel" class="pill">{{ jobLevel }}</span>
+              <div class="score-verdict">
+                <span class="pill pill-signal">结论：{{ verdict.label }}</span>
+                <span v-if="scoreDelta !== null" class="score-delta" :class="{ 'is-down': scoreDelta < 0 }">
+                  较上次 {{ scoreDelta > 0 ? "+" : "" }}{{ scoreDelta }}
+                </span>
               </div>
+              <div class="meta-row">
+                <span class="badge badge-neutral">完成 {{ answered }} / {{ total }} 题</span>
+                <span class="badge badge-neutral">用时 {{ durationText }}</span>
+                <span v-if="interview && interview.mode === 'stress'" class="badge verdict-reject">压力面试</span>
+                <span class="badge badge-neutral">{{ engineLabel(report.engine) }}</span>
+                <span class="badge badge-neutral">第 {{ report.version || 1 }} 版</span>
+              </div>
+              <ul class="diagnosis">
+                <li v-for="row in diagnostics" :key="row.k">
+                  <span class="diagnosis-k">{{ row.k }}</span>
+                  <span class="diagnosis-v">{{ row.v }}</span>
+                </li>
+              </ul>
             </div>
           </div>
 
-          <div class="meta-row">
-            <span class="badge badge-neutral">完成 {{ answered }} / {{ total }} 题</span>
-            <span class="badge badge-neutral">用时 {{ durationText }}</span>
-            <span v-if="interview && interview.mode === 'stress'" class="badge verdict-reject">压力面试</span>
-            <span class="badge badge-neutral">{{ engineLabel(report.engine) }}</span>
-            <span class="badge badge-neutral">第 {{ report.version || 1 }} 版</span>
-          </div>
           <p class="hero-note">{{ regen.reason || "报告生成后 7 天内可重新生成 1 次，旧版本保留可追溯。" }}</p>
         </div>
+      </section>
 
-        <div class="hero-evidence">
-          <div class="hero-evidence-head">
-            <span class="mono-label">EVIDENCE</span>
-            <span>先看这三句</span>
-          </div>
+      <section class="evidence-top">
+        <div class="sec-head">
+          <p class="mono-label">EVIDENCE</p>
+          <h2>先看这三句</h2>
+          <p class="sec-note">你的原话，和一句点评；点开回到那一题。</p>
+        </div>
+        <div v-if="topEvidence.length" class="evidence-top-grid">
           <article v-for="item in topEvidence" :key="`${item.idx}-${item.advice}`" class="evidence-top-card">
             <div class="evidence-top-index">第 {{ item.idx }} 题</div>
             <p class="evidence-top-advice">{{ item.advice }}</p>
@@ -1007,8 +1054,8 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
               {{ item.timeMs !== null && item.timeMs !== undefined ? `看视频 ${formatClock(item.timeMs)}` : "回到那一题" }} →
             </button>
           </article>
-          <p v-if="!topEvidence.length" class="hero-evidence-empty">这场暂无可用原话证据，先看下方能力账本。</p>
         </div>
+        <p v-else class="hero-evidence-empty">这场暂无可用原话证据，先看下方能力账本。</p>
       </section>
 
       <section class="dim-block">
@@ -1027,11 +1074,51 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </div>
       </section>
 
+      <section v-if="coverage.length" class="card coverage-card">
+        <p class="mono-label">COVERAGE</p>
+        <h2>本场考察矩阵</h2>
+        <p class="sec-note">按面试计划核对能力维度覆盖；应变追问由追问链路单独覆盖。</p>
+        <div class="coverage-grid">
+          <div
+            v-for="row in coverage"
+            :key="row.key"
+            class="coverage-item"
+            :class="{ 'is-miss': !row.covered }"
+          >
+            <span class="coverage-label">{{ row.label }}</span>
+            <span class="coverage-value">{{ row.actual }} / {{ row.target }}</span>
+            <span class="coverage-source">{{ row.source }}</span>
+          </div>
+        </div>
+        <p v-if="!coverageOk" class="field-hint">存在未覆盖维度，下一场会优先补足。</p>
+      </section>
+
       <section class="card overall-card">
         <p class="mono-label is-signal">OVERALL FEEDBACK</p>
-        <h2>AI 总评</h2>
+        <h2>AI 总评 <AigcBadge /></h2>
         <p v-if="overallFeedback" class="overall-text">{{ overallFeedback }}</p>
         <p v-else class="muted">暂无总评文案</p>
+      </section>
+
+      <section v-if="agentTrace.length" class="card agent-trace-card">
+        <p class="mono-label">AGENT TRACE</p>
+        <h2>本场 Agent 决策轨迹</h2>
+        <p class="sec-note">从简历画像到报告生成，每个角色的工具调用与引擎来源都可追溯。</p>
+        <ol class="agent-trace-list">
+          <li v-for="item in agentTrace" :key="item.id" class="agent-trace-item">
+            <div class="agent-trace-head">
+              <span class="agent-role">{{ item.role }}</span>
+              <span class="agent-engine" :class="{ 'is-fallback': item.engine !== 'llm' }">
+                {{ item.engine === "llm" ? `LLM · ${item.model || "在线模型"}` : "规则引擎" }}
+              </span>
+              <span v-if="item.question_idx" class="agent-q">Q{{ item.question_idx }}</span>
+            </div>
+            <p class="agent-trace-text">{{ item.summary }}</p>
+            <p v-if="item.tool_name" class="agent-tool">
+              工具 {{ item.tool_name }}<template v-if="item.hits !== null && item.hits !== undefined"> · 命中 {{ item.hits }}</template><template v-if="item.fallback_reason"> · {{ item.fallback_reason }}</template>
+            </p>
+          </li>
+        </ol>
       </section>
 
       <section v-if="!isQuick || quickExpanded" class="card qa-section">
@@ -1179,7 +1266,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                 <template v-if="references[String(question.idx)]">
                   <div class="reference-block">
                     <p class="mono-label is-signal">参考答案与 STAR</p>
-                    <p class="reference-title">参考答案要点 <span class="badge badge-neutral">AI 生成</span></p>
+                    <p class="reference-title">参考答案要点 <AigcBadge /></p>
                     <ul class="plain-list"><li v-for="(p, i) in listOf(references[String(question.idx)].points)" :key="i">{{ p }}</li></ul>
                     <details class="star-detail">
                       <summary>展开 STAR 示例</summary>
@@ -1219,8 +1306,8 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       <div v-if="isQuick" class="card quick-highlight">
         <div class="card-head">
           <div>
-            <h2 class="card-title">优先看这 3 条改进建议</h2>
-            <p class="muted">3 分钟体验先给你最值得改的地方，完整报告里有逐题依据。</p>
+            <h2 class="card-title">优先看这 3 条改进建议 <AigcBadge /></h2>
+            <p class="muted">5 题体验先给你最值得改的地方，完整报告里有逐题依据。</p>
           </div>
         </div>
         <p v-if="!quickSuggestions.length" class="muted">暂无改进建议</p>
@@ -1307,12 +1394,31 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </div>
       </div>
 
+      <div v-if="(!isQuick || quickExpanded) && errorPatterns.length" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">本场错误模式 <AigcBadge title="追问缺口由 AI 或规则引擎按作答短板归类。" /></h2>
+            <p class="muted">按追问缺口归类，命中次数越多，越需要优先修正。</p>
+          </div>
+        </div>
+        <div class="error-list">
+          <div v-for="(item, idx) in errorPatterns" :key="idx" class="error-row">
+            <div class="error-top">
+              <span>{{ item.name }}</span>
+              <span class="badge badge-neutral">{{ item.count }} 次</span>
+            </div>
+            <p v-if="item.quote" class="field-hint">当时原话：「{{ item.quote }}」</p>
+          </div>
+        </div>
+      </div>
+
       <div v-if="(!isQuick || quickExpanded) && trainingGroups.length" class="card" id="training-plan-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">训练计划</h2>
+            <h2 class="card-title">训练计划 <AigcBadge /></h2>
             <p class="muted">按薄弱知识点自动生成 7 天任务，完成一项打一次卡，首页同步展示。</p>
           </div>
+          <router-link v-if="!isSample" class="btn btn-secondary btn-small" to="/start">带着这个重点再练一场 →</router-link>
         </div>
         <div id="training-plan-body">
           <div v-for="(group, gi) in trainingGroups" :key="gi" class="training-group">
@@ -1415,10 +1521,18 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
           </div>
         </div>
         <div class="actions">
-          <a class="btn btn-primary btn-large" href="#/prepare?quick=1">用我的简历练一场 3 分钟体验</a>
+          <a class="btn btn-primary btn-large" href="#/prepare?quick=1">先练 5 题体验</a>
           <a class="btn btn-secondary" href="#/upload">上传简历做完整面试</a>
         </div>
       </div>
+
+      <section class="card gen-note-card">
+        <p class="mono-label">GENERATION NOTE</p>
+        <h2>内容生成说明 <AigcBadge /></h2>
+        <p class="gen-note">
+          本报告由{{ engineDetail }}于 {{ formatDate(report.created_at) }} 生成，版本第 {{ report.version || 1 }} 版。AI 总评、改进建议、追问、参考答案与训练计划均由算法或 AI 生成，仅用于练习参考，不构成录用结论；请结合真实经历修改后再使用。
+        </p>
+      </section>
 
       <section class="next-step">
         <p class="mono-label is-signal">NEXT MOVES</p>
@@ -1785,6 +1899,146 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   font-size: 14.5px;
   line-height: 1.9;
   overflow-wrap: anywhere;
+}
+
+/* ---- 考察矩阵 ---- */
+.coverage-card {
+  padding: 26px 30px;
+}
+
+.coverage-card h2 {
+  margin-top: 4px;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.coverage-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--cue-line);
+  border-left: 2px solid var(--cue-jade);
+}
+
+.coverage-item.is-miss {
+  border-left-color: var(--cue-red-deep, #b4453f);
+}
+
+.coverage-label {
+  color: var(--cue-ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.coverage-value {
+  color: var(--cue-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.coverage-source {
+  color: var(--cue-muted);
+  font-size: 10px;
+}
+
+/* ---- 内容生成说明 ---- */
+.gen-note-card {
+  padding: 26px 30px;
+}
+
+.gen-note-card h2 {
+  margin-top: 4px;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.gen-note {
+  margin: 10px 0 0;
+  color: var(--cue-muted);
+  font-size: 12.5px;
+  line-height: 1.9;
+}
+
+/* ---- Agent 决策轨迹 ---- */
+.agent-trace-card {
+  padding: 26px 30px;
+}
+
+.agent-trace-card h2 {
+  margin-top: 4px;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.agent-trace-list {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.agent-trace-item {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-trace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.agent-role {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.agent-engine {
+  color: var(--jade, #1e6b57);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.agent-engine.is-fallback {
+  color: var(--muted);
+}
+
+.agent-q {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.agent-trace-text {
+  margin: 5px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.agent-tool {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
 }
 
 /* ---- 逐题复盘 ---- */
@@ -3362,6 +3616,28 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   font-size: 14px;
 }
 
+.report-page .error-list {
+  display: grid;
+  gap: 0;
+}
+
+.report-page .error-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rp-hair);
+}
+
+.report-page .error-row:last-child {
+  border-bottom: 0;
+}
+
+.report-page .error-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
 .report-page .bar-track {
   height: 2px;
   margin-top: 8px;
@@ -4007,12 +4283,10 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   font-size: 11px;
 }
 
+/* P0：分数环 140px，三条诊断放分数右侧；证据卡独立成三栏 */
 .report-page .report-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 410px;
-  gap: 58px;
-  align-items: start;
-  padding: 34px 0 28px;
+  display: block;
+  padding: 16px 0 12px;
   border-bottom: 1px solid var(--cue-line);
 }
 
@@ -4024,10 +4298,10 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 }
 
 .report-page .report-title {
-  margin: 13px 0 5px;
+  margin: 10px 0 4px;
   color: var(--cue-ink);
   font-family: var(--sans);
-  font-size: clamp(34px, 4.5vw, 55px);
+  font-size: clamp(30px, 3.2vw, 44px);
   font-weight: 900;
   letter-spacing: -0.07em;
   line-height: 1.15;
@@ -4042,12 +4316,65 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   display: flex;
   align-items: center;
   gap: 24px;
-  margin-top: 22px;
+  margin-top: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--cue-line);
 }
 
 .report-page :deep(.score-ring) {
-  width: 174px;
-  height: 174px;
+  width: 140px;
+  height: 140px;
+}
+
+/* P0：分数环退到 140px，数字 72px，不再占首屏最大视觉 */
+.report-page .score-block :deep(.report-score-ring),
+.report-page .score-block :deep(.report-score-ring svg) {
+  width: 140px;
+  height: 140px;
+}
+
+.report-page .score-block :deep(.ring-number) {
+  font-size: 72px;
+}
+
+.report-page .score-verdict {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.report-page .diagnosis {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-page .diagnosis li {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding-top: 7px;
+  border-top: 1px solid var(--cue-line);
+}
+
+.report-page .diagnosis li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.report-page .diagnosis-k {
+  color: var(--cue-muted);
+  font-size: 9px;
+}
+
+.report-page .diagnosis-v {
+  color: var(--cue-ink);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .report-page :deep(.ring-center) {
@@ -4098,7 +4425,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
-  margin-top: 15px;
+  margin-top: 8px;
 }
 
 .report-page .badge {
@@ -4111,7 +4438,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 }
 
 .report-page .hero-note {
-  margin-top: 12px;
+  margin-top: 8px;
   color: var(--cue-muted);
   font-size: 9px;
 }
@@ -4201,15 +4528,20 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 }
 
 .report-page .evidence-top {
-  padding: 28px 0 30px;
+  padding: 12px 0 24px;
   border-bottom: 1px solid var(--cue-line);
 }
 
 .report-page .sec-head {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .report-page .mono-label {
@@ -4220,7 +4552,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 }
 
 .report-page .sec-head h2 {
-  margin: 6px 0 4px;
+  margin: 0;
   color: var(--cue-ink);
   font-family: var(--sans);
   font-size: 25px;
@@ -4238,7 +4570,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 13px;
-  margin-top: 18px;
+  margin-top: 10px;
 }
 
 .evidence-top-card {
@@ -4432,6 +4764,16 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
     width: 132px;
     height: 132px;
     flex: none;
+  }
+
+  .report-page .score-block :deep(.report-score-ring),
+  .report-page .score-block :deep(.report-score-ring svg) {
+    width: 124px;
+    height: 124px;
+  }
+
+  .report-page .score-block :deep(.ring-number) {
+    font-size: 52px;
   }
 
   .report-page .score-block .headline {
