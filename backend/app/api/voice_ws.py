@@ -5,11 +5,17 @@
       → 服务端 VAD/端点后 ASR（可降级浏览器识别）
       → LLM 流式生成 → llm.delta 逐段回推 → turn.complete
 
-P1 只回推文本，不做 TTS；评分与落库仍走现有 REST 接口，避免影响既有面试流程。
+支持两种会话模式：
+- chat：对话式追问（实时语音预览页）；
+- ack：主面试流程中的即时确认，只回应不提问，避免与评分追问冲突。
+
+配置 TTS 时按句合成并通过 tts.start / tts.delta / tts.end 下发音频；
+评分与落库仍走现有 REST 接口，避免影响既有面试流程。
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import threading
@@ -21,7 +27,7 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
 from ..db import db_session
-from ..services import ai_log, asr, llm
+from ..services import ai_log, asr, llm, tts
 from ..services.auth import resolve_session
 
 router = APIRouter(tags=["voice"])
@@ -47,6 +53,10 @@ class VoiceSession:
     jd_text: str
     asr_mode: str
     sample_rate: int
+    mode: str = "chat"  # chat：追问式对话；ack：只确认收到，不提问
+    tts_voice: str = "female_warm"
+    tts_rate: float = 1.0
+    tts_enabled: bool = False
 
 
 def _int(value: Any, default: int) -> int:
@@ -64,12 +74,26 @@ def _resolve_user(token: str) -> dict | None:
     return dict(user) if user is not None else None
 
 
+def _tts_rate(value: Any) -> float:
+    try:
+        rate = float(value)
+    except (TypeError, ValueError):
+        rate = 1.0
+    return min(2.0, max(0.5, rate))
+
+
 def _load_session(user: dict, payload: dict) -> VoiceSession:
     asr_mode = str(payload.get("asr_mode") or "browser").strip().lower()
     if asr_mode not in {"browser", "server"}:
         asr_mode = "browser"
+    mode = str(payload.get("mode") or "chat").strip().lower()
+    if mode not in {"chat", "ack"}:
+        mode = "chat"
     sample_rate = _int(payload.get("sample_rate"), 16000)
     interview_id = _int(payload.get("interview_id"), 0)
+    tts_voice = str(payload.get("tts_voice") or "female_warm").strip()[:40] or "female_warm"
+    tts_rate = _tts_rate(payload.get("tts_rate"))
+    tts_enabled = tts.is_configured()
 
     if interview_id:
         with db_session() as conn:
@@ -88,14 +112,20 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
             ).fetchone()
             if question is None:
                 raise VoiceError("QUESTION_NOT_FOUND", "当前题目不存在")
+            # 追问场景下客户端传入的题面比原题更准确，优先使用；仅用于提示词上下文。
+            override = str(payload.get("question") or "").strip()[:500]
             return VoiceSession(
                 interview_id=interview_id,
                 question_index=idx,
-                question=str(question["text"] or "").strip(),
+                question=override or str(question["text"] or "").strip(),
                 job_title=str(interview["job_title"] or "通用岗位").strip(),
                 jd_text=str(interview["jd_text"] or "").strip(),
                 asr_mode=asr_mode,
                 sample_rate=sample_rate,
+                mode=mode,
+                tts_voice=tts_voice,
+                tts_rate=tts_rate,
+                tts_enabled=tts_enabled,
             )
 
     topic = str(payload.get("topic") or "通用岗位").strip()[:80]
@@ -108,12 +138,25 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
         jd_text="",
         asr_mode=asr_mode,
         sample_rate=sample_rate,
+        mode=mode,
+        tts_voice=tts_voice,
+        tts_rate=tts_rate,
+        tts_enabled=tts_enabled,
     )
 
 
 def _system_prompt(session: VoiceSession) -> str:
     jd = re.sub(r"\s+", " ", session.jd_text or "").strip()[:600]
     extra = f"岗位 JD 摘要：{jd}。" if jd else ""
+    if session.mode == "ack":
+        # 主面试流程由服务端评分并生成追问，这里只做一句口语化确认，避免重复提问。
+        return (
+            "你是一名资深中文面试官，正在进行模拟面试。"
+            f"岗位：{session.job_title or '通用岗位'}。"
+            f"候选人刚回答了题目：{session.question}。{extra}"
+            "请用一句口语化中文确认你听到的关键信息，表示已了解。"
+            "不要提问、不要评价分数、不要给建议，30 字以内。"
+        )
     return (
         "你是一名资深中文面试官，正在进行实时语音面试。"
         f"岗位：{session.job_title or '通用岗位'}。"
@@ -147,10 +190,44 @@ def _fallback_text(answer: str) -> str:
     )
 
 
-def _fallback_chunks(answer: str):
-    text = _fallback_text(answer)
+def _ack_fallback_text(answer: str) -> str:
+    """ack 模式的本地兜底：只确认收到，不生成新问题。"""
+    body = re.sub(r"\s+", "", answer)
+    if len(body) < 10:
+        return "好的，我了解你的意思，我们继续。"
+    return "好的，我听到你的回答了，我们继续。"
+
+
+def _fallback_chunks(answer: str, mode: str = "chat"):
+    text = _ack_fallback_text(answer) if mode == "ack" else _fallback_text(answer)
     for index in range(0, len(text), 8):
         yield text[index : index + 8]
+
+
+_SENTENCE_END = re.compile(r"[。！？!?；;\n]")
+
+
+def _take_sentences(buffer: str, force: bool = False) -> tuple[list[str], str]:
+    """按标点切句；长时间没有标点时先切一段，降低首音延迟。"""
+    sentences: list[str] = []
+    while True:
+        match = _SENTENCE_END.search(buffer)
+        if not match:
+            break
+        end = match.end()
+        sentence = buffer[:end].strip()
+        buffer = buffer[end:]
+        if sentence:
+            sentences.append(sentence)
+    if force:
+        rest = buffer.strip()
+        if rest:
+            sentences.append(rest)
+        buffer = ""
+    elif len(buffer) >= 80:
+        sentences.append(buffer[:80].strip())
+        buffer = buffer[80:]
+    return sentences, buffer
 
 
 async def _send(websocket: WebSocket, lock: asyncio.Lock, payload: dict) -> None:
@@ -215,7 +292,54 @@ async def _stream_turn(
     started = time.perf_counter()
     parts: list[str] = []
     engine = "mock" if llm.engine_name() == "mock" else "llm"
+    tts_buffer = ""
+    tts_seq = 0
+    tts_started = False
     await _send(websocket, lock, {"type": "turn.start", "turn_id": turn_id})
+
+    async def emit_tts(sentence: str) -> None:
+        nonlocal tts_seq, tts_started
+        text = sentence.strip()
+        if not session.tts_enabled or not text:
+            return
+        try:
+            audio, mime, _cached = await run_in_threadpool(
+                tts.synthesize_cached, text, session.tts_voice, session.tts_rate
+            )
+        except Exception:
+            return
+        if not audio:
+            return
+        if not tts_started:
+            tts_started = True
+            await _send(
+                websocket, lock,
+                {"type": "tts.start", "turn_id": turn_id, "mime": mime},
+            )
+        tts_seq += 1
+        await _send(
+            websocket, lock,
+            {
+                "type": "tts.delta",
+                "turn_id": turn_id,
+                "seq": tts_seq,
+                "mime": mime,
+                "audio": base64.b64encode(audio).decode("ascii"),
+            },
+        )
+
+    async def push_delta(chunk: str) -> None:
+        nonlocal tts_buffer
+        parts.append(chunk)
+        await _send(
+            websocket, lock,
+            {"type": "llm.delta", "turn_id": turn_id, "text": chunk},
+        )
+        if session.tts_enabled:
+            tts_buffer += chunk
+            sentences, tts_buffer = _take_sentences(tts_buffer)
+            for sentence in sentences:
+                await emit_tts(sentence)
 
     try:
         try:
@@ -224,33 +348,27 @@ async def _stream_turn(
             ):
                 if kind == "error":
                     raise value
-                parts.append(value)
-                await _send(
-                    websocket, lock,
-                    {"type": "llm.delta", "turn_id": turn_id, "text": value},
-                )
+                await push_delta(value)
         except llm.LLMFallback:
             engine = "fallback" if not parts else "llm_partial"
             if not parts:
-                for chunk in _fallback_chunks(answer):
-                    parts.append(chunk)
-                    await _send(
-                        websocket, lock,
-                        {"type": "llm.delta", "turn_id": turn_id, "text": chunk},
-                    )
+                for chunk in _fallback_chunks(answer, session.mode):
+                    await push_delta(chunk)
                     await asyncio.sleep(0.03)
         except Exception:
             engine = "fallback" if not parts else "llm_partial"
             if not parts:
-                for chunk in _fallback_chunks(answer):
-                    parts.append(chunk)
-                    await _send(
-                        websocket, lock,
-                        {"type": "llm.delta", "turn_id": turn_id, "text": chunk},
-                    )
+                for chunk in _fallback_chunks(answer, session.mode):
+                    await push_delta(chunk)
                     await asyncio.sleep(0.03)
     except asyncio.CancelledError:
         raise
+
+    if session.tts_enabled and tts_buffer.strip():
+        await emit_tts(tts_buffer)
+        tts_buffer = ""
+    if tts_started:
+        await _send(websocket, lock, {"type": "tts.end", "turn_id": turn_id})
 
     full = "".join(parts).strip()
     latency_ms = int((time.perf_counter() - started) * 1000)
@@ -345,9 +463,12 @@ async def voice_ws(websocket: WebSocket, token: str = Query(default="")) -> None
             "question_index": session.question_index,
             "question": session.question,
             "job_title": session.job_title,
+            "mode": session.mode,
             "asr_mode": session.asr_mode,
             "asr_provider": asr.provider(),
             "asr_available": asr.is_configured(),
+            "tts_configured": session.tts_enabled,
+            "tts_provider": tts.provider(),
             "llm_engine": llm.engine_name(),
         },
     )

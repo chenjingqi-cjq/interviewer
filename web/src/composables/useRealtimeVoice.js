@@ -5,7 +5,7 @@
  * - browser：浏览器 SpeechRecognition 产出文本，经 WebSocket 发给服务端；
  * - server：采集麦克风 PCM（16k/16bit 单声道）分片上传，由服务端 ASR 转写。
  *
- * P1 只接收文本增量（llm.delta），不处理 TTS 音频；音频播报在 P2 接入。
+ * 服务端配置 TTS 后会下发 tts.start / tts.delta / tts.end，这里按队列播放并支持打断。
  */
 import { ref } from "vue";
 import { getToken } from "@/api/token.js";
@@ -32,6 +32,8 @@ export function useRealtimeVoice() {
   const engine = ref("");
   const latency = ref(null);
   const interrupted = ref(false);
+  const ttsEnabled = ref(false);
+  const speaking = ref(false);
   const turns = ref([]);
 
   let socket = null;
@@ -42,6 +44,83 @@ export function useRealtimeVoice() {
   let pendingResolve = null;
   let pendingReject = null;
   let readyTimer = null;
+  const audioQueue = [];
+  let audioPlaying = false;
+  let currentAudio = null;
+  let currentAudioUrl = "";
+
+  function cleanupAudio() {
+    audioQueue.length = 0;
+    audioPlaying = false;
+    speaking.value = false;
+    if (currentAudio) {
+      try {
+        currentAudio.pause();
+        currentAudio.src = "";
+      } catch (_error) {
+        // 忽略
+      }
+      currentAudio = null;
+    }
+    if (currentAudioUrl) {
+      try {
+        URL.revokeObjectURL(currentAudioUrl);
+      } catch (_error) {
+        // 忽略
+      }
+      currentAudioUrl = "";
+    }
+  }
+
+  function drainAudio() {
+    if (audioPlaying || !audioQueue.length) return;
+    const item = audioQueue.shift();
+    if (!item) return;
+    audioPlaying = true;
+    speaking.value = true;
+    let url = "";
+    try {
+      url = URL.createObjectURL(item.blob);
+    } catch (_error) {
+      audioPlaying = false;
+      drainAudio();
+      return;
+    }
+    currentAudioUrl = url;
+    const audio = new Audio(url);
+    currentAudio = audio;
+    const finish = () => {
+      audio.onended = null;
+      audio.onerror = null;
+      try {
+        URL.revokeObjectURL(url);
+      } catch (_error) {
+        // 忽略
+      }
+      if (currentAudio === audio) currentAudio = null;
+      if (currentAudioUrl === url) currentAudioUrl = "";
+      audioPlaying = false;
+      if (!audioQueue.length) speaking.value = false;
+      drainAudio();
+    };
+    audio.onended = finish;
+    audio.onerror = finish;
+    const played = audio.play();
+    if (played && typeof played.catch === "function") played.catch(finish);
+  }
+
+  function enqueueAudio(base64, mime) {
+    if (!base64) return;
+    try {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      audioQueue.push({ blob: new Blob([bytes], { type: mime || "audio/mpeg" }) });
+      drainAudio();
+    } catch (_error) {
+      // 单句解码失败不影响后续句子
+    }
+  }
 
   function send(payload) {
     if (socket && socket.readyState === WebSocket.OPEN) {
@@ -81,6 +160,15 @@ export function useRealtimeVoice() {
         status.value = "streaming";
         reply.value += data.text || "";
         break;
+      case "tts.start":
+        ttsEnabled.value = true;
+        speaking.value = true;
+        break;
+      case "tts.delta":
+        enqueueAudio(data.audio, data.mime);
+        break;
+      case "tts.end":
+        break;
       case "turn.complete":
         status.value = "ready";
         engine.value = data.engine || engine.value;
@@ -96,6 +184,7 @@ export function useRealtimeVoice() {
       case "turn.interrupted":
         status.value = "ready";
         interrupted.value = true;
+        cleanupAudio();
         break;
       case "error":
         error.value = data.message || "实时语音服务返回错误";
@@ -134,18 +223,24 @@ export function useRealtimeVoice() {
       }, 12000);
 
       ws.onopen = () => {
+        if (socket !== ws) return;
         send({
           type: "session.start",
           interview_id: options.interviewId || null,
           question_index: options.questionIndex || null,
           topic: options.topic || "实时语音预览",
           question: options.question || "请先做一个简短的自我介绍。",
+          mode: options.mode || "chat",
           asr_mode: options.asrMode || "browser",
           sample_rate: 16000,
+          tts_voice: options.ttsVoice || "female_warm",
+          tts_rate: options.ttsRate || 1,
         });
       };
 
       ws.onmessage = (event) => {
+        // 换题时会先断开旧连接再建新连接，旧连接的回调不能影响新会话。
+        if (socket !== ws) return;
         if (typeof event.data !== "string") return;
         let data;
         try {
@@ -157,6 +252,7 @@ export function useRealtimeVoice() {
           connected.value = true;
           status.value = "ready";
           engine.value = data.llm_engine || "";
+          ttsEnabled.value = Boolean(data.tts_configured);
           if (readyTimer) {
             clearTimeout(readyTimer);
             readyTimer = null;
@@ -181,13 +277,17 @@ export function useRealtimeVoice() {
       };
 
       ws.onerror = () => {
+        if (socket !== ws) return;
         setError("实时语音连接失败，请确认后端已启动");
       };
 
       ws.onclose = () => {
+        // 旧连接的关闭事件不应清空新连接状态，也不应拒绝新连接的 Promise。
+        if (socket !== ws) return;
         connected.value = false;
         stopRecognition(true);
         stopPcm(false);
+        cleanupAudio();
         if (readyTimer) {
           clearTimeout(readyTimer);
           readyTimer = null;
@@ -205,6 +305,14 @@ export function useRealtimeVoice() {
     clearSilenceTimer();
     stopRecognition(true);
     stopPcm(false);
+    cleanupAudio();
+    // 主动断开时清空挂起的 Promise，避免把“用户切换题目”当成连接失败。
+    if (readyTimer) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    }
+    pendingResolve = null;
+    pendingReject = null;
     if (socket) {
       try {
         if (socket.readyState === WebSocket.OPEN) {
@@ -252,7 +360,7 @@ export function useRealtimeVoice() {
     if (!silent) status.value = "ready";
   }
 
-  function startListening() {
+  function startListening(options = {}) {
     if (!connected.value) {
       setError("请先连接实时语音服务");
       return;
@@ -279,8 +387,10 @@ export function useRealtimeVoice() {
     recognitionInstance.interimResults = true;
     recognitionInstance.onspeechstart = () => {
       clearSilenceTimer();
+      if (typeof options.onSpeechStart === "function") options.onSpeechStart();
     };
     recognitionInstance.onspeechend = () => {
+      if (typeof options.onSpeechEnd === "function") options.onSpeechEnd();
       if (status.value === "listening") armSilenceStop();
     };
     recognitionInstance.onresult = (event) => {
@@ -351,6 +461,11 @@ export function useRealtimeVoice() {
     send({ type: "turn.end" });
   }
 
+  /** 只停止收音，不发送 turn.end（用于暂停 / 切题时静默收尾）。 */
+  function stopListening() {
+    if (status.value === "listening") stopRecognition(false);
+  }
+
   function sendText(text) {
     const value = String(text || "").trim();
     if (!value) return;
@@ -376,6 +491,7 @@ export function useRealtimeVoice() {
 
   function interrupt() {
     if (!connected.value) return;
+    cleanupAudio();
     send({ type: "interrupt" });
   }
 
@@ -468,10 +584,13 @@ export function useRealtimeVoice() {
     engine,
     latency,
     interrupted,
+    ttsEnabled,
+    speaking,
     turns,
     connect,
     disconnect,
     startListening,
+    stopListening,
     finishTurn,
     sendText,
     interrupt,

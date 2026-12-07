@@ -9,9 +9,18 @@ import { ref } from "vue";
 import { getConsent } from "@/api/token.js";
 import { MAX_RECORDING_SIZE, saveRecording } from "@/utils/recordings.js";
 import { uploadRecording } from "@/api/index.js";
+import { loadTtsStatus, synthesizeSpeech } from "@/api/tts.js";
+import {
+  cleanSpeechText,
+  loadVoices,
+  resolveVoice,
+  speakWithBrowser,
+  speechSupported,
+  splitSpeechText,
+  stopBrowserSpeech,
+} from "@/utils/speech.js";
 
-export const speechSupported =
-  typeof window !== "undefined" && "speechSynthesis" in window;
+export { speechSupported };
 export const SpeechRecognitionCtor =
   typeof window !== "undefined"
     ? window.SpeechRecognition || window.webkitSpeechRecognition
@@ -127,6 +136,16 @@ export function useInterviewMedia(options = {}) {
     silenceTimer: null,
     hadSpeech: false,
     speakToken: 0,
+    speakSession: null,
+    speechSessionActive: false,
+    voiceName: "",
+    // 服务端 TTS：未配置时保持 false，全部走浏览器播报。
+    tts: { configured: false, profiles: {}, voices: [], maxChars: 300 },
+    audioEl: null,
+    audioUrl: null,
+    audioAbort: null,
+    // 表达力：语音作答时长、停顿与填充词，提交时随答案一起上报。
+    delivery: { active: false, startedAt: 0, speechStartedAt: 0, lastSpeechEnd: 0, speechMs: 0, pauseMs: 0, pauseCount: 0 },
     barge: null,
   };
 
@@ -137,12 +156,27 @@ export function useInterviewMedia(options = {}) {
   const recordingUrl = ref("");
   const cameraHint = ref("");
   const voiceHint = ref("");
+  const voiceActual = ref("");
   const liveCaption = ref("");
   const liveCaptionOn = ref(true);
   const liveFinal = ref("");
   const liveInterim = ref("");
   const corrections = ref([]);
   const envEvents = ref([]);
+
+  // Chrome 的音色列表异步加载，提前预热，避免第一次播报退回系统默认音。
+  if (speechSupported) loadVoices().catch(() => {});
+  // 服务端 TTS 状态只在启动时拉一次；失败静默保持浏览器播报。
+  loadTtsStatus()
+    .then((status) => {
+      internal.tts = {
+        configured: Boolean(status && status.configured),
+        profiles: (status && status.profiles) || {},
+        voices: (status && status.voices) || [],
+        maxChars: Math.max(60, (status && status.maxChars) || 300),
+      };
+    })
+    .catch(() => {});
 
   let lastFaceMissingAt = 0;
   const objectUrls = [];
@@ -221,7 +255,12 @@ export function useInterviewMedia(options = {}) {
         return;
       }
       // 播报已结束但没触发 onend 时，及时释放麦克风，避免长期占用。
-      if (!window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+      // 分句播报在句间会有短暂空档，需用 speechSessionActive 标记整场播报尚未结束。
+      if (
+        !internal.speechSessionActive &&
+        !window.speechSynthesis.speaking &&
+        !window.speechSynthesis.pending
+      ) {
         stopBargeMonitor();
         return;
       }
@@ -244,36 +283,193 @@ export function useInterviewMedia(options = {}) {
     state.raf = requestAnimationFrame(tick);
   }
 
-  function stopSpeaking() {
-    internal.speakToken += 1;
-    stopBargeMonitor();
-    if (speechSupported) {
-      window.speechSynthesis.cancel();
+  function stopServerAudio() {
+    if (internal.audioAbort) {
+      try {
+        internal.audioAbort.abort();
+      } catch (_error) {
+        // 忽略
+      }
+      internal.audioAbort = null;
+    }
+    if (internal.audioEl) {
+      try {
+        internal.audioEl.pause();
+      } catch (_error) {
+        // 忽略
+      }
+      internal.audioEl.src = "";
+      internal.audioEl = null;
+    }
+    if (internal.audioUrl) {
+      try {
+        URL.revokeObjectURL(internal.audioUrl);
+      } catch (_error) {
+        // 忽略
+      }
+      internal.audioUrl = null;
     }
   }
+
+  function stopSpeaking() {
+    internal.speakToken += 1;
+    internal.speechSessionActive = false;
+    stopBargeMonitor();
+    if (internal.speakSession) {
+      try {
+        internal.speakSession.cancel();
+      } catch (_error) {
+        // 忽略
+      }
+      internal.speakSession = null;
+    }
+    stopServerAudio();
+    stopBrowserSpeech();
+  }
+
+  function startBrowserSpeech(text, token, options = {}) {
+    if (!speechSupported) return false;
+    stopBargeMonitor();
+    const voice = resolveVoice(internal.voice) || null;
+    internal.voiceName = voice ? voice.name : "系统默认音色";
+    voiceActual.value = internal.voiceName;
+    const session = speakWithBrowser(text, {
+      profileKey: internal.voice,
+      rate: internal.rate,
+      voice,
+      onEnd: () => {
+        internal.speechSessionActive = false;
+        stopBargeMonitor();
+        // 手动停止/切题会递增 token，只有正常播报结束才触发回调。
+        if (token === internal.speakToken && typeof options.onEnd === "function") {
+          options.onEnd();
+        }
+      },
+      onError: () => {
+        internal.speechSessionActive = false;
+      },
+    });
+    internal.speakSession = session;
+    internal.speechSessionActive = true;
+    // 首读题目时不允许打断；只有重听/试听才监听麦克风做 barge-in。
+    if (options.allowBargeIn !== false) startBargeMonitor(token);
+    return true;
+  }
+
+  function playAudioBlob(blob, token) {
+    return new Promise((resolve) => {
+      if (token !== internal.speakToken) {
+        resolve(false);
+        return;
+      }
+      let url = "";
+      try {
+        url = URL.createObjectURL(blob);
+      } catch (_error) {
+        resolve(false);
+        return;
+      }
+      const audio = new Audio(url);
+      internal.audioEl = audio;
+      internal.audioUrl = url;
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        audio.onended = null;
+        audio.onerror = null;
+        try {
+          audio.pause();
+        } catch (_error) {
+          // 忽略
+        }
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_error) {
+          // 忽略
+        }
+        if (internal.audioEl === audio) internal.audioEl = null;
+        if (internal.audioUrl === url) internal.audioUrl = null;
+        resolve(ok);
+      };
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+      const played = audio.play();
+      if (played && typeof played.catch === "function") {
+        played.catch(() => finish(false));
+      }
+    });
+  }
+
+  async function startServerSpeech(text, token, options = {}) {
+    const chunks = splitSpeechText(cleanSpeechText(text), internal.tts.maxChars || 300);
+    if (!chunks.length) {
+      if (typeof options.onEnd === "function") options.onEnd();
+      return;
+    }
+    const voiceId = internal.tts.profiles[internal.voice] || internal.voice;
+    const matched = internal.tts.voices.find((item) => item.id === voiceId);
+    internal.voiceName = matched ? matched.label : "服务端音色";
+    voiceActual.value = internal.voiceName;
+    internal.speechSessionActive = true;
+    // 首读题目时不允许打断；只有重听/试听才监听麦克风做 barge-in。
+    if (options.allowBargeIn !== false) startBargeMonitor(token);
+
+    let index = 0;
+    while (index < chunks.length) {
+      if (token !== internal.speakToken || !internal.speechSessionActive) return;
+      const controller = new AbortController();
+      internal.audioAbort = controller;
+      let blob = null;
+      try {
+        blob = await synthesizeSpeech(chunks[index], {
+          voice: voiceId,
+          rate: internal.rate,
+          signal: controller.signal,
+        });
+      } catch (_error) {
+        if (token !== internal.speakToken) return;
+        internal.audioAbort = null;
+        internal.speechSessionActive = false;
+        // 服务端失败：把当前及剩余句子交给浏览器播报。
+        if (startBrowserSpeech(chunks.slice(index).join(" "), token, options)) return;
+        if (typeof options.onEnd === "function") options.onEnd();
+        return;
+      }
+      internal.audioAbort = null;
+      if (token !== internal.speakToken) return;
+      const played = await playAudioBlob(blob, token);
+      if (!played) {
+        if (token !== internal.speakToken) return;
+        internal.speechSessionActive = false;
+        if (startBrowserSpeech(chunks.slice(index).join(" "), token, options)) return;
+        if (typeof options.onEnd === "function") options.onEnd();
+        return;
+      }
+      index += 1;
+    }
+    if (token !== internal.speakToken) return;
+    internal.speechSessionActive = false;
+    stopBargeMonitor();
+    if (typeof options.onEnd === "function") options.onEnd();
+  }
+
   function speakText(text, options = {}) {
-    if (!speechSupported || !text) return;
+    if (!text) return;
+    if (!speechSupported && !internal.tts.configured) return;
     stopSpeaking();
     const token = internal.speakToken;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "zh-CN";
-    utterance.rate = internal.rate;
-    utterance.pitch = internal.pitch || 1;
-    utterance.onend = () => {
-      stopBargeMonitor();
-      // 手动停止/切题会递增 token，只有正常播报结束才触发回调。
-      if (token === internal.speakToken && typeof options.onEnd === "function") {
-        options.onEnd();
-      }
-    };
-    utterance.onerror = stopBargeMonitor;
-    window.speechSynthesis.speak(utterance);
-    startBargeMonitor(token);
+    if (internal.tts.configured) {
+      startServerSpeech(text, token, options);
+      return;
+    }
+    startBrowserSpeech(text, token, options);
   }
   function setSpeechPrefs({ voice, rate, pitch, speechOn }) {
     if (voice !== undefined) {
       internal.voice = voice;
-      internal.pitch = pitch === undefined ? internal.pitch : pitch;
+      // 保留 pitch 参数以兼容旧调用，但不再用它伪造音色。
+      internal.pitch = pitch === undefined ? 1 : 1;
     }
     if (rate !== undefined) internal.rate = Number(rate) || 1;
     if (speechOn !== undefined) {
@@ -358,6 +554,89 @@ export function useInterviewMedia(options = {}) {
     target.value = String(target.value).split(item.from).join(item.to);
     target.dispatchEvent(new Event("input", { bubbles: true }));
     target.focus();
+  }
+
+  /* ---------------- 表达力指标（语音作答） ---------------- */
+  function resetDelivery() {
+    internal.delivery = {
+      active: false,
+      startedAt: 0,
+      speechStartedAt: 0,
+      lastSpeechEnd: 0,
+      speechMs: 0,
+      pauseMs: 0,
+      pauseCount: 0,
+    };
+  }
+
+  function markDeliveryStart() {
+    resetDelivery();
+    internal.delivery.active = true;
+    internal.delivery.startedAt = Date.now();
+  }
+
+  function markDeliverySpeechStart() {
+    const state = internal.delivery;
+    if (!state.active) return;
+    const now = Date.now();
+    if (state.lastSpeechEnd) {
+      const gap = now - state.lastSpeechEnd;
+      if (gap >= 600) {
+        state.pauseMs += gap;
+        state.pauseCount += 1;
+      }
+      state.lastSpeechEnd = 0;
+    }
+    if (!state.speechStartedAt) state.speechStartedAt = now;
+  }
+
+  function markDeliverySpeechEnd() {
+    const state = internal.delivery;
+    if (!state.active) return;
+    const now = Date.now();
+    if (state.speechStartedAt) {
+      state.speechMs += now - state.speechStartedAt;
+      state.speechStartedAt = 0;
+    }
+    state.lastSpeechEnd = now;
+  }
+
+  /** 提交时取出本次语音作答的表达力；文字作答返回 null。 */
+  function takeDelivery(text) {
+    const state = internal.delivery;
+    if (!state.active || !state.startedAt) return null;
+    const now = Date.now();
+    if (state.speechStartedAt) {
+      state.speechMs += now - state.speechStartedAt;
+    }
+    const totalSeconds = Math.max(0, (now - state.startedAt) / 1000);
+    const speechSeconds = Math.max(0, state.speechMs / 1000);
+    const value = String(text || "");
+    const chars = value.replace(/[\s，。！？；：、,.!?;:（）()【】\[\]]/g, "").length;
+    const perMinute = speechSeconds >= 3 ? Math.round((chars / speechSeconds) * 60) : null;
+    const fillerCount = FILLER_WORDS.reduce(
+      (sum, word) => sum + value.split(word).length - 1,
+      0
+    );
+    const repeats = (value.match(REPEAT_PATTERN) || []).length;
+    const starKeywords = ["背景", "任务", "目标", "行动", "做法", "结果", "数据", "指标", "复盘", "总结"];
+    const starHits = starKeywords.filter((word) => value.includes(word));
+    const result = {
+      source: "speech",
+      duration_seconds: Math.round(totalSeconds),
+      speech_seconds: Math.round(speechSeconds),
+      pause_ms: Math.round(state.pauseMs),
+      pause_count: state.pauseCount,
+      chars,
+      chars_per_minute: perMinute,
+      filler_count: fillerCount,
+      filler_per_minute: speechSeconds >= 3 ? Math.round((fillerCount / speechSeconds) * 60) : null,
+      repeat_count: repeats,
+      pace: perMinute === null ? "unknown" : perMinute < 180 ? "slow" : perMinute > 320 ? "fast" : "ok",
+      structure_keywords: starHits,
+    };
+    resetDelivery();
+    return result;
   }
 
   /* ---------------- 环境事件 ---------------- */
@@ -696,6 +975,7 @@ export function useInterviewMedia(options = {}) {
 
   function bindRecognition(textarea) {
     stopRecognition();
+    markDeliveryStart();
     if (!SpeechRecognitionCtor) {
       voiceHint.value = "当前浏览器不支持语音作答（可尝试 Chrome / Edge），请直接键盘输入。";
       return null;
@@ -720,9 +1000,11 @@ export function useInterviewMedia(options = {}) {
     // 浏览器自带语音端点检测：说话结束 1.2 秒后没有新内容就自动停止收音。
     recognition.onspeechstart = () => {
       internal.hadSpeech = true;
+      markDeliverySpeechStart();
       clearSilenceTimer();
     };
     recognition.onspeechend = () => {
+      markDeliverySpeechEnd();
       if (!internal.recognizing || !internal.hadSpeech) return;
       armSilenceStop();
     };
@@ -749,7 +1031,10 @@ export function useInterviewMedia(options = {}) {
         }
       }
       // 播报过程中用户直接开口：识别到内容就停止播报，实现主动打断。
-      if ((heard || interim.trim()) && speechSupported && window.speechSynthesis.speaking) {
+      if (
+        (heard || interim.trim()) &&
+        (internal.speechSessionActive || (speechSupported && window.speechSynthesis.speaking))
+      ) {
         stopSpeaking();
         voiceHint.value = "检测到你在说话，已暂停播报。";
       }
@@ -844,6 +1129,7 @@ export function useInterviewMedia(options = {}) {
     recordingUrl,
     cameraHint,
     voiceHint,
+    voiceActual,
     liveCaption,
     liveCaptionOn,
     liveFinal,
@@ -854,7 +1140,8 @@ export function useInterviewMedia(options = {}) {
     isSpeechOn: () => internal.speechOn,
     getVoice: () => internal.voice,
     getRate: () => internal.rate,
-    getPitch: () => internal.pitch,
+    getPitch: () => 1,
+    getVoiceName: () => internal.voiceName,
     spokenKey: () => internal.spokenKey,
     setSpokenKey: (key) => {
       internal.spokenKey = key;
@@ -878,6 +1165,10 @@ export function useInterviewMedia(options = {}) {
     rollRecording,
     bindRecognition,
     stopRecognition,
+    markDeliveryStart,
+    markDeliverySpeechStart,
+    markDeliverySpeechEnd,
+    takeDelivery,
     resetTranscript,
     applyCorrection,
     releaseMedia,

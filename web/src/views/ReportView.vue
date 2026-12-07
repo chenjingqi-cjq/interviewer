@@ -492,6 +492,24 @@ const knowledgeRows = computed(() => {
     }));
 });
 
+const delivery = computed(() => {
+  const value = report.value && report.value.delivery;
+  return value && typeof value === "object" ? value : null;
+});
+
+const deliveryPace = computed(() => {
+  const rate = Number(delivery.value && delivery.value.avg_chars_per_minute);
+  if (!Number.isFinite(rate) || rate <= 0) return "样本不足";
+  if (rate < 180) return "偏慢";
+  if (rate > 320) return "偏快";
+  return "合适";
+});
+
+const deliveryPause = computed(() => {
+  const seconds = Number(delivery.value && delivery.value.total_pause_seconds);
+  return Number.isFinite(seconds) ? Math.round(seconds) : 0;
+});
+
 const errorPatterns = computed(() => {
   const list = Array.isArray(report.value && report.value.error_patterns) ? report.value.error_patterns : [];
   return list
@@ -1404,6 +1422,35 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
             <p class="field-hint">作答 {{ item.count }} 次</p>
           </div>
         </div>
+      </div>
+
+      <div v-if="(!isQuick || quickExpanded) && delivery" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">表达力 <AigcBadge title="根据语音作答的时长、停顿与口头语统计，仅作练习参考。" /></h2>
+            <p class="muted">基于 {{ delivery.sample_count || 0 }} 次语音作答；文字作答不计入表达力统计。</p>
+          </div>
+        </div>
+        <div class="delivery-grid">
+          <div class="delivery-item">
+            <span class="mono-label">语速</span>
+            <strong>{{ delivery.avg_chars_per_minute || "-" }} 字/分</strong>
+            <p class="field-hint">{{ deliveryPace }}</p>
+          </div>
+          <div class="delivery-item">
+            <span class="mono-label">停顿</span>
+            <strong>{{ deliveryPause }} 秒</strong>
+            <p class="field-hint">累计静音时长</p>
+          </div>
+          <div class="delivery-item">
+            <span class="mono-label">口头语</span>
+            <strong>{{ delivery.avg_filler_per_minute || 0 }} 次/分</strong>
+            <p class="field-hint">嗯、那个、就是说</p>
+          </div>
+        </div>
+        <ul v-if="delivery.tips && delivery.tips.length" class="delivery-tips">
+          <li v-for="(tip, idx) in delivery.tips" :key="idx">{{ tip }}</li>
+        </ul>
       </div>
 
       <div v-if="(!isQuick || quickExpanded) && errorPatterns.length" class="card">
@@ -4865,6 +4912,40 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   .report-page .quick-highlight,
   .report-page #report-feedback {
     padding: 16px;
+  }
+}
+
+.delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 4px;
+}
+
+.delivery-item {
+  padding: 12px 14px;
+  border: 1px solid var(--cue-line, #e3ddd2);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.delivery-item strong {
+  display: block;
+  margin: 4px 0 2px;
+  font-size: 20px;
+}
+
+.delivery-tips {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--cue-muted, #6b655c);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+@media (max-width: 720px) {
+  .delivery-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>
