@@ -226,4 +226,40 @@ function metricDiffs(item) {
     min-width: 0;
   }
 }
+
+/* 移动端：返回入口全宽，指标块换行避免撑破卡片 */
+@media (max-width: 640px) {
+  .changelog-page > .page-head > .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .changelog-item {
+    gap: 12px;
+  }
+
+  .changelog-feedback {
+    font-size: 14.5px;
+  }
+
+  .changelog-changes {
+    padding-left: 16px;
+    font-size: 13.5px;
+  }
+
+  .changelog-metrics {
+    gap: 8px;
+  }
+
+  .metric-chip {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    width: 100%;
+  }
+
+  .metric-name,
+  .metric-values {
+    overflow-wrap: anywhere;
+  }
+}
 </style>

@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api import (
     admin,
     admin_content,
+    admin_positions_sync,
     admin_rbac,
     analytics,
     auth,
@@ -44,6 +45,7 @@ from app.api import (
     weekly,
     wrong_book,
     company_packs,
+    voice_ws,
 )
 from app.config import load_env
 from app.db import (
@@ -121,6 +123,7 @@ app.include_router(auth.me_router)
 app.include_router(admin.router)
 app.include_router(admin_content.router)
 app.include_router(admin_content.public_router)
+app.include_router(admin_positions_sync.router)
 app.include_router(admin_rbac.router)
 app.include_router(analytics.router)
 app.include_router(resumes.router)
@@ -142,6 +145,8 @@ app.include_router(coverage.router)
 app.include_router(quality.router)
 app.include_router(admin_metrics.router)
 app.include_router(question_feedback.router)
+# 实时语音面试网关（P1）：WebSocket + 流式 LLM，文本回推。
+app.include_router(voice_ws.router)
 
 
 @app.on_event("startup")

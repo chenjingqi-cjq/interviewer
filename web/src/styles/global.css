@@ -1,4 +1,4 @@
-﻿:root {
+﻿﻿:root {
   /* ==== Ink & Signal：与主题无关的调色板与字体令牌 ==== */
   --paper: #F5F0E4;
   --paper-2: #EFE9DD;
@@ -7342,6 +7342,257 @@ textarea:focus {
   }
   .jobs-aside-group {
     flex: 1 1 160px;
+  }
+}
+
+/* ================================================================
+   移动端 App 外壳（Phase 0）
+   只放全局令牌与小工具类，具体页面结构在各自组件里收敛。
+   ================================================================ */
+:root {
+  --tap-min: 44px;
+  --bottom-nav-h: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* 仅屏幕阅读器可见：语音答题的隐藏输入框、辅助说明等 */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+@media (max-width: 1024px) {
+  /* 一级页面已经用 BottomNav，顶部抽屉菜单不再重复出现 */
+  .has-bottom-nav .mobile-menu {
+    display: none;
+  }
+
+  .has-bottom-nav .app-main {
+    padding-bottom: calc(var(--bottom-nav-h) + 28px + var(--safe-bottom));
+  }
+}
+
+@media (max-width: 640px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  .app-main {
+    padding-top: 18px;
+    padding-bottom: 32px;
+  }
+
+  .page-head h1 {
+    font-size: clamp(24px, 7vw, 30px);
+    line-height: 1.2;
+  }
+
+  .card {
+    padding: 16px;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+
+  .actions .btn {
+    width: 100%;
+  }
+
+  .has-bottom-nav .app-footer {
+    display: none;
+  }
+
+  /* 后台与数据页的表格统一在容器内横向滚动，避免撑破页面 */
+  .table-wrap,
+  .admin-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ================================================================
+   运营后台响应式
+   只做可用性收敛：表格容器内横滚、筛选堆叠、弹窗手机全屏。
+   桌面端（>1024px）不命中任何规则，视觉保持不变。
+   ================================================================ */
+
+/* 平板及以下：表格容器内横滚，列宽不被压缩变形 */
+@media (max-width: 1024px) {
+  .admin-page,
+  .admin-shell,
+  .admin-tab-panel,
+  .admin-content {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .admin-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .admin-table-wrap .admin-table {
+    min-width: 720px;
+  }
+
+  /* 组件通过内联 width 覆盖了默认宽度，需再次约束在视口内 */
+  .admin-modal {
+    max-width: 100%;
+  }
+
+  /* 弹窗内表格同样不允许被压扁，交给弹窗正文横向滚动 */
+  .admin-modal-body {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .admin-modal-body .admin-table {
+    min-width: 480px;
+  }
+}
+
+/* ≤768px：筛选区 / 工具栏纵向堆叠，控件全宽、触控高度足够 */
+@media (max-width: 768px) {
+  .admin-page .card-head {
+    flex-wrap: wrap;
+  }
+
+  .admin-users-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .admin-filter-group {
+    width: 100%;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .admin-filter-group > .label {
+    width: 100%;
+    margin-bottom: 2px;
+  }
+
+  .admin-filter-group input[type="text"],
+  .admin-filter-group select {
+    width: 100% !important;
+    min-height: var(--tap-min, 44px);
+    /* 16px 避免 iOS 聚焦时自动放大 */
+    font-size: 16px;
+  }
+
+  .admin-filter-group > .btn,
+  .admin-filter-group > button {
+    flex: 1 1 140px;
+    min-height: var(--tap-min, 44px);
+  }
+
+  .admin-chip-form input[type="text"],
+  .admin-chip-form select {
+    width: 100%;
+    min-height: var(--tap-min, 44px);
+  }
+
+  /* 分页与批量操作按钮可换行 */
+  .admin-pagination {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 8px;
+  }
+
+  .admin-pagination .btn,
+  .admin-actions .btn {
+    min-height: var(--tap-min, 44px);
+  }
+
+  .admin-modal-actions {
+    flex-wrap: wrap;
+  }
+
+  .admin-modal-actions .btn {
+    flex: 1 1 auto;
+    min-height: var(--tap-min, 44px);
+  }
+
+  /* 正文与标题不横向溢出 */
+  .admin-page .page-title,
+  .admin-page .page-desc,
+  .admin-tab-panel .card-title,
+  .admin-detail-value {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+/* ≤640px：弹窗接近全屏，内部滚动、标题与页脚固定 */
+@media (max-width: 640px) {
+  .admin-modal-overlay {
+    padding: 8px;
+    align-items: center;
+  }
+
+  .admin-modal {
+    /* 组件通过内联 width 指定宽度，这里用 !important 收敛为满宽 */
+    width: 100% !important;
+    max-width: 100%;
+    max-height: 100%;
+    height: 100%;
+    border-radius: var(--radius-lg);
+  }
+
+  .admin-modal-head {
+    flex: 0 0 auto;
+    padding: 12px 16px;
+  }
+
+  .admin-modal-head .btn {
+    min-width: var(--tap-min, 44px);
+    min-height: var(--tap-min, 44px);
+  }
+
+  .admin-modal-title {
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 12px 16px;
+    overflow-y: auto;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .admin-modal-actions {
+    flex: 0 0 auto;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+  }
+
+  .admin-table-wrap .admin-table {
+    min-width: 720px;
+    font-size: 13px;
+  }
+
+  .admin-table th,
+  .admin-table td {
+    padding: 8px 10px;
   }
 }
 

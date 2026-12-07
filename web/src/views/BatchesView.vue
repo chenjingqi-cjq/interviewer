@@ -450,3 +450,81 @@ onUnmounted(stopPolling);
     </template>
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .page-head h1 {
+    overflow-wrap: anywhere;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .page {
+    overflow-wrap: anywhere;
+  }
+
+  .batch-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stat-chip {
+    padding: 10px 12px;
+  }
+
+  .list-item {
+    padding: 14px;
+  }
+
+  .item-actions {
+    width: 100%;
+  }
+
+  .item-actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .field input[type="text"],
+  .field textarea {
+    width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  :deep(.autocomplete-input) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .multi-file-list li {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .rank-table {
+    font-size: 13px;
+  }
+
+  .rank-table th,
+  .rank-table td {
+    padding: 10px;
+  }
+}
+</style>

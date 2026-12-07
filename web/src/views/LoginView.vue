@@ -1030,3 +1030,81 @@ onBeforeUnmount(() => {
   }
 }
 </style>
+
+<style scoped>
+/* 移动端：表单全宽、16px 字号避免 iOS 缩放、主操作不小于 44px */
+@media (max-width: 640px) {
+  .login-shell {
+    gap: 20px;
+  }
+
+  .login-aside {
+    padding: 0 2px;
+  }
+
+  .login-card {
+    padding: 18px;
+  }
+
+  .login-form input[type="text"],
+  .login-form input[type="password"],
+  .login-form input[type="tel"],
+  .login-form input[type="number"] {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .login-tabs {
+    gap: 0;
+  }
+
+  .login-tabs .tab-btn {
+    flex: 1 1 0;
+    min-height: 44px;
+    padding: 10px 4px;
+  }
+
+  .login-actions .btn-primary {
+    min-height: 48px;
+    font-size: 16px;
+  }
+
+  .login-alt-actions .btn,
+  .login-wechat .btn {
+    min-height: 44px;
+  }
+
+  .password-toggle {
+    width: 40px;
+    height: 40px;
+  }
+
+  .remember-account {
+    min-height: 44px;
+  }
+
+  .legal-agree {
+    line-height: 1.7;
+  }
+
+  .login-card .link-btn {
+    min-height: 44px;
+  }
+
+  .wx-qr-card {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .phone-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .phone-row .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+</style>

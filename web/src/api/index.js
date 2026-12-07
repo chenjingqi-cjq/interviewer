@@ -379,6 +379,15 @@ export function listScoreTrend(jobTitle = "", limit = 10) {
   return request(`/api/interviews/insights/trend?${params.toString()}`);
 }
 
+/** 同岗位成长：最近 N 场的总分曲线、六维变化、薄弱点状态与下一步建议。 */
+export function getGrowth(jobTitle = "", limit = 10) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (jobTitle) {
+    params.set("job_title", jobTitle);
+  }
+  return request(`/api/interviews/insights/growth?${params.toString()}`);
+}
+
 export function getReport(interviewId) {
   return request(`/api/interviews/${interviewId}/report`);
 }
@@ -586,6 +595,26 @@ export function deleteAdminPosition(id) {
   return request(`/api/admin/positions/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+export function listPositionSources() {
+  return request("/api/admin/positions/sources");
+}
+
+export function listPositionSyncRuns(limit = 10) {
+  return request(`/api/admin/positions/runs?limit=${encodeURIComponent(limit)}`);
+}
+
+export function syncAdminPositions(payload) {
+  return request("/api/admin/positions/sync", { method: "POST", body: payload });
+}
+
+export function importAdminPositions({ file, source = "dataset", replaceGenerated = false }) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("source", source);
+  form.append("replace_generated", replaceGenerated ? "true" : "false");
+  return request("/api/admin/positions/import", { method: "POST", body: form });
 }
 
 export function listAdminQuestions(params = {}) {

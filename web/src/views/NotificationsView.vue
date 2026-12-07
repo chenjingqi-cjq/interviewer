@@ -154,3 +154,38 @@ onMounted(() => load(1));
     </div>
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .notif-title {
+    overflow-wrap: anywhere;
+  }
+
+  .pagination {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .pagination .btn {
+    min-height: 44px;
+    height: auto;
+  }
+}
+</style>

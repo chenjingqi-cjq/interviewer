@@ -733,3 +733,63 @@ onMounted(async () => {
     </div>
   </section>
 </template>
+
+<style scoped>
+/* 移动端：资料字段上下排列、表单全宽、触控目标不小于 44px */
+@media (max-width: 640px) {
+  .profile-identity {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .profile-identity > div {
+    min-width: 0;
+  }
+
+  .profile-name {
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+
+  .profile-field {
+    padding: 10px 12px;
+  }
+
+  .profile-fields,
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nickname-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .nickname-form input {
+    max-width: none;
+  }
+
+  .nickname-form .btn {
+    width: 100%;
+  }
+
+  /* iOS 聚焦时字号小于 16px 会触发自动缩放 */
+  .page input[type="text"],
+  .page select,
+  .page textarea {
+    font-size: 16px;
+  }
+
+  .page .btn {
+    min-height: 44px;
+  }
+
+  .consent-desc {
+    overflow-wrap: anywhere;
+  }
+
+  .consent-actions {
+    align-items: center;
+  }
+}
+</style>
