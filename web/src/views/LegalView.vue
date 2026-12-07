@@ -81,20 +81,22 @@ const DOCS = [
       <p>我们重视你的个人信息保护。本政策依据《中华人民共和国个人信息保护法》《数据安全法》《网络安全法》等法律法规，说明本产品如何处理你的个人信息。</p>
 
       <h2>一、我们收集的信息</h2>
-      <table class="legal-table">
-        <thead>
-          <tr><th>类别</th><th>具体内容</th><th>使用目的</th><th>是否必需</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>账号信息</td><td>用户名、密码（仅保存单向哈希）、昵称、手机号（可选绑定，展示时脱敏）、微信 OpenID（如使用微信登录）</td><td>注册登录、账号安全、找回与通知</td><td>必需</td></tr>
-          <tr><td>简历与岗位材料</td><td>你上传的简历文件及其解析文本、目标岗位、职位描述（JD）</td><td>生成诊断结果与面试题目</td><td>使用相关功能时必需</td></tr>
-          <tr><td>面试记录</td><td>题目、作答文本或语音转写文本、作答耗时、评分明细、报告与训练计划</td><td>生成报告、复盘与训练建议</td><td>使用相关功能时必需</td></tr>
-          <tr><td>音视频</td><td>音视频采集授权通过后，用于设备检测、试录回放与语音作答的摄像头/麦克风实时画面；以及你在单场面试中开启「视频录制」后采集的作答录像</td><td>实时画面仅在本机处理与回放，不上传、不进入报告；作答录像保存在服务器，供你在任意设备回放与复盘</td><td>否（音视频采集为单独授权项，可跳过或随时撤回；未授权时全程纯文本作答，不请求摄像头与麦克风）</td></tr>
-          <tr><td>反馈信息</td><td>你提交的反馈内容与可选联系方式</td><td>问题处理与服务改进</td><td>否</td></tr>
-          <tr><td>授权与审计</td><td>协议同意的版本与时间、敏感操作日志（如数据导出、注销、权限变更）</td><td>合规留痕与安全审计</td><td>必需</td></tr>
-          <tr><td>设备与访问信息</td><td>访问时间、请求路径、错误标识等运行日志</td><td>故障排查与安全防护</td><td>必需</td></tr>
-        </tbody>
-      </table>
+      <div class="legal-table-wrap">
+        <table class="legal-table">
+          <thead>
+            <tr><th>类别</th><th>具体内容</th><th>使用目的</th><th>是否必需</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>账号信息</td><td>用户名、密码（仅保存单向哈希）、昵称、手机号（可选绑定，展示时脱敏）、微信 OpenID（如使用微信登录）</td><td>注册登录、账号安全、找回与通知</td><td>必需</td></tr>
+            <tr><td>简历与岗位材料</td><td>你上传的简历文件及其解析文本、目标岗位、职位描述（JD）</td><td>生成诊断结果与面试题目</td><td>使用相关功能时必需</td></tr>
+            <tr><td>面试记录</td><td>题目、作答文本或语音转写文本、作答耗时、评分明细、报告与训练计划</td><td>生成报告、复盘与训练建议</td><td>使用相关功能时必需</td></tr>
+            <tr><td>音视频</td><td>音视频采集授权通过后，用于设备检测、试录回放与语音作答的摄像头/麦克风实时画面；以及你在单场面试中开启「视频录制」后采集的作答录像</td><td>实时画面仅在本机处理与回放，不上传、不进入报告；作答录像保存在服务器，供你在任意设备回放与复盘</td><td>否（音视频采集为单独授权项，可跳过或随时撤回；未授权时全程纯文本作答，不请求摄像头与麦克风）</td></tr>
+            <tr><td>反馈信息</td><td>你提交的反馈内容与可选联系方式</td><td>问题处理与服务改进</td><td>否</td></tr>
+            <tr><td>授权与审计</td><td>协议同意的版本与时间、敏感操作日志（如数据导出、注销、权限变更）</td><td>合规留痕与安全审计</td><td>必需</td></tr>
+            <tr><td>设备与访问信息</td><td>访问时间、请求路径、错误标识等运行日志</td><td>故障排查与安全防护</td><td>必需</td></tr>
+          </tbody>
+        </table>
+      </div>
       <p>我们不会收集与面试练习无关的通讯录、短信、精确位置、相册等信息。</p>
 
       <h2>二、信息如何使用</h2>
@@ -277,3 +279,57 @@ watch(
     </div>
   </section>
 </template>
+
+<style scoped>
+/* 移动端：目录横向滚动、正文字号与留白收敛、表格容器内横向滚动 */
+@media (max-width: 640px) {
+  .legal-page > .page-head .actions .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .legal-nav {
+    gap: 8px;
+  }
+
+  .legal-nav-item {
+    min-width: 160px;
+    padding: 12px;
+  }
+
+  .legal-doc {
+    padding: 16px;
+  }
+
+  .legal-doc-body {
+    font-size: 13.5px;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+  }
+
+  .legal-doc-body :deep(h2) {
+    margin: 20px 0 8px;
+    font-size: 15px;
+  }
+
+  .legal-doc-body :deep(ul) {
+    padding-left: 18px;
+  }
+
+  .legal-doc-body :deep(.legal-table-wrap) {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .legal-doc-body :deep(.legal-table) {
+    min-width: 560px;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1024px) {
+  .legal-doc {
+    padding: 22px;
+  }
+}
+</style>

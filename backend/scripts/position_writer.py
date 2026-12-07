@@ -33,7 +33,7 @@ INSERT_SQL = (
     "INSERT INTO positions "
     "(title, company, industry, city, education, experience, jd_text, skills_json, "
     "domain, status, created_at, updated_at) "
-    "VALUES (%s, %s, %s, '全国', '本科', '3-5年', %s, %s, %s, 'active', %s, %s)"
+    "VALUES (%s, %s, %s, '全国', %s, '3-5年', %s, %s, %s, 'active', %s, %s)"
 )
 
 
@@ -47,7 +47,11 @@ def _build_jd(industry: str, title: str, skills: list[str]) -> str:
 
 
 def run(domain: str, industry: str, companies: list[str],
-        jobs: list[tuple[str, list[str]]]) -> None:
+        jobs: list[tuple]) -> None:
+    """jobs 每项为 (title, skills) 或 (title, skills, education)。
+
+    第三项可选：缺省仍写入「本科」，需要大专/中专岗位时显式传入学历。
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -63,7 +67,9 @@ def run(domain: str, industry: str, companies: list[str],
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             inserted = 0
             skipped = []
-            for idx, (title, skills) in enumerate(jobs):
+            for idx, job in enumerate(jobs):
+                title, skills = job[0], job[1]
+                education = job[2] if len(job) > 2 else "本科"
                 if title in existing:
                     skipped.append(title)
                     continue
@@ -71,7 +77,7 @@ def run(domain: str, industry: str, companies: list[str],
                 cur.execute(
                     INSERT_SQL,
                     (
-                        title, company, industry,
+                        title, company, industry, education,
                         _build_jd(industry, title, skills),
                         json.dumps(skills, ensure_ascii=False),
                         domain, now, now,

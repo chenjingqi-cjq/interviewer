@@ -144,4 +144,42 @@ function categoryOf(item) {
     grid-template-columns: 1fr;
   }
 }
+
+/* 移动端：筛选按钮纵向全宽，卡片与重试按钮保证 44px 触控高度 */
+@media (max-width: 640px) {
+  .feedback-wall-page > .page-head > .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .feedback-filters {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .feedback-filters .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .feedback-wall-page .btn-small {
+    min-height: 44px;
+  }
+
+  .feedback-wall-grid {
+    gap: 10px;
+  }
+
+  .feedback-card {
+    padding: 16px;
+  }
+
+  .feedback-card-head {
+    flex-wrap: wrap;
+  }
+
+  .feedback-content {
+    overflow-wrap: anywhere;
+  }
+}
 </style>

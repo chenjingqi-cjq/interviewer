@@ -40,6 +40,13 @@ const FILLER_WORDS = ["嗯", "呃", "啊", "那个", "就是说"];
 // 相邻重复片段，如「然后然后」「我们我们」。
 const REPEAT_PATTERN = /([\u4e00-\u9fa5]{2,4})\1+/g;
 
+// 静音自动结束：识别到说话结束后再等 1.2 秒，确认没有继续说话再停止收音。
+const SILENCE_STOP_MS = 1200;
+// 播报打断：麦克风音量连续 3 帧超过阈值，判定用户开始说话。
+const BARGE_RMS_THRESHOLD = 0.035;
+const BARGE_HIT_FRAMES = 3;
+const BARGE_GRACE_MS = 600;
+
 const RECORDING_MIME_CANDIDATES = [
   "video/webm;codecs=vp8,opus",
   "video/webm",
@@ -83,6 +90,7 @@ export function useInterviewMedia(options = {}) {
   // 视图层提供的回调：警告提示与无人画面事件（面试页用于 finish 上报）。
   const onNotice = options.onNotice || (() => {});
   const onFaceMissing = options.onFaceMissing || (() => {});
+  const onBargeIn = typeof options.onBargeIn === "function" ? options.onBargeIn : null;
 
   // 原生对象（stream / recorder / recognition）不放进响应式，避免被代理后行为异常。
   const internal = {
@@ -115,6 +123,11 @@ export function useInterviewMedia(options = {}) {
     transcriptTarget: null,
     transcriptHandler: null,
     sessionFinal: "",
+    // P0 实时语音：静音自动结束与播报打断
+    silenceTimer: null,
+    hadSpeech: false,
+    speakToken: 0,
+    barge: null,
   };
 
   // 模板绑定用的响应式状态
@@ -154,20 +167,108 @@ export function useInterviewMedia(options = {}) {
     };
   }
 
-  /* ---------------- 语音播报 ---------------- */
+  /* ---------------- 语音播报 / 打断 ---------------- */
+  function stopBargeMonitor() {
+    const state = internal.barge;
+    if (!state) return;
+    internal.barge = null;
+    if (state.raf) cancelAnimationFrame(state.raf);
+    try {
+      state.ctx.close();
+    } catch (_error) {
+      // 上下文已关闭时忽略
+    }
+    state.stream.getTracks().forEach((track) => track.stop());
+  }
+
+  /** 播报期间监听麦克风音量，用户开口即停止播报（P0 抢占打断）。 */
+  async function startBargeMonitor(token) {
+    // 正在语音识别时由识别结果负责打断，避免重复占用麦克风。
+    if (internal.recognizing) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (_error) {
+      return; // 无麦克风权限时静默跳过，不影响播报
+    }
+    if (token !== internal.speakToken) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    let ctx;
+    try {
+      ctx = new AudioCtx();
+    } catch (_error) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    const state = { token, stream, ctx, raf: 0, hits: 0, startedAt: Date.now() };
+    internal.barge = state;
+    const tick = () => {
+      if (!internal.barge || internal.barge.token !== token) return;
+      if (Date.now() - state.startedAt < BARGE_GRACE_MS) {
+        state.raf = requestAnimationFrame(tick);
+        return;
+      }
+      // 播报已结束但没触发 onend 时，及时释放麦克风，避免长期占用。
+      if (!window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+        stopBargeMonitor();
+        return;
+      }
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 1) {
+        const value = (data[i] - 128) / 128;
+        sum += value * value;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      state.hits = rms > BARGE_RMS_THRESHOLD ? state.hits + 1 : 0;
+      if (state.hits >= BARGE_HIT_FRAMES) {
+        stopSpeaking();
+        voiceHint.value = "检测到你在说话，已暂停播报。";
+        if (onBargeIn) onBargeIn();
+        return;
+      }
+      state.raf = requestAnimationFrame(tick);
+    };
+    state.raf = requestAnimationFrame(tick);
+  }
+
   function stopSpeaking() {
+    internal.speakToken += 1;
+    stopBargeMonitor();
     if (speechSupported) {
       window.speechSynthesis.cancel();
     }
   }
-  function speakText(text) {
+  function speakText(text, options = {}) {
     if (!speechSupported || !text) return;
     stopSpeaking();
+    const token = internal.speakToken;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "zh-CN";
     utterance.rate = internal.rate;
     utterance.pitch = internal.pitch || 1;
+    utterance.onend = () => {
+      stopBargeMonitor();
+      // 手动停止/切题会递增 token，只有正常播报结束才触发回调。
+      if (token === internal.speakToken && typeof options.onEnd === "function") {
+        options.onEnd();
+      }
+    };
+    utterance.onerror = stopBargeMonitor;
     window.speechSynthesis.speak(utterance);
+    startBargeMonitor(token);
   }
   function setSpeechPrefs({ voice, rate, pitch, speechOn }) {
     if (voice !== undefined) {
@@ -553,7 +654,27 @@ export function useInterviewMedia(options = {}) {
   }
 
   /* ---------------- 语音识别 ---------------- */
+  function clearSilenceTimer() {
+    if (internal.silenceTimer) {
+      clearTimeout(internal.silenceTimer);
+      internal.silenceTimer = null;
+    }
+  }
+
+  /** 说话结束后延时收尾；期间再次开口会取消，避免打断用户思路。 */
+  function armSilenceStop() {
+    clearSilenceTimer();
+    internal.silenceTimer = setTimeout(() => {
+      internal.silenceTimer = null;
+      if (!internal.recognizing) return;
+      stopRecognition();
+      voiceHint.value = "已检测到你停止说话，语音输入自动结束；确认转写内容后点提交。";
+    }, SILENCE_STOP_MS);
+  }
+
   function stopRecognition() {
+    clearSilenceTimer();
+    internal.hadSpeech = false;
     internal.recognizing = false;
     recognizing.value = false;
     clearLiveCaption();
@@ -596,8 +717,19 @@ export function useInterviewMedia(options = {}) {
     recognition.lang = "zh-CN";
     recognition.continuous = true;
     recognition.interimResults = true;
+    // 浏览器自带语音端点检测：说话结束 1.2 秒后没有新内容就自动停止收音。
+    recognition.onspeechstart = () => {
+      internal.hadSpeech = true;
+      clearSilenceTimer();
+    };
+    recognition.onspeechend = () => {
+      if (!internal.recognizing || !internal.hadSpeech) return;
+      armSilenceStop();
+    };
     recognition.onresult = (event) => {
+      clearSilenceTimer();
       let interim = "";
+      let heard = "";
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
         const transcript = result[0] && result[0].transcript ? result[0].transcript : "";
@@ -608,6 +740,7 @@ export function useInterviewMedia(options = {}) {
             voiceHint.value = "有一句识别把握不高，请核对转写内容。";
           }
           if (transcript.trim()) {
+            heard = heard || transcript.trim();
             textarea.value = `${textarea.value}${textarea.value.endsWith(" ") || !textarea.value ? "" : " "}${transcript.trim()} `;
             textarea.dispatchEvent(new Event("input", { bubbles: true }));
           }
@@ -615,6 +748,13 @@ export function useInterviewMedia(options = {}) {
           interim += transcript;
         }
       }
+      // 播报过程中用户直接开口：识别到内容就停止播报，实现主动打断。
+      if ((heard || interim.trim()) && speechSupported && window.speechSynthesis.speaking) {
+        stopSpeaking();
+        voiceHint.value = "检测到你在说话，已暂停播报。";
+      }
+      // 部分浏览器不触发 onspeechend，用最终结果作为兜底：再有 1.2 秒静默就收尾。
+      if (heard) armSilenceStop();
       liveInterim.value = interim.trim();
       setLiveCaption(interim.trim());
     };
@@ -641,6 +781,8 @@ export function useInterviewMedia(options = {}) {
       }
     };
     recognition.onend = () => {
+      clearSilenceTimer();
+      internal.hadSpeech = false;
       clearLiveCaption();
       liveInterim.value = "";
       if (internal.recognizing) {

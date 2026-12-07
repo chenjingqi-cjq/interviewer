@@ -18,6 +18,8 @@ const { notice, show, clear } = useNotice();
 
 const phase = ref(isQuick.value ? "quick" : "loading"); // loading | notfound | ready | quick
 const data = ref(null);
+// 手机端默认收起设备检测，把首屏留给面试信息与进入按钮；桌面端保持展开。
+const deviceOpen = ref(!window.matchMedia("(max-width: 640px)").matches);
 const errorMessage = ref("");
 let interviewStarted = false;
 
@@ -540,8 +542,12 @@ function skipToInterview() {
             <h2 class="card-title">设备与环境检测</h2>
             <p class="muted">画面、声音仅在本机用于检测，不会保存或上传。</p>
           </div>
+          <button type="button" class="btn btn-ghost btn-small" @click="deviceOpen = !deviceOpen">
+            {{ deviceOpen ? "收起检测" : "展开检测" }}
+          </button>
         </div>
 
+        <div v-show="deviceOpen" class="device-body">
         <div class="device-grid">
           <div class="device-item">
             <div class="device-name">摄像头</div>
@@ -603,6 +609,7 @@ function skipToInterview() {
           </div>
         </div>
         <p class="field-hint" v-if="env.statusText">{{ env.statusText }}</p>
+        </div>
       </div>
 
       <div class="card" v-else>
@@ -615,7 +622,7 @@ function skipToInterview() {
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" :disabled="!canStart" @click="startInterview">开始面试</button>
+        <button type="button" class="btn btn-primary" :disabled="!canStart" @click="startInterview">{{ settings.speech_input ? "进入语音模拟面试" : "进入模拟面试" }}</button>
         <button type="button" class="btn btn-secondary" @click="skipToInterview">跳过检测，直接开始</button>
         <router-link class="btn btn-ghost" to="/history">返回历史记录</router-link>
       </div>
@@ -665,6 +672,16 @@ function skipToInterview() {
 
   .quick-job {
     width: 100%;
+  }
+
+  /* 进入面试间是这一页唯一的主动作，固定在拇指可达区。 */
+  .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    gap: 8px;
+    padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(180deg, transparent, var(--bg) 22%);
   }
 }
 </style>

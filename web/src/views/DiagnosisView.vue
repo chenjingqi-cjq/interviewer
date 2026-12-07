@@ -169,3 +169,55 @@ onMounted(() => load(false));
     </template>
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .report-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .score-panel {
+    gap: 20px;
+  }
+}
+
+@media (max-width: 640px) {
+  .page {
+    overflow-wrap: anywhere;
+  }
+
+  .actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .score-panel {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+
+  .score-side {
+    flex: 1 1 100%;
+  }
+
+  .score-side h2 {
+    font-size: 18px;
+  }
+
+  :deep(.score-ring) {
+    margin-right: auto;
+    margin-left: auto;
+  }
+
+  .diagnosis-row-head {
+    flex-wrap: wrap;
+  }
+}
+</style>

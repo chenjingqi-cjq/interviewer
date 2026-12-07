@@ -381,4 +381,54 @@ onMounted(async () => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* 移动端：单列卡片、压缩间距、长文本换行 */
+@media (max-width: 640px) {
+  .share-hero {
+    gap: 14px;
+  }
+
+  .share-dim-grid {
+    gap: 8px;
+  }
+
+  .share-dim-item {
+    padding: 10px 12px;
+  }
+
+  .share-dim-value {
+    font-size: 20px;
+  }
+
+  .card-head {
+    margin-bottom: 12px;
+  }
+
+  .share-question-card {
+    padding: 14px;
+  }
+
+  .question-text {
+    font-size: 15.5px;
+  }
+
+  .feedback-list {
+    font-size: 12.5px;
+  }
+
+  .share-plan-details summary {
+    padding: 10px 0;
+  }
+
+  .knowledge-top {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 400px) {
+  .share-dim-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

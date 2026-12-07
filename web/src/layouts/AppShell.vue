@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 import AppHeader from "@/components/AppHeader.vue";
 import AppFooter from "@/components/AppFooter.vue";
 import BackToTop from "@/components/BackToTop.vue";
+import BottomNav from "@/components/ui/BottomNav.vue";
 import ConsentModal from "@/components/ConsentModal.vue";
 import LegalGate from "@/components/LegalGate.vue";
 import { useAuthStore } from "@/stores/auth.js";
@@ -25,6 +26,16 @@ const showLegalGate = computed(
     route.meta.public !== true &&
     auth.legal !== null &&
     auth.legal.accepted === false,
+);
+
+// 一级页面用底部导航；答题/报告/准备等流程页不显示，避免与主操作条冲突。
+const BOTTOM_NAV_NAMES = new Set(["home", "jobs", "jobDetail", "growth", "profile"]);
+const showBottomNav = computed(
+  () =>
+    !isExamMode.value &&
+    !showLegalGate.value &&
+    !auth.hasAdminAccess &&
+    BOTTOM_NAV_NAMES.has(String(route.name || "")),
 );
 
 async function bootstrap() {
@@ -63,7 +74,10 @@ watch(
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'exam-mode': isExamMode, 'candidate-v2': isCandidate }">
+  <div
+    class="app-shell"
+    :class="{ 'exam-mode': isExamMode, 'candidate-v2': isCandidate, 'has-bottom-nav': showBottomNav }"
+  >
     <AppHeader v-if="showHeader" :compact="showLegalGate" />
 
     <main id="app-main" class="container app-main" aria-live="polite">
@@ -71,6 +85,7 @@ watch(
       <RouterView v-else />
     </main>
 
+    <BottomNav v-if="showBottomNav" />
     <ConsentModal />
     <BackToTop v-if="!isExamMode && !isCandidate" />
     <AppFooter v-if="!isExamMode && !auth.hasAdminAccess && !isCandidate" />

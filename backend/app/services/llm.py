@@ -9,6 +9,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 
 from . import ai_log
 
@@ -17,6 +18,7 @@ logger = logging.getLogger("app.llm")
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_STREAM_TIMEOUT = 60.0
 DEFAULT_LOCAL_FT_BASE_URL = "http://127.0.0.1:8000/v1"
 DEFAULT_LOCAL_FT_MODEL = "teae-interviewer-7b"
 
@@ -76,6 +78,15 @@ def timeout_seconds() -> float:
         return DEFAULT_TIMEOUT
 
 
+def stream_timeout_seconds() -> float:
+    """流式接口相邻分片之间的最长等待；比普通请求宽，避免长回答被误杀。"""
+    try:
+        value = float(os.getenv("LLM_STREAM_TIMEOUT_SECONDS") or DEFAULT_STREAM_TIMEOUT)
+        return value if value > 0 else DEFAULT_STREAM_TIMEOUT
+    except ValueError:
+        return DEFAULT_STREAM_TIMEOUT
+
+
 def demo_mode() -> bool:
     """演示模式开关：DEMO_MODE 为 1/true/yes 时强制走规则引擎，无外网也能完成面试与报告。"""
     return (os.getenv("DEMO_MODE") or "").strip().lower() in {"1", "true", "yes"}
@@ -92,6 +103,8 @@ def is_enabled() -> bool:
 
 
 def engine_name() -> str:
+    if engine_mode() in {"mock", "test"}:
+        return "mock"
     if not is_enabled():
         return "fallback"
     return "local-ft" if is_local_ft() else "llm"
@@ -246,3 +259,128 @@ def complete_json(
         interview_id=interview_id,
     )
     return _extract_json(content)
+
+
+def _delta_content(obj: dict) -> str:
+    """从流式 chunk 的 choices[0].delta 里取文本。"""
+    try:
+        choices = obj.get("choices") or []
+        delta = choices[0].get("delta") or {}
+        content = delta.get("content")
+        if isinstance(content, list):
+            return "".join(
+                part.get("text", "") if isinstance(part, dict) else str(part)
+                for part in content
+            )
+        return content if isinstance(content, str) else ""
+    except (AttributeError, IndexError, TypeError):
+        return ""
+
+
+def _message_content(obj: dict) -> str:
+    """兼容服务端忽略 stream 参数、直接返回整段 JSON 的情况。"""
+    try:
+        choices = obj.get("choices") or []
+        content = (choices[0].get("message") or {}).get("content")
+        if isinstance(content, list):
+            return "".join(
+                part.get("text", "") if isinstance(part, dict) else str(part)
+                for part in content
+            )
+        return content if isinstance(content, str) else ""
+    except (AttributeError, IndexError, TypeError):
+        return ""
+
+
+def stream_chat(
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.7,
+) -> Iterator[str]:
+    """流式返回 OpenAI 兼容 chat/completions 的文本增量。
+
+    与 complete_json 共用 LLM_BASE_URL / LLM_MODEL / LLM_API_KEY 配置；
+    不可用时抛 LLMFallback，由调用方降级为规则回复。
+    `LLM_ENGINE=mock` 时输出固定分片，便于无外网环境验证 WebSocket 链路。
+    """
+    if engine_mode() in {"mock", "test"}:
+        chunks = ("好的，", "我先确认一下：", "你提到的关键动作是", "什么？", "能再具体说说吗？")
+        for chunk in chunks:
+            time.sleep(0.12)
+            yield chunk
+        return
+    if not is_enabled():
+        raise LLMFallback("missing_LLM_API_KEY")
+
+    payload = {
+        "model": model_name(),
+        "temperature": temperature,
+        "stream": True,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    }
+    key = api_key()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(
+        f"{base_url()}/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        response = urllib.request.urlopen(request, timeout=stream_timeout_seconds())
+    except urllib.error.HTTPError as exc:
+        raise LLMFallback(f"http_{exc.code}")
+    except (socket.timeout, TimeoutError):
+        raise LLMFallback("timeout")
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, (socket.timeout, TimeoutError)):
+            raise LLMFallback("timeout")
+        raise LLMFallback("network_error")
+    except Exception:
+        raise LLMFallback("request_failed")
+
+    emitted = 0
+    try:
+        with response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                if line.startswith("data:"):
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = _delta_content(obj)
+                    if delta:
+                        emitted += 1
+                        yield delta
+                elif line.startswith("{"):
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = _message_content(obj)
+                    if delta:
+                        emitted += 1
+                        yield delta
+    finally:
+        try:
+            response.close()
+        except Exception:
+            pass
+    if emitted == 0:
+        raise LLMFallback("empty_stream")
