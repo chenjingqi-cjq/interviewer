@@ -78,12 +78,6 @@ let detectTimer = null;
 let faceDetector = null;
 let trialTimer = null;
 
-const VOICE_PITCH = {
-  female_warm: 1.0,
-  female_bright: 1.12,
-  male_calm: 0.85,
-  male_energetic: 0.92,
-};
 const modeLabel = computed(() => {
   const map = { normal: "标准面试", practice: "专项练习", stress: "压力面试" };
   return map[data.value && data.value.mode] || "模拟面试";

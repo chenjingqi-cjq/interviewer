@@ -12,6 +12,9 @@
     </view>
     <view class="summary-title">{{jobTitle}}</view>
     <view class="summary-meta">{{metaText}}</view>
+    <button wx:if="{{ttsConfigured}}" class="tts-btn" size="mini" bindtap="onSpeakSummary">
+      {{speaking ? '停止播报' : '朗读摘要'}}
+    </button>
   </view>
 
   <view class="card">

@@ -10,6 +10,7 @@ import {
 } from "@/api/index.js";
 import { ensureConsents } from "@/composables/useConsents.js";
 import { useInterviewMedia } from "@/composables/useInterviewMedia.js";
+import { useRealtimeVoice } from "@/composables/useRealtimeVoice.js";
 import { useUiStore } from "@/stores/ui.js";
 import {
   CATEGORY_NAMES,
@@ -19,6 +20,7 @@ import {
   VOICE_LABELS,
 } from "@/utils/labels.js";
 import { clamp } from "@/utils/format.js";
+import { personaOf } from "@/utils/personas.js";
 import { track } from "@/utils/track.js";
 import { useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
@@ -40,12 +42,8 @@ function goReport() {
   router.replace("/report/" + id.value + quickQuery);
 }
 
-const VOICE_PITCH = {
-  female_warm: 1.0,
-  female_bright: 1.12,
-  male_calm: 0.85,
-  male_energetic: 0.92,
-};
+// 面试官播报状态：first=首次念题（不允许打断），replay=重听/试听（允许打断）。
+const narration = ref("");
 
 const media = useInterviewMedia({
   onNotice: (message, tone, ttl) => show(message, tone || "warning"),
@@ -53,6 +51,7 @@ const media = useInterviewMedia({
   elapsedSeconds: () => elapsedState.seconds,
   // 播报时被用户开口打断：立即停播并顺手开始收音，减少一次点击。
   onBargeIn: () => {
+    narration.value = "";
     if (!recognizing.value) startSpeechInput();
   },
 });
@@ -62,6 +61,7 @@ const media = useInterviewMedia({
 const {
   recognizing,
   voiceHint,
+  voiceActual,
   liveCaption,
   liveCaptionOn,
   liveFinal,
@@ -217,6 +217,8 @@ const answeredCount = computed(() =>
 const percent = computed(() => (total.value ? clamp(Math.round((answeredCount.value / total.value) * 100), 0, 100) : 0));
 const currentQuestion = computed(() => (data.value && data.value.current_question) || null);
 const settings = computed(() => (data.value && data.value.settings) || {});
+const persona = computed(() => personaOf(settings.value.persona || "warm_hr"));
+let openingSpoken = false;
 const strictTiming = computed(() => settings.value.strict_timing !== false);
 const jobTitle = computed(() => (data.value && data.value.job_title) || "模拟面试");
 const isStress = computed(() => data.value && data.value.mode === "stress");
@@ -262,6 +264,7 @@ const configChips = computed(() =>
     strictTiming.value ? "严格计时" : "宽松计时",
     settings.value.video_recording ? "视频录制" : "",
     voiceSelected.value ? "语音问答" : "",
+    realtimeActive.value ? "实时语音" : "",
     DIFFICULTY_LABELS[data.value && data.value.difficulty] || "",
   ].filter(Boolean),
 );
@@ -319,13 +322,17 @@ function nameOf(names, key, fallback) {
 
 /* ---------------- 展示辅助（只读派生，不改业务状态） ---------------- */
 const roomStatus = computed(() => {
-  if (recognizing.value) return "正在听你说";
+  if (voiceRecognizing.value) return "正在听你说";
+  if (realtimeActive.value && rtSpeaking.value) return "面试官正在回应";
   if (recordOn.value) return "正在录音…";
+  if (realtimeActive.value) return "实时语音模式";
   if (engineMode.value === "demo") return "演示模式";
   if (engineMode.value === "online") return "在线模式";
   return voiceSelected.value ? "语音作答模式" : "文字作答模式";
 });
-const roomLive = computed(() => Boolean(recognizing.value || recordOn.value));
+const roomLive = computed(
+  () => Boolean(voiceRecognizing.value || recordOn.value || (realtimeActive.value && rtSpeaking.value)),
+);
 const headTimerText = computed(() => (pending.value ? followUpTimerText.value : questionTimerText.value));
 function canUseVoiceInput() {
   return Boolean(voiceSelected.value && speechInputSupported.value && media.consent().media);
@@ -487,6 +494,165 @@ const voiceQuestionIndex = computed(() => {
 });
 const voiceAnswerCount = computed(() => (pending.value ? followUpCount.value : answerCount.value));
 const voiceFollowUpRound = computed(() => (pending.value ? pending.value.round : 0));
+
+/* ---------------- 实时全双工（快速 / 标准模式灰度） ---------------- */
+// 主面试仍由 REST 评分与追问驱动：WS 负责流式识别与“面试官即时回应”，
+// 回答文本同步回原答题框，提交、评分、追问与报告链路保持不变。
+const rt = useRealtimeVoice();
+const {
+  status: rtStatus,
+  connected: rtConnected,
+  finalText: rtFinalText,
+  partial: rtPartial,
+  reply: rtReply,
+  ttsEnabled: rtTtsEnabled,
+  speaking: rtSpeaking,
+  turns: rtTurns,
+  connect: rtConnect,
+  disconnect: rtDisconnect,
+  startListening: rtStartListening,
+  stopListening: rtStopListening,
+  finishTurn: rtFinishTurn,
+  interrupt: rtInterrupt,
+} = rt;
+
+const realtimeFailed = ref(false);
+const realtimeInterim = ref("");
+let realtimeBase = "";
+let realtimeSubmitting = false;
+let realtimeNoticeShown = false;
+let realtimeTurnSeen = 0;
+
+const realtimeMode = computed(() =>
+  ["quick", "standard"].includes(String((data.value && data.value.mode) || "")),
+);
+const realtimeActive = computed(
+  () =>
+    realtimeMode.value &&
+    immersive.value &&
+    !realtimeFailed.value &&
+    phase.value === "ready" &&
+    Boolean(speechTarget.value) &&
+    speechInputSupported.value &&
+    media.consent().media,
+);
+const realtimeOn = computed(() => realtimeActive.value && rtConnected.value);
+const voiceRecognizing = computed(() =>
+  realtimeOn.value ? rtStatus.value === "listening" : recognizing.value,
+);
+const voiceThinking = computed(
+  () => actionInFlight.value || (realtimeOn.value && ["thinking", "streaming"].includes(rtStatus.value)),
+);
+const voiceInterim = computed(() => (realtimeOn.value ? realtimeInterim.value : liveInterim.value));
+const voiceCorrections = computed(() => (realtimeOn.value ? [] : transcriptCorrections.value));
+
+function disconnectRealtime() {
+  realtimeInterim.value = "";
+  rtDisconnect();
+}
+
+function connectRealtime(target) {
+  if (!target) return;
+  rtConnect({
+    interviewId: Number(id.value) || null,
+    questionIndex: target.idx,
+    topic: jobTitle.value,
+    question: target.text,
+    asrMode: "browser",
+    mode: "ack",
+    ttsVoice: settings.value.voice || "female_warm",
+    ttsRate: Number(settings.value.rate) || 1,
+  }).then(() => {
+    if (realtimeActive.value) {
+      voiceHint.value = "实时语音已就绪：直接说话，点麦克风可打断面试官。";
+    }
+  }).catch(() => {
+    realtimeFailed.value = true;
+    if (!realtimeNoticeShown) {
+      realtimeNoticeShown = true;
+      show("实时语音通道暂不可用，已回退为浏览器语音识别。", "warning");
+    }
+  });
+}
+
+function beginRealtimeListen() {
+  if (rtSpeaking.value) rtInterrupt();
+  realtimeBase = (pending.value ? followUpText.value : answerText.value).trim();
+  media.markDeliveryStart();
+  rtStartListening({
+    onSpeechStart: () => media.markDeliverySpeechStart(),
+    onSpeechEnd: () => media.markDeliverySpeechEnd(),
+  });
+}
+
+// 换题 / 换追问：断开旧会话并按新题重建（服务端会话绑定 question_index）。
+watch(
+  () => (realtimeActive.value && speechTarget.value ? speechTarget.value.key : null),
+  (key) => {
+    realtimeSubmitting = false;
+    realtimeTurnSeen = rtTurns.value.length;
+    realtimeBase = "";
+    realtimeInterim.value = "";
+    if (!key) {
+      disconnectRealtime();
+      return;
+    }
+    connectRealtime(speechTarget.value);
+  },
+);
+
+// 实时识别结果追加式同步到答题框，手动续说不会覆盖已说内容。
+watch([rtFinalText, rtPartial], () => {
+  if (!realtimeActive.value) return;
+  const final = String(rtFinalText.value || "").trim();
+  const merged = realtimeBase && final ? `${realtimeBase} ${final}` : realtimeBase || final;
+  if (merged) {
+    if (pending.value) followUpText.value = merged;
+    else answerText.value = merged;
+  }
+  realtimeInterim.value = String(rtPartial.value || "").trim();
+});
+
+// 收音结束（手动「说完了」或静音自动收尾）后并行提交 REST 评分；
+// WS 同时生成一句口语化确认，二者互不阻塞。
+watch(rtStatus, (value, previous) => {
+  if (!realtimeActive.value) return;
+  if (previous !== "listening" || value !== "thinking") return;
+  const text = (pending.value ? followUpText.value : answerText.value).trim();
+  if (text.length < 20) {
+    show("回答再补充一点（至少 20 字）再提交。", "warning");
+    return;
+  }
+  if (paused.value || actionInFlight.value || realtimeSubmitting || timerFired) return;
+  realtimeSubmitting = true;
+  const task = pending.value ? onSubmitFollowUp() : onSubmitAnswer();
+  // 提交失败时允许用户再次自动提交，避免一次网络异常后麦克风一直“卡住”。
+  Promise.resolve(task).finally(() => {
+    realtimeSubmitting = false;
+  });
+});
+
+// 服务端未配置 TTS 时，用浏览器播报兜底面试官的这句回应。
+watch(
+  () => rtTurns.value.length,
+  (length) => {
+    if (!realtimeActive.value || length === realtimeTurnSeen) return;
+    realtimeTurnSeen = length;
+    const text = String(rtReply.value || "").trim();
+    if (text && !rtTtsEnabled.value) media.speakText(text);
+  },
+);
+
+// 实时通道异常时明确降级，避免用户误以为麦克风失效。
+watch(rtStatus, (value) => {
+  if (value !== "error") return;
+  realtimeFailed.value = true;
+  if (!realtimeNoticeShown) {
+    realtimeNoticeShown = true;
+    show("实时语音连接异常，已回退为浏览器语音识别。", "warning");
+  }
+});
+
 const lastFeedback = ref(null);
 let feedbackTimer = null;
 
@@ -560,13 +726,13 @@ function applyInterview(interview, scrollToCurrent) {
     media.setSpeechPrefs({
       voice: settings.value.voice || "female_warm",
       rate: Number(settings.value.rate) || 1,
-      pitch: VOICE_PITCH[settings.value.voice || "female_warm"] || 1,
       // 语音作答模式下默认自动播报题目；文字作答保持静默，可在面试工具里手动开启。
       speechOn: voiceSelected.value,
     });
     media.setRecordOn(Boolean(settings.value.video_recording));
   }
   if (firstLoad) {
+    openingSpoken = false;
     elapsedState.interviewId = interview.id;
     const createdAtMs = interview.created_at ? new Date(interview.created_at).getTime() : NaN;
     elapsedState.seconds = Number.isFinite(createdAtMs)
@@ -619,7 +785,12 @@ function applyInterview(interview, scrollToCurrent) {
 watch(id, () => {
   clearTimer();
   clearElapsedTimer();
+  disconnectRealtime();
+  realtimeFailed.value = false;
+  realtimeNoticeShown = false;
+  narration.value = "";
   media.releaseMedia();
+  openingSpoken = false;
   load();
 });
 onMounted(() => {
@@ -776,6 +947,10 @@ function setPaused(next) {
   elapsedState.paused = next;
   if (next) {
     stopSpeechForTransition();
+    if (realtimeActive.value) {
+      rtInterrupt();
+      rtStopListening();
+    }
     elapsedState.base = elapsedTotal();
     elapsedState.anchor = null;
     timerPausedRemaining = Number.isFinite(timerDeadline) ? secondsLeft(timerDeadline) : 0;
@@ -797,14 +972,19 @@ async function submitWithTimeout(payload) {
   timerFired = true;
   clearTimer();
   startWait("作答时间已到，正在自动提交…");
+  const outgoing = { ...payload };
+  if (!("follow_up_answer" in outgoing) && !("follow_up2_answer" in outgoing)) {
+    const delivery = media.takeDelivery(outgoing.answer || "");
+    if (delivery) outgoing.delivery = delivery;
+  }
   try {
-    await submitAnswer(id.value, payload);
-    if ("follow_up_answer" in payload || "follow_up2_answer" in payload) {
+    await submitAnswer(id.value, outgoing);
+    if ("follow_up_answer" in outgoing || "follow_up2_answer" in outgoing) {
       clearDraft("fu", pending.value ? pending.value.idx : "");
     } else {
       clearDraft("q", currentQuestion.value ? currentQuestion.value.idx : "");
       if (media.consent().media) {
-        media.persistRecording(id.value, currentQuestion.value ? currentQuestion.value.idx : null, payload.answer || "");
+        media.persistRecording(id.value, currentQuestion.value ? currentQuestion.value.idx : null, outgoing.answer || "");
       }
     }
     const fresh = await getInterview(id.value);
@@ -835,7 +1015,10 @@ async function onSubmitAnswer() {
   timerFired = true;
   startWait("正在提交回答…");
   try {
-    const result = await submitAnswer(id.value, { answer });
+    const payload = { answer };
+    const delivery = media.takeDelivery(answer);
+    if (delivery) payload.delivery = delivery;
+    const result = await submitAnswer(id.value, payload);
     setFeedback(result);
     media.resetTranscript();
     clearDraft("q", currentQuestion.value.idx);
@@ -996,6 +1179,11 @@ async function onSubmitFollowUp() {
 
 function onResetAnswer() {
   if (paused.value) return;
+  if (realtimeActive.value) {
+    rtStopListening();
+    realtimeBase = "";
+    realtimeInterim.value = "";
+  }
   stopSpeechForTransition();
   answerText.value = "";
   media.resetTranscript();
@@ -1030,38 +1218,85 @@ function toggleSubtitles(value) {
 }
 /** 播报结束后自动开始收音；浏览器拦截自动播报时不会触发，用户点麦克风即可。 */
 function maybeAutoListen() {
-  if (!immersive.value || paused.value || actionInFlight.value || recognizing.value) return;
+  if (!immersive.value || paused.value || actionInFlight.value || voiceRecognizing.value) return;
+  if (realtimeActive.value && ["thinking", "streaming"].includes(rtStatus.value)) return;
   if (!canUseVoiceInput()) return;
   nextTick(() => {
-    if (immersive.value && !paused.value && !recognizing.value && canUseVoiceInput()) {
+    if (
+      immersive.value &&
+      !paused.value &&
+      !voiceRecognizing.value &&
+      !(realtimeActive.value && ["thinking", "streaming"].includes(rtStatus.value)) &&
+      canUseVoiceInput()
+    ) {
       startSpeechInput();
     }
   });
 }
-function speakQuestion(text) {
-  media.speakText(text, { onEnd: maybeAutoListen });
+function speakQuestion(text, { withIntro = true, target = speechTarget.value, replay = false } = {}) {
+  // 新题播报前，先停掉上一轮面试官回应，避免两路语音叠在一起。
+  if (realtimeActive.value && rtSpeaking.value) rtInterrupt();
+  // 首次念题不允许打断；重听/试听才开放打断。
+  narration.value = replay ? "replay" : "first";
+  let content = text;
+  if (withIntro) {
+    const item = persona.value;
+    if (!openingSpoken) {
+      content = `${item.opening} ${text}`;
+      openingSpoken = true;
+    } else if (target && target.followUp) {
+      content = `${item.followUp} ${text}`;
+    } else {
+      content = `${item.transition} ${text}`;
+    }
+  }
+  media.speakText(content, {
+    allowBargeIn: replay,
+    onEnd: () => {
+      narration.value = "";
+      maybeAutoListen();
+    },
+  });
 }
 function replaySpeech() {
   if (speechTarget.value && speechTarget.value.text) {
-    speakQuestion(speechTarget.value.text);
+    speakQuestion(speechTarget.value.text, { withIntro: false, replay: true });
     media.setSpokenKey(speechTarget.value.key);
   }
 }
 function toggleSpeech(checked) {
   media.setSpeechPrefs({ speechOn: checked });
   if (checked && speechTarget.value) {
-    speakQuestion(speechTarget.value.text);
+    // 手动开启播报视为重听，允许用户随时打断。
+    speakQuestion(speechTarget.value.text, { withIntro: true, replay: true });
     media.setSpokenKey(speechTarget.value.key);
   } else {
+    narration.value = "";
     media.stopSpeaking();
   }
 }
 function startSpeechInput() {
+  // 首次念题期间不接受语音作答，提示用户听完再答。
+  if (narration.value === "first") {
+    show("请先听完面试官的题目，再开始作答。", "info");
+    return;
+  }
+  // 重听时用户要作答：先停掉播报再收音。
+  if (narration.value === "replay") {
+    narration.value = "";
+    media.stopSpeaking();
+  }
+  if (realtimeOn.value) {
+    beginRealtimeListen();
+    return;
+  }
   const targetId = pending.value ? `follow-up-input-${pending.value.idx}` : "answer-input";
   const el = document.getElementById(targetId);
   if (el) media.bindRecognition(el);
 }
 function stopSpeechForTransition() {
+  narration.value = "";
+  if (realtimeActive.value && rtStatus.value === "listening") rtStopListening();
   const wasRecognizing = recognizing.value;
   media.stopRecognition();
   if (wasRecognizing) voiceHint.value = "语音作答已停止。";
@@ -1073,10 +1308,30 @@ function stopSpeechInput() {
 /* ---------------- 沉浸答题间动作 ---------------- */
 function onVoiceStart() {
   dismissFeedback();
-  if (!recognizing.value) startSpeechInput();
+  if (realtimeActive.value) {
+    // 面试官正在生成或播报回应时点麦克风即视为打断：先停播，等状态回到就绪。
+    if (["thinking", "streaming"].includes(rtStatus.value)) {
+      rtInterrupt();
+      show("已打断面试官，请再说一次。", "info");
+      return;
+    }
+    if (rtSpeaking.value) rtInterrupt();
+  }
+  if (!voiceRecognizing.value) startSpeechInput();
 }
 function onVoiceFinish() {
   dismissFeedback();
+  if (realtimeActive.value && rtStatus.value === "listening") {
+    const text = (pending.value ? followUpText.value : answerText.value).trim();
+    if (text.length < 20) {
+      rtStopListening();
+      show("回答再补充一点（至少 20 字）再提交。", "warning");
+      return;
+    }
+    // 先让 WS 生成口语化确认，状态切到 thinking 后由监听器并行提交评分。
+    rtFinishTurn();
+    return;
+  }
   if (pending.value) onSubmitFollowUp();
   else onSubmitAnswer();
 }
@@ -1160,6 +1415,7 @@ function syncOffline() {
 }
 
 function cleanup() {
+  narration.value = "";
   if (isQuick.value && !completed && data.value) {
     track("interview_abandon", { index: currentQuestion.value ? currentQuestion.value.idx : null });
   }
@@ -1171,6 +1427,7 @@ function cleanup() {
   window.removeEventListener("keydown", handleGlobalKeydown);
   window.removeEventListener("offline", syncOffline);
   window.removeEventListener("online", syncOffline);
+  disconnectRealtime();
   media.releaseMedia();
 }
 
@@ -1203,15 +1460,15 @@ function difficultyClass(difficulty) {
       :mode="pending ? 'followup' : 'question'"
       :follow-up-round="voiceFollowUpRound"
       :timer-text="headTimerText"
-      :recognizing="recognizing"
-      :thinking="actionInFlight"
+      :recognizing="voiceRecognizing"
+      :thinking="voiceThinking"
       :paused="paused"
       :answer="voiceAnswer"
       :answer-count="voiceAnswerCount"
       :feedback="lastFeedback"
       :voice-hint="voiceHint"
-      :live-interim="liveInterim"
-      :corrections="transcriptCorrections"
+      :live-interim="voiceInterim"
+      :corrections="voiceCorrections"
       :input-id="voiceInputId"
       :can-use-voice="canUseVoiceInput()"
       :notice="notice"
@@ -1270,7 +1527,7 @@ function difficultyClass(difficulty) {
           <span class="head-rule" aria-hidden="true"></span>
           <h1 class="head-title" :title="jobTitle">{{ jobTitle }}<span class="head-sep"> · </span><span class="head-live">模拟中</span></h1>
           <span v-if="isStress" class="head-tag">压力面试</span>
-          <span v-if="isQuick" class="mode-chip mode-chip-text head-quick">极速体验 · {{ voiceSelected ? "语音作答" : "文字作答" }}</span>
+          <span v-if="isQuick" class="mode-chip mode-chip-text head-quick">极速体验 · {{ realtimeActive ? "实时语音" : voiceSelected ? "语音作答" : "文字作答" }}</span>
         </div>
         <div class="head-right">
           <span class="head-meta head-progress">第 {{ currentQuestion ? currentQuestion.idx : total }} / {{ total }} 题</span>
@@ -1554,7 +1811,7 @@ function difficultyClass(difficulty) {
                     <input type="checkbox" :checked="media.isSpeechOn()" @change="toggleSpeech($event.target.checked)">
                     自动播报题目
                   </label>
-                  <select aria-label="面试官音色" :value="media.getVoice()" @change="media.setSpeechPrefs({ voice: $event.target.value, pitch: VOICE_PITCH[$event.target.value] || 1 }); replaySpeech()">
+                  <select aria-label="面试官音色" :value="media.getVoice()" @change="media.setSpeechPrefs({ voice: $event.target.value }); replaySpeech()">
                     <option v-for="(label, value) in VOICE_LABELS" :key="value" :value="value">{{ label }}</option>
                   </select>
                   <select aria-label="播报语速" :value="media.getRate()" @change="media.setSpeechPrefs({ rate: Number($event.target.value) })">
@@ -1562,7 +1819,8 @@ function difficultyClass(difficulty) {
                     <option :value="1">标准</option>
                     <option :value="1.15">快速</option>
                   </select>
-                  <button type="button" class="btn btn-ghost btn-small" :disabled="!speechTarget" @click="replaySpeech">播报当前题</button>
+                  <button type="button" class="btn btn-ghost btn-small" :disabled="!speechTarget" @click="replaySpeech">试听 / 播报当前题</button>
+                  <span v-if="voiceActual" class="media-hint">当前音色：{{ voiceActual }}</span>
                 </template>
                 <span v-else-if="media.speechSupported" class="media-hint">已关闭 AI 评估授权，题目不会自动播报。</span>
                 <span v-else class="media-hint">当前浏览器不支持语音播报，已降级为纯文本。</span>

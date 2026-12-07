@@ -45,6 +45,7 @@ from app.api import (
     weekly,
     wrong_book,
     company_packs,
+    tts,
     voice_ws,
 )
 from app.config import load_env
@@ -145,6 +146,8 @@ app.include_router(coverage.router)
 app.include_router(quality.router)
 app.include_router(admin_metrics.router)
 app.include_router(question_feedback.router)
+# 服务端语音合成（可选）：未配置 TTS_PROVIDER 时接口返回 503，前端回退浏览器播报。
+app.include_router(tts.router)
 # 实时语音面试网关（P1）：WebSocket + 流式 LLM，文本回推。
 app.include_router(voice_ws.router)
 
