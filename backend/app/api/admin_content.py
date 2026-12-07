@@ -209,6 +209,11 @@ def _position_dict(row) -> dict:
         "skills": loads(row["skills_json"], []) or [],
         "domain": row["domain"] or "it",
         "status": row["status"],
+        "salary": row["salary"] or "",
+        "source": row["source"] or "manual",
+        "source_ref": row["source_ref"] or "",
+        "source_url": row["source_url"] or "",
+        "published_at": row["published_at"] or "",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -397,8 +402,8 @@ def admin_create_position(
     with db_session() as conn:
         cursor = conn.execute(
             "INSERT INTO positions (title, company, industry, city, education, "
-            "experience, jd_text, skills_json, domain, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+            "experience, jd_text, skills_json, domain, status, source, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'manual', ?, ?)",
             (
                 payload.title.strip(),
                 payload.company.strip(),

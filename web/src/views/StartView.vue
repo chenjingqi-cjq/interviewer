@@ -191,7 +191,7 @@ async function begin() {
           <span class="panel-spacer"></span>
           <button v-if="!isLast" type="button" class="btn btn-primary" :disabled="!canContinue" @click="goStep(step + 1)">下一步</button>
           <button v-else type="button" class="btn btn-primary start-submit" :disabled="busy" @click="begin">
-            {{ busy ? "正在准备…" : "开始排练" }}
+            {{ busy ? "正在准备…" : "进入模拟面试" }}
           </button>
         </footer>
       </main>
@@ -624,7 +624,16 @@ async function begin() {
   }
 
   .panel-foot {
-    padding: 12px 18px;
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px));
+    background: var(--cue-paper);
+    border-top: 1px solid var(--cue-line);
+  }
+
+  .panel-foot .btn {
+    min-height: 44px;
   }
 }
 </style>

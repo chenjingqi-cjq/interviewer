@@ -23,6 +23,7 @@ import { track } from "@/utils/track.js";
 import { useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 import AigcBadge from "@/components/AigcBadge.vue";
+import VoiceRoom from "@/components/interview/VoiceRoom.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -50,6 +51,10 @@ const media = useInterviewMedia({
   onNotice: (message, tone, ttl) => show(message, tone || "warning"),
   onFaceMissing: () => {},
   elapsedSeconds: () => elapsedState.seconds,
+  // 播报时被用户开口打断：立即停播并顺手开始收音，减少一次点击。
+  onBargeIn: () => {
+    if (!recognizing.value) startSpeechInput();
+  },
 });
 
 // 组合式函数返回的是 ref，模板里只有 setup 顶层的 ref 会自动解包；
@@ -441,6 +446,71 @@ watch(followUpText, (value) => {
 });
 const answerCount = computed(() => answerText.value.replace(/\s+/g, "").length);
 const followUpCount = computed(() => followUpText.value.replace(/\s+/g, "").length);
+
+/* ---------------- 语音优先沉浸答题间（P2） ---------------- */
+// 用户可在沉浸视图里点「改用文字」回退到标准布局；换场面试时恢复默认。
+const forceTextMode = ref(false);
+const immersive = computed(
+  () =>
+    Boolean(settings.value.speech_input) &&
+    speechInputSupported.value &&
+    media.consent().media &&
+    !forceTextMode.value,
+);
+// 只有存在待答题（含追问）时才进入沉浸层；全部答完后回到标准完成态，避免整页空白。
+const voiceRoomActive = computed(
+  () =>
+    immersive.value &&
+    phase.value === "ready" &&
+    Boolean(data.value) &&
+    Boolean(speechTarget.value),
+);
+const voiceAnswer = computed({
+  get: () => (pending.value ? followUpText.value : answerText.value),
+  set: (value) => {
+    if (pending.value) followUpText.value = value;
+    else answerText.value = value;
+  },
+});
+const voiceInputId = computed(() =>
+  pending.value && pendingQuestion.value
+    ? `follow-up-input-${pendingQuestion.value.idx}`
+    : "answer-input",
+);
+const voiceQuestionText = computed(() => {
+  if (pendingFollowUp.value) return pendingFollowUp.value.text || "";
+  return (currentQuestion.value && currentQuestion.value.text) || "";
+});
+const voiceQuestionIndex = computed(() => {
+  if (pendingQuestion.value) return pendingQuestion.value.idx;
+  return (currentQuestion.value && currentQuestion.value.idx) || 1;
+});
+const voiceAnswerCount = computed(() => (pending.value ? followUpCount.value : answerCount.value));
+const voiceFollowUpRound = computed(() => (pending.value ? pending.value.round : 0));
+const lastFeedback = ref(null);
+let feedbackTimer = null;
+
+function setFeedback(result) {
+  if (!result || result.score === null || result.score === undefined) return;
+  lastFeedback.value = {
+    score: result.score,
+    strengths: Array.isArray(result.strengths) ? result.strengths : [],
+    improvements: Array.isArray(result.improvements) ? result.improvements : [],
+  };
+  if (feedbackTimer) clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => {
+    lastFeedback.value = null;
+    feedbackTimer = null;
+  }, 6000);
+}
+
+function dismissFeedback() {
+  lastFeedback.value = null;
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer);
+    feedbackTimer = null;
+  }
+}
 const answerValid = computed(() => answerCount.value >= 20);
 
 /* ---------------- 加载 ---------------- */
@@ -485,6 +555,7 @@ function applyInterview(interview, scrollToCurrent) {
   // 每场面试独立的媒体与会话状态
   if (media.isSpeechOn !== undefined && firstLoad) {
     cameraFailed.value = false;
+    forceTextMode.value = false;
     media.resetSession(interview.id);
     media.setSpeechPrefs({
       voice: settings.value.voice || "female_warm",
@@ -531,7 +602,7 @@ function applyInterview(interview, scrollToCurrent) {
   }
   // 自动播报新题 / 新追问
   if (media.consent().aiEval && media.isSpeechOn() && speechTarget.value && media.spokenKey() !== speechTarget.value.key) {
-    media.speakText(speechTarget.value.text);
+    speakQuestion(speechTarget.value.text);
     media.setSpokenKey(speechTarget.value.key);
   }
   if (scrollToCurrent) {
@@ -562,6 +633,8 @@ watch(
   () => (isQuick.value && !pending.value && currentQuestion.value ? currentQuestion.value.idx : null),
   (idx) => {
     if (idx === null) return;
+    // 沉浸答题间由语音驱动，不主动聚焦隐藏输入框，避免移动端弹出软键盘。
+    if (immersive.value) return;
     nextTick(() => {
       const el = document.getElementById("answer-input");
       if (el) el.focus();
@@ -762,7 +835,8 @@ async function onSubmitAnswer() {
   timerFired = true;
   startWait("正在提交回答…");
   try {
-    await submitAnswer(id.value, { answer });
+    const result = await submitAnswer(id.value, { answer });
+    setFeedback(result);
     media.resetTranscript();
     clearDraft("q", currentQuestion.value.idx);
     if (media.consent().media) {
@@ -899,7 +973,8 @@ async function onSubmitFollowUp() {
       pending.value.round === 2
         ? { answer: "", follow_up2_answer: answer }
         : { answer: "", follow_up_answer: answer };
-    await submitAnswer(id.value, payload);
+    const result = await submitAnswer(id.value, payload);
+    setFeedback(result);
     media.resetTranscript();
     clearDraft("fu", pending.value.idx);
     const fresh = await getInterview(id.value);
@@ -953,16 +1028,29 @@ async function toggleCamera() {
 function toggleSubtitles(value) {
   ui.saveDisplay({ subtitles: value });
 }
+/** 播报结束后自动开始收音；浏览器拦截自动播报时不会触发，用户点麦克风即可。 */
+function maybeAutoListen() {
+  if (!immersive.value || paused.value || actionInFlight.value || recognizing.value) return;
+  if (!canUseVoiceInput()) return;
+  nextTick(() => {
+    if (immersive.value && !paused.value && !recognizing.value && canUseVoiceInput()) {
+      startSpeechInput();
+    }
+  });
+}
+function speakQuestion(text) {
+  media.speakText(text, { onEnd: maybeAutoListen });
+}
 function replaySpeech() {
   if (speechTarget.value && speechTarget.value.text) {
-    media.speakText(speechTarget.value.text);
+    speakQuestion(speechTarget.value.text);
     media.setSpokenKey(speechTarget.value.key);
   }
 }
 function toggleSpeech(checked) {
   media.setSpeechPrefs({ speechOn: checked });
   if (checked && speechTarget.value) {
-    media.speakText(speechTarget.value.text);
+    speakQuestion(speechTarget.value.text);
     media.setSpokenKey(speechTarget.value.key);
   } else {
     media.stopSpeaking();
@@ -980,6 +1068,36 @@ function stopSpeechForTransition() {
 }
 function stopSpeechInput() {
   stopSpeechForTransition();
+}
+
+/* ---------------- 沉浸答题间动作 ---------------- */
+function onVoiceStart() {
+  dismissFeedback();
+  if (!recognizing.value) startSpeechInput();
+}
+function onVoiceFinish() {
+  dismissFeedback();
+  if (pending.value) onSubmitFollowUp();
+  else onSubmitAnswer();
+}
+function onVoiceUseText() {
+  stopSpeechForTransition();
+  forceTextMode.value = true;
+  show("已切换为文字作答。", "info");
+}
+function onVoiceExit() {
+  if (!window.confirm("确认离开面试间？当前进度会自动保存。")) return;
+  stopSpeechForTransition();
+  router.push("/history");
+}
+function onVoiceUpdateAnswer(value) {
+  voiceAnswer.value = value;
+}
+function onVoiceApplyCorrection(item) {
+  media.applyCorrection(item);
+}
+function onVoicePause() {
+  setPaused(!paused.value);
 }
 
 /* ---------------- 键盘快捷键（与按钮共用同一发送/录音函数） ---------------- */
@@ -1048,6 +1166,7 @@ function cleanup() {
   clearTimer();
   clearElapsedTimer();
   stopWait();
+  dismissFeedback();
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   window.removeEventListener("keydown", handleGlobalKeydown);
   window.removeEventListener("offline", syncOffline);
@@ -1073,8 +1192,41 @@ function difficultyClass(difficulty) {
 </script>
 
 <template>
-  <section class="page interview-page">
+  <section class="page interview-page" :class="{ 'is-immersive': voiceRoomActive }">
     <AlertBox :tone="notice.tone" :message="notice.message" />
+
+    <VoiceRoom
+      v-if="voiceRoomActive"
+      :question="voiceQuestionText"
+      :question-index="voiceQuestionIndex"
+      :total="total"
+      :mode="pending ? 'followup' : 'question'"
+      :follow-up-round="voiceFollowUpRound"
+      :timer-text="headTimerText"
+      :recognizing="recognizing"
+      :thinking="actionInFlight"
+      :paused="paused"
+      :answer="voiceAnswer"
+      :answer-count="voiceAnswerCount"
+      :feedback="lastFeedback"
+      :voice-hint="voiceHint"
+      :live-interim="liveInterim"
+      :corrections="transcriptCorrections"
+      :input-id="voiceInputId"
+      :can-use-voice="canUseVoiceInput()"
+      :notice="notice"
+      @start="onVoiceStart"
+      @finish="onVoiceFinish"
+      @replay="replaySpeech"
+      @pause="onVoicePause"
+      @exit="onVoiceExit"
+      @skip="onSkip"
+      @end-interview="onFinish"
+      @use-text="onVoiceUseText"
+      @apply-correction="onVoiceApplyCorrection"
+      @update:answer="onVoiceUpdateAnswer"
+      @dismiss-feedback="dismissFeedback"
+    />
 
     <template v-if="phase === 'loading'">
       <div class="room-state">
@@ -4996,5 +5148,18 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   .interview-page .compose .mode-btn {
     display: none;
   }
+}
+
+/* 语音沉浸答题间：隐藏标准布局，只保留覆盖层，避免两层界面叠加与背景滚动。 */
+.interview-page.is-immersive {
+  height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+}
+
+.interview-page.is-immersive .room-head,
+.interview-page.is-immersive .room-stage,
+.interview-page.is-immersive :deep(.alert) {
+  display: none;
 }
 </style>

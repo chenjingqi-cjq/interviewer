@@ -20,6 +20,20 @@ const FILTER_FIELDS = [
   { key: "experience", label: "经验", source: "experiences" },
 ];
 
+// 岗位来源标识：真实来源展示具体渠道，历史演示数据明确标注，避免误导。
+const SOURCE_LABELS = {
+  gov_mohrss: "人社部招聘",
+  dataset: "公开数据集",
+  enterprise: "企业数据",
+  api: "第三方 API",
+  manual: "人工录入",
+  generated: "示例数据",
+};
+
+function sourceLabel(source) {
+  return SOURCE_LABELS[source] || source || "未知来源";
+}
+
 function listOf(value) {
   return Array.isArray(value) ? value.filter(Boolean) : [];
 }
@@ -78,8 +92,19 @@ const detailIndustryLine = computed(() => {
 
 const detailSub = computed(() => {
   const pos = detail.value || {};
-  return `${pos.company || "公司未标注"} · ${pos.city || "城市不限"} · ${pos.experience || "经验不限"} · ${pos.education || "学历不限"}`;
+  const parts = [
+    pos.company || "公司未标注",
+    pos.city || "城市不限",
+    pos.experience || "经验不限",
+    pos.education || "学历不限",
+  ];
+  if (pos.salary) parts.push(pos.salary);
+  return parts.join(" · ");
 });
+
+const detailSourceLabel = computed(() =>
+  detail.value && detail.value.source ? sourceLabel(detail.value.source) : "",
+);
 
 const detailNotFound = computed(() => detailError.value && detailError.value.status === 404);
 
@@ -90,6 +115,12 @@ function startInterview() {
 
 /* ---------------- 列表 ---------------- */
 const filters = ref({ q: "", industry: "", city: "", education: "", experience: "" });
+// 筛选组默认全部收起，用户自己点开当前要选的那一组，避免首屏铺满几十个按钮。
+const openGroups = ref({});
+
+function toggleGroup(key) {
+  openGroups.value = { ...openGroups.value, [key]: !openGroups.value[key] };
+}
 const list = ref([]);
 const total = ref(0);
 const page = ref(1);
@@ -205,6 +236,16 @@ onMounted(() => {
             <div>
               <h2 class="card-title">岗位信息</h2>
               <p class="muted">{{ detailIndustryLine }}</p>
+              <p v-if="detailSourceLabel" class="muted jobs-detail-source">
+                来源：{{ detailSourceLabel }}
+                <span v-if="detail.source === 'generated'" class="jobs-demo-hint">
+                  （仅用于功能演示，非真实招聘）
+                </span>
+                <template v-if="detail.published_at"> · 发布 {{ detail.published_at }}</template>
+                <a v-if="detail.source_url" :href="detail.source_url" target="_blank" rel="noopener">
+                  查看原始岗位
+                </a>
+              </p>
             </div>
           </div>
           <TagList :items="detailSkills" tone="neutral" empty-text="未标注技能关键词" />
@@ -291,21 +332,32 @@ onMounted(() => {
           </div>
 
           <div v-for="field in FILTER_FIELDS" :key="field.key" class="jobs-aside-group">
-            <h2 class="jobs-aside-title">{{ field.label }}</h2>
             <button
               type="button"
-              class="jobs-aside-opt"
-              :class="{ active: !filters[field.key] }"
-              @click="pickFilter(field.key, '')"
-            >不限</button>
-            <button
-              v-for="opt in (filterOptions[field.source] || [])"
-              :key="opt"
-              type="button"
-              class="jobs-aside-opt"
-              :class="{ active: filters[field.key] === opt }"
-              @click="pickFilter(field.key, opt)"
-            >{{ opt }}</button>
+              class="jobs-aside-toggle"
+              :aria-expanded="openGroups[field.key] ? 'true' : 'false'"
+              @click="toggleGroup(field.key)"
+            >
+              <span class="jobs-aside-title">{{ field.label }}</span>
+              <span class="jobs-aside-value">{{ filters[field.key] || "不限" }}</span>
+              <span class="jobs-aside-caret" aria-hidden="true"></span>
+            </button>
+            <div v-show="openGroups[field.key]" class="jobs-aside-opts">
+              <button
+                type="button"
+                class="jobs-aside-opt"
+                :class="{ active: !filters[field.key] }"
+                @click="pickFilter(field.key, '')"
+              >不限</button>
+              <button
+                v-for="opt in (filterOptions[field.source] || []).filter((item) => item !== '不限')"
+                :key="opt"
+                type="button"
+                class="jobs-aside-opt"
+                :class="{ active: filters[field.key] === opt }"
+                @click="pickFilter(field.key, opt)"
+              >{{ opt }}</button>
+            </div>
           </div>
         </aside>
 
@@ -341,7 +393,9 @@ onMounted(() => {
                     <span>{{ item.city || "城市不限" }}</span>
                     <span>{{ item.experience || "经验不限" }}</span>
                     <span>{{ item.education || "学历不限" }}</span>
+                    <span v-if="item.salary">{{ item.salary }}</span>
                     <span v-if="item.industry">{{ item.industry }}</span>
+                    <span v-if="item.source" class="jobs-source-badge" :class="{ 'jobs-source-badge--demo': item.source === 'generated' }">{{ sourceLabel(item.source) }}</span>
                   </div>
                 </div>
                 <div class="jobs-row-side">
@@ -426,6 +480,103 @@ onMounted(() => {
   border-radius: 2px;
 }
 
+.jobs-source-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.jobs-source-badge--demo {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.jobs-demo-hint {
+  color: var(--warning);
+}
+
+.jobs-detail-source a {
+  margin-left: 8px;
+  color: var(--signal);
+}
+
+/* 折叠式筛选组：默认只露一行标题，点开后再展示选项。 */
+.jobs-aside-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jobs-aside-toggle:hover {
+  color: var(--signal);
+}
+
+.jobs-aside-toggle .jobs-aside-title {
+  margin: 0;
+}
+
+.jobs-aside-value {
+  max-width: 104px;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jobs-aside-caret {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  color: var(--text-muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.jobs-aside-toggle[aria-expanded="true"] .jobs-aside-caret {
+  transform: rotate(-135deg);
+}
+
+/* 展开的选项区独立滚动：滚轮只滚这一块，不带着旁边的岗位列表一起动。 */
+.jobs-aside-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(46vh, 360px);
+  padding: 8px 4px 4px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* 桌面端整条筛选栏也独立滚动，长列表不会把整页撑高。 */
+@media (min-width: 901px) {
+  .jobs-aside {
+    max-height: calc(100vh - 120px);
+    padding-right: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+}
+
 @media (max-width: 760px) {
   .jobs-shell {
     gap: 14px;
@@ -436,7 +587,11 @@ onMounted(() => {
   }
 
   .jobs-aside-group {
-    flex: 1 1 130px;
+    flex: 1 1 100%;
+  }
+
+  .jobs-aside-toggle {
+    min-height: 44px;
   }
 
   .jobs-aside-opt {

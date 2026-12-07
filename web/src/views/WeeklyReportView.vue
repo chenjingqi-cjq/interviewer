@@ -402,4 +402,52 @@ h1 {
     grid-template-columns: 1fr;
   }
 }
+
+/* 手机端收尾：单列阅读、触控目标 ≥44px */
+@media (max-width: 640px) {
+  .wrap {
+    width: 100%;
+  }
+
+  .page-head h1 {
+    font-size: 30px;
+  }
+
+  .panel {
+    padding: 18px 16px;
+  }
+
+  .panel-head {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .stat strong {
+    font-size: 30px;
+  }
+
+  .skill-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .empty-card {
+    padding: 32px 16px;
+  }
+
+  .next-list {
+    padding-left: 20px;
+  }
+}
 </style>

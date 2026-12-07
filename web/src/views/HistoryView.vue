@@ -510,6 +510,7 @@ onMounted(() => {
         <p class="page-sub">回看已上传简历与模拟面试，可继续作答或查看报告。</p>
       </div>
       <div class="actions">
+        <router-link class="btn btn-secondary" to="/growth">成长曲线</router-link>
         <router-link class="btn btn-primary" to="/upload">上传新简历</router-link>
       </div>
     </div>
@@ -725,7 +726,7 @@ onMounted(() => {
     </div>
 
     <!-- 分数趋势 -->
-    <div class="card">
+    <div class="card history-insight-card">
       <div class="card-head">
         <div>
           <h2 class="card-title">分数趋势</h2>
@@ -758,7 +759,7 @@ onMounted(() => {
     </div>
 
     <!-- 薄弱知识点 -->
-    <div class="card">
+    <div class="card history-insight-card">
       <div class="card-head">
         <div>
           <h2 class="card-title">薄弱知识点排行</h2>
@@ -786,3 +787,12 @@ onMounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+/* 移动端历史页只保留记录与对比；趋势/薄弱点完整内容改到成长页查看。 */
+@media (max-width: 640px) {
+  .history-insight-card {
+    display: none;
+  }
+}
+</style>

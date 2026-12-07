@@ -5,3 +5,5 @@ PyMySQL
 pypdf
 python-docx
 reportlab
+requests
+openpyxl

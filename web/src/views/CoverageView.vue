@@ -356,4 +356,48 @@ function cellTitle(row, def) {
     min-width: 620px;
   }
 }
+
+/* 移动端：返回入口全宽，热力图保持容器内横向滚动 */
+@media (max-width: 640px) {
+  .coverage-page > .page-head > .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .coverage-footer .btn {
+    min-height: 44px;
+  }
+
+  .coverage-stats {
+    gap: 10px;
+  }
+
+  .coverage-stat {
+    padding: 16px 12px;
+  }
+
+  .coverage-stat-value {
+    font-size: 24px;
+  }
+
+  .coverage-scroll {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .coverage-grid {
+    grid-template-columns: 132px repeat(7, minmax(50px, 1fr));
+    min-width: 540px;
+  }
+
+  .coverage-cell {
+    min-height: 40px;
+  }
+
+  .coverage-domain,
+  .coverage-industry {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 </style>

@@ -540,6 +540,40 @@ def seed_reference_data() -> None:
         _seed_scheduled_jobs(conn)
 
 
+# positions 真实数据源增量列：老库启动时按需补齐，避免重建表。
+_POSITION_SOURCE_COLUMNS = (
+    ("source", "VARCHAR(64) NOT NULL DEFAULT 'generated'"),
+    ("source_ref", "VARCHAR(191) NOT NULL DEFAULT ''"),
+    ("source_url", "VARCHAR(512) NOT NULL DEFAULT ''"),
+    ("salary", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("published_at", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("dedup_key", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("raw_json", "LONGTEXT NULL"),
+)
+
+
+def ensure_position_source_schema(conn: Connection) -> None:
+    """positions 增量迁移：补来源/薪资/原始链接列与索引，并回填去重键。"""
+    columns = {
+        row["Field"] for row in conn.execute("SHOW COLUMNS FROM positions").fetchall()
+    }
+    for name, ddl in _POSITION_SOURCE_COLUMNS:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE positions ADD COLUMN `{name}` {ddl}")
+    indexes = {
+        row["Key_name"] for row in conn.execute("SHOW INDEX FROM positions").fetchall()
+    }
+    if "idx_positions_source" not in indexes:
+        conn.execute("CREATE INDEX idx_positions_source ON positions (source)")
+    if "idx_positions_dedup" not in indexes:
+        conn.execute("CREATE INDEX idx_positions_dedup ON positions (dedup_key)")
+    # 历史数据没有去重键：用标题+公司+城市生成，供同步时幂等更新。
+    conn.execute(
+        "UPDATE positions SET dedup_key = SHA1(CONCAT(title, '|', company, '|', city)) "
+        "WHERE dedup_key = '' OR dedup_key IS NULL"
+    )
+
+
 def init_db() -> None:
     """建表 + 内置角色 + 模板版本快照；DDL 全是 IF NOT EXISTS，可反复启动。"""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -547,6 +581,7 @@ def init_db() -> None:
     conn = get_conn()
     try:
         conn.executescript(SCHEMA_SQL)
+        ensure_position_source_schema(conn)
         _ensure_builtin_roles(conn)
         ensure_template_version_snapshots(conn)
         conn.commit()

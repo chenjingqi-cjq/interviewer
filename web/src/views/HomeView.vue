@@ -145,6 +145,16 @@ const averageScore = computed(() => {
 });
 const latest = computed(() => finishedItems.value[0] || null);
 const recentList = computed(() => finishedItems.value.slice(0, 3));
+// 同岗位成长概览：取最近岗位名下已完成的分数，按时间正序展示，0/1 场时不渲染。
+const sameJobScores = computed(() => {
+  const job = latest.value && latest.value.job_title;
+  if (!job) return [];
+  return finishedItems.value
+    .filter((item) => (item.job_title || "") === job)
+    .slice(0, 3)
+    .reverse()
+    .map((item) => Math.round(Number(item.total_score) || 0));
+});
 /* 训练与薄弱点都由最近一场报告生成，没有记录时退回历史列表。 */
 const practiceLink = computed(() => (latest.value ? `#/report/${latest.value.id}` : "#/history"));
 
@@ -522,6 +532,7 @@ async function markDone(planId) {
             <h2 id="practice-title" class="sec-title">我的练习</h2>
           </div>
           <div class="sec-actions">
+            <router-link class="btn btn-ghost btn-small" :to="latest ? { path: '/growth', query: { job: latest.job_title } } : '/growth'">成长曲线</router-link>
             <button
               v-if="ongoingItem"
               type="button"
@@ -619,6 +630,22 @@ async function markDone(planId) {
             </template>
           </article>
         </div>
+
+        <router-link
+          v-if="latest && sameJobScores.length"
+          class="growth-strip"
+          :to="{ path: '/growth', query: { job: latest.job_title } }"
+        >
+          <span class="growth-strip-label">同岗位成长</span>
+          <span class="growth-strip-job">{{ latest.job_title }}</span>
+          <span class="growth-strip-scores mono">
+            <template v-for="(score, index) in sameJobScores" :key="index">
+              <span v-if="index" class="growth-strip-arrow" aria-hidden="true">→</span>
+              <span>{{ score }}</span>
+            </template>
+          </span>
+          <span class="growth-strip-link">查看成长 →</span>
+        </router-link>
       </div>
     </section>
 
@@ -1265,6 +1292,65 @@ async function markDone(planId) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
+}
+
+/* 同岗位成长概览：一条窄带，不新增一张大卡片。 */
+.growth-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.growth-strip:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.growth-strip-label {
+  color: var(--signal);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.growth-strip-job {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.growth-strip-scores {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.growth-strip-arrow {
+  color: var(--muted);
+}
+
+.growth-strip-link {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .growth-strip {
+    min-height: 44px;
+  }
+
+  .growth-strip-link {
+    margin-left: 0;
+  }
 }
 
 .p-card {
@@ -3312,7 +3398,7 @@ a.report-card:hover .report-go {
 /* P0：390 移动端主 CTA 吸底，指标条两列 */
 @media (max-width: 640px) {
   .landing {
-    padding-bottom: 86px;
+    padding-bottom: calc(var(--bottom-nav-h, 64px) + 96px);
   }
 
   .landing .start-actions {
@@ -3329,7 +3415,7 @@ a.report-card:hover .report-go {
   .landing .start-actions .btn-signal {
     position: fixed;
     right: 16px;
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--bottom-nav-h, 64px) + 12px + env(safe-area-inset-bottom, 0px));
     left: 16px;
     z-index: 40;
     justify-content: center;
@@ -3343,6 +3429,11 @@ a.report-card:hover .report-go {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 18px;
+  }
+
+  /* 顶部主 CTA 已吸底，移动端不再重复展示页尾 CTA 区块。 */
+  .landing .cta-section {
+    display: none;
   }
 }
 </style>

@@ -188,3 +188,66 @@ onMounted(() => {});
     </template>
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .page {
+    overflow-wrap: anywhere;
+  }
+
+  .split-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .score-panel {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+
+  .score-side {
+    flex: 1 1 100%;
+  }
+
+  .score-side h2 {
+    font-size: 18px;
+  }
+
+  :deep(.score-ring) {
+    margin-right: auto;
+    margin-left: auto;
+  }
+
+  .actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .actions select {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 16px;
+  }
+
+  .bar-top {
+    flex-wrap: wrap;
+  }
+
+  .bar-value {
+    white-space: normal;
+  }
+}
+</style>

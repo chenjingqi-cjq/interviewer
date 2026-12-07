@@ -437,6 +437,11 @@ function scrollToTraining() {
   const target = document.getElementById(trainingGroups.value.length ? "training-plan-card" : "qa-detail-list");
   if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
 }
+/** 报告分段导航：总览 / 逐题 / 训练 / 成长，移动端减少从头翻到底。 */
+function scrollToReportSection(id) {
+  const target = document.getElementById(id);
+  if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 function rewriteText(question) {
   const reference = references.value[String(question.idx)];
   if (reference && reference.star && reference.star.action) return reference.star.action;
@@ -1001,13 +1006,20 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </div>
       </div>
 
-      <section class="report-hero">
+      <nav class="report-jump" aria-label="报告分段">
+        <button type="button" @click="scrollToReportSection('report-overview')">总览</button>
+        <button type="button" @click="scrollToReportSection('report-questions')">逐题</button>
+        <button type="button" @click="scrollToReportSection('training-plan-card')">训练</button>
+        <button type="button" @click="scrollToReportSection('report-next')">成长</button>
+      </nav>
+
+      <section id="report-overview" class="report-hero">
         <div class="hero-main">
           <p class="eyebrow">
             <span class="eyebrow-line" aria-hidden="true"></span>
             面试报告 · {{ formatDate(report.created_at) }}
           </p>
-          <h1 class="report-title">{{ jobTitle }} · 模拟面试</h1>
+          <h1 class="report-title">{{ jobTitle }}<span class="report-title-suffix"> · 模拟面试</span></h1>
           <p class="report-sub">{{ total }} 题 · {{ durationText }} · {{ modeText }}</p>
 
           <div class="score-block">
@@ -1121,7 +1133,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </ol>
       </section>
 
-      <section v-if="!isQuick || quickExpanded" class="card qa-section">
+      <section v-if="!isQuick || quickExpanded" id="report-questions" class="card qa-section">
         <div class="sec-head qa-head">
           <div>
             <p class="mono-label">REVIEW</p>
@@ -1534,7 +1546,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </p>
       </section>
 
-      <section class="next-step">
+      <section id="report-next" class="next-step">
         <p class="mono-label is-signal">NEXT MOVES</p>
         <h2>下一步</h2>
         <p v-if="focusItems.length" class="focus-hint">把这三个训练重点排进接下来的一周：</p>
@@ -1544,6 +1556,11 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <p v-else class="muted">完成更多题目后，会自动生成训练重点。</p>
         <div class="cta-row">
           <router-link class="btn btn-signal btn-large" to="/prepare">再练一次</router-link>
+          <router-link
+            v-if="!isSample"
+            class="btn btn-secondary"
+            :to="{ path: '/growth', query: { job: jobTitle } }"
+          >同岗位成长</router-link>
           <button v-if="!isSample && !isQuick" type="button" class="btn btn-secondary" @click="exportPdf">导出 PDF</button>
           <button v-if="!isSample && !isQuick" type="button" class="btn btn-secondary" :disabled="reportBusy" @click="toggleShare">{{ shareBusy ? "生成中…" : "分享" }}</button>
           <button type="button" class="btn btn-ghost" @click="printReport">打印</button>
@@ -1562,6 +1579,57 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   flex-direction: column;
   gap: 24px;
   overflow-wrap: anywhere;
+}
+
+/* 分段导航：桌面与移动端都能快速跳到总览 / 逐题 / 训练 / 成长 */
+.report-jump {
+  position: sticky;
+  top: 72px;
+  z-index: 30;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.report-jump button {
+  min-height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.report-jump button:hover {
+  background: var(--signal-soft);
+  color: var(--ink);
+}
+
+#report-overview,
+#report-questions,
+#training-plan-card,
+#report-next {
+  scroll-margin-top: 140px;
+}
+
+@media (max-width: 640px) {
+  .report-jump {
+    top: 64px;
+  }
+
+  /* 移动端岗位名已足够说明，隐藏后缀避免「·」单独折到行尾。 */
+  .report-title-suffix {
+    display: none;
+  }
 }
 
 /* ---- 顶部品牌与返回 ---- */

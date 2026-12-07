@@ -877,3 +877,99 @@ onBeforeUnmount(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+/* 平板 / 窄屏：页头与信息块从三列收为单列或两列，避免挤压 */
+@media (max-width: 760px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .card-head > div {
+    min-width: 0;
+  }
+
+  .info-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bp-columns {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .focus-chip {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* 手机：单列、控件全宽且不小于 44px，按钮可点击 */
+@media (max-width: 640px) {
+  .page {
+    overflow-wrap: anywhere;
+  }
+
+  .upload-form {
+    gap: 16px;
+  }
+
+  .form-grid,
+  .info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dropzone {
+    padding: 24px 16px;
+  }
+
+  .field input[type="text"],
+  .field select,
+  .field textarea,
+  select {
+    width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .field select,
+  select {
+    padding: 10px 12px;
+    background: var(--surface);
+  }
+
+  .template-fill select {
+    max-width: none;
+  }
+
+  :deep(.autocomplete-input) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .item-actions {
+    width: 100%;
+  }
+
+  .item-actions .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .section-title {
+    font-size: 15px;
+  }
+}
+</style>

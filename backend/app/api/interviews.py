@@ -1662,6 +1662,201 @@ def score_trend(
     }
 
 
+@router.get("/insights/growth")
+def growth_insights(
+    job_title: str = Query(""),
+    limit: int = Query(10, ge=1, le=30),
+    user: dict = Depends(current_user),
+):
+    """同岗位成长：最近 N 场总分、六维、薄弱知识点与下一步建议。"""
+    keyword = job_title.strip()
+    where = ["status IN ('finished', 'expired')", "user_id = ?"]
+    params: list[object] = [user["id"]]
+    if keyword:
+        where.append("job_title LIKE ?")
+        params.append(f"%{keyword}%")
+
+    with db_session() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM interviews WHERE {' AND '.join(where)} "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+
+        timeline: list[dict] = []
+        snapshots: list[list[dict]] = []
+        latest_suggestions: list[str] = []
+        for row in reversed(rows):
+            report_row = conn.execute(
+                "SELECT total_score, dimension_scores_json, suggestions_json FROM reports "
+                "WHERE interview_id = ? AND is_current = 1 ORDER BY id DESC LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+            if not report_row:
+                continue
+            question_rows = conn.execute(
+                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
+                (row["id"],),
+            ).fetchall()
+            points = coach.build_knowledge_points(
+                [_question_dict(item) for item in question_rows]
+            )
+            dimension_scores = loads(report_row["dimension_scores_json"], {}) or {}
+            total_score = int(report_row["total_score"] or 0)
+            suggestions = [
+                str(item).strip()
+                for item in (loads(report_row["suggestions_json"], []) or [])
+                if str(item).strip()
+            ]
+            timeline.append(
+                {
+                    "interview_id": row["id"],
+                    "created_at": row["created_at"],
+                    "mode": row["mode"],
+                    "total_score": total_score,
+                    "delta": None,
+                    "dimension_scores": dimension_scores,
+                }
+            )
+            snapshots.append(points)
+            latest_suggestions = suggestions
+
+    if not timeline:
+        return {
+            "job_title": keyword,
+            "limit": limit,
+            "sessions": 0,
+            "summary": None,
+            "timeline": [],
+            "dimensions": [],
+            "weak_points": [],
+            "milestones": [],
+            "next_focus": [],
+        }
+
+    for index in range(1, len(timeline)):
+        timeline[index]["delta"] = (
+            int(timeline[index]["total_score"])
+            - int(timeline[index - 1]["total_score"])
+        )
+
+    scores = [int(item["total_score"]) for item in timeline]
+    first = timeline[0]
+    last = timeline[-1]
+    best_index = max(range(len(scores)), key=lambda index: scores[index])
+    summary = {
+        "first_score": scores[0],
+        "latest_score": scores[-1],
+        "best_score": max(scores),
+        "average": round(sum(scores) / len(scores)),
+        "total_delta": scores[-1] - scores[0],
+        "first_at": first["created_at"],
+        "latest_at": last["created_at"],
+    }
+
+    first_dims = first["dimension_scores"] or {}
+    last_dims = last["dimension_scores"] or {}
+    dimensions = []
+    for key, label in DIMENSIONS:
+        before, after = first_dims.get(key), last_dims.get(key)
+        try:
+            before_value = int(before) if before is not None else None
+        except (TypeError, ValueError):
+            before_value = None
+        try:
+            after_value = int(after) if after is not None else None
+        except (TypeError, ValueError):
+            after_value = None
+        dimensions.append(
+            {
+                "key": key,
+                "label": label,
+                "first": before_value,
+                "latest": after_value,
+                "delta": (
+                    after_value - before_value
+                    if before_value is not None and after_value is not None
+                    else None
+                ),
+            }
+        )
+
+    first_scores: dict[str, int] = {}
+    first_seen: dict[str, int] = {}
+    latest_scores: dict[str, int] = {}
+    counts: dict[str, int] = {}
+    for index, points in enumerate(snapshots):
+        for point in points:
+            name = point["name"]
+            first_seen.setdefault(name, index)
+            first_scores.setdefault(name, int(point["score"]))
+            latest_scores[name] = int(point["score"])
+            counts[name] = counts.get(name, 0) + int(point["count"])
+
+    weak_points = []
+    for name, score in latest_scores.items():
+        first_score = first_scores.get(name)
+        delta = score - first_score if first_score is not None else 0
+        if len(snapshots) > 1 and first_seen.get(name) == len(snapshots) - 1:
+            status = "new"
+        elif delta >= 5:
+            status = "improved"
+        else:
+            status = "remaining"
+        weak_points.append(
+            {
+                "name": name,
+                "score": score,
+                "count": counts.get(name, 0),
+                "level": coach.score_level(score),
+                "delta": delta,
+                "status": status,
+            }
+        )
+    weak_points.sort(key=lambda item: (item["score"], -item["count"], item["name"]))
+    weak_points = weak_points[:8]
+
+    milestones = [
+        {"key": "first", "label": "首场", "value": scores[0], "at": first["created_at"]},
+        {
+            "key": "best",
+            "label": "最佳",
+            "value": scores[best_index],
+            "at": timeline[best_index]["created_at"],
+        },
+        {"key": "latest", "label": "最近", "value": scores[-1], "at": last["created_at"]},
+    ]
+    reach_index = next(
+        (index for index, value in enumerate(scores) if value >= 70), None
+    )
+    if reach_index is not None:
+        milestones.insert(
+            1,
+            {
+                "key": "reach_70",
+                "label": "首次达到 70 分",
+                "value": scores[reach_index],
+                "at": timeline[reach_index]["created_at"],
+            },
+        )
+
+    next_focus = latest_suggestions[:3]
+    if not next_focus:
+        next_focus = [item["name"] for item in weak_points[:3]]
+
+    return {
+        "job_title": keyword,
+        "limit": limit,
+        "sessions": len(timeline),
+        "summary": summary,
+        "timeline": timeline,
+        "dimensions": dimensions,
+        "weak_points": weak_points,
+        "milestones": milestones,
+        "next_focus": next_focus,
+    }
+
+
 @router.get("/compare")
 def compare_interviews(
     left_id: int = Query(..., ge=1),

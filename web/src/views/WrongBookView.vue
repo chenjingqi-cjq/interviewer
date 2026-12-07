@@ -478,4 +478,48 @@ h1 {
     font-size: 18px;
   }
 }
+
+/* 手机端收尾：触控目标 ≥44px、长文本不撑破 */
+@media (max-width: 640px) {
+  .wrap {
+    width: 100%;
+  }
+
+  .page-head h1 {
+    font-size: 30px;
+  }
+
+  .search input {
+    min-width: 0;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .search .btn,
+  .actions .btn,
+  .pager .btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .tab {
+    min-height: 44px;
+    padding: 10px 14px;
+  }
+
+  .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .question {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .wrong-card {
+    padding: 18px 0 16px;
+  }
+}
 </style>

@@ -16,11 +16,16 @@ const isCandidate = computed(() => route.meta.candidate === true);
 /* 主导航：管理员只保留运营后台；普通用户保留练习相关入口。 */
 const NAV_ITEMS = computed(() => {
   if (isCandidate.value) {
-    return [
+    const items = [
       { key: "new", label: "怎么练", to: "/start" },
       { key: "jobs", label: "岗位库", to: "/jobs" },
-      { key: "sample", label: "示例报告", to: "/report/sample" },
     ];
+    // 成长需要历史面试数据，游客不展示入口，避免点进去只剩登录页。
+    if (auth.isLoggedIn && !auth.isGuest) {
+      items.push({ key: "growth", label: "成长", to: "/growth" });
+    }
+    items.push({ key: "sample", label: "示例报告", to: "/report/sample" });
+    return items;
   }
   if (auth.hasAdminAccess) {
     return [{ key: "admin", label: "运营后台", to: "/admin" }];
@@ -28,6 +33,7 @@ const NAV_ITEMS = computed(() => {
   const items = [{ key: "new", label: "新建面试", to: "/upload" }];
   if (auth.isLoggedIn) {
     items.push({ key: "history", label: "历史记录", to: "/history" });
+    items.push({ key: "growth", label: "成长", to: "/growth" });
     items.push({ key: "wrong", label: "错题本", to: "/wrong-book" });
     items.push({ key: "weekly", label: "本周", to: "/weekly" });
   }
@@ -45,6 +51,9 @@ function isNavActive(item) {
   }
   if (item.key === "history") {
     return route.path === "/history";
+  }
+  if (item.key === "growth") {
+    return route.path === "/growth";
   }
   if (item.key === "wrong") {
     return route.path === "/wrong-book";
@@ -301,6 +310,12 @@ function acceptMode(event) {
                   role="menuitem"
                   to="/history"
                 >历史记录</RouterLink>
+                <RouterLink
+                  v-if="!auth.hasAdminAccess"
+                  class="user-dropdown-item"
+                  role="menuitem"
+                  to="/growth"
+                >成长</RouterLink>
                 <RouterLink
                   v-if="!auth.hasAdminAccess"
                   class="user-dropdown-item"

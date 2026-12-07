@@ -21,3 +21,25 @@ const missingPath = computed(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+/* 移动端：收敛留白，长路径可换行，主按钮全宽且高度不小于 44px */
+@media (max-width: 640px) {
+  .error-state {
+    padding: 24px 16px;
+  }
+
+  .error-title {
+    font-size: clamp(22px, 7vw, 28px);
+  }
+
+  .error-state p {
+    overflow-wrap: anywhere;
+  }
+
+  .error-state .actions .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+</style>

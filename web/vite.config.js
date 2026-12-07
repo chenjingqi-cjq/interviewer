@@ -20,7 +20,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/api": { target: "http://127.0.0.1:8010", changeOrigin: true },
+      // ws: true 让 /api/voice/ws 的 WebSocket 升级请求也转发到后端。
+      "/api": { target: "http://127.0.0.1:8010", changeOrigin: true, ws: true },
       "/uploads": { target: "http://127.0.0.1:8010", changeOrigin: true },
     },
   },

@@ -372,8 +372,36 @@ CREATE TABLE IF NOT EXISTS `positions` (
     `status` VARCHAR(255) NOT NULL DEFAULT 'active',
     `created_at` VARCHAR(32) NOT NULL,
     `updated_at` VARCHAR(32) NOT NULL,
+    `source` VARCHAR(64) NOT NULL DEFAULT 'generated',
+    `source_ref` VARCHAR(191) NOT NULL DEFAULT '',
+    `source_url` VARCHAR(512) NOT NULL DEFAULT '',
+    `salary` VARCHAR(64) NOT NULL DEFAULT '',
+    `published_at` VARCHAR(32) NOT NULL DEFAULT '',
+    `dedup_key` VARCHAR(64) NOT NULL DEFAULT '',
+    `raw_json` LONGTEXT,
     PRIMARY KEY (`id`),
-    KEY `idx_positions_status` (`status`)
+    KEY `idx_positions_status` (`status`),
+    KEY `idx_positions_source` (`source`),
+    KEY `idx_positions_dedup` (`dedup_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `position_sync_runs` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `source` VARCHAR(64) NOT NULL,
+    `status` VARCHAR(16) NOT NULL DEFAULT 'running',
+    `fetched` BIGINT NOT NULL DEFAULT 0,
+    `inserted` BIGINT NOT NULL DEFAULT 0,
+    `updated` BIGINT NOT NULL DEFAULT 0,
+    `skipped` BIGINT NOT NULL DEFAULT 0,
+    `replaced` BIGINT NOT NULL DEFAULT 0,
+    `error` LONGTEXT NOT NULL DEFAULT (''),
+    `detail_json` LONGTEXT NOT NULL DEFAULT ('{}'),
+    `operator_id` BIGINT,
+    `started_at` VARCHAR(32) NOT NULL,
+    `finished_at` VARCHAR(32) NOT NULL DEFAULT '',
+    PRIMARY KEY (`id`),
+    KEY `idx_position_sync_source` (`source`),
+    KEY `idx_position_sync_started` (`started_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `resume_analysis` (

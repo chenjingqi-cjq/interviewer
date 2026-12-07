@@ -174,6 +174,7 @@ if share_token:
 # 用户侧其余读接口
 for path in ["/api/interviews?page=1&page_size=5", "/api/interviews/job-titles",
              "/api/interviews/insights/weak-points", "/api/interviews/insights/trend",
+             "/api/interviews/insights/growth?limit=10",
              "/api/interviews/compare?ids=%s" % iid,
              "/api/training?page=1", "/api/notifications?page=1",
              "/api/notifications/unread-count", "/api/templates", "/api/positions?page=1",
