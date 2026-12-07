@@ -15,8 +15,10 @@ import {
   updateTemplate,
   uploadResume,
 } from "@/api/index.js";
-import { CUSTOM_JOB, jobTitleOptions, SCREENING_STORAGE_KEY } from "@/utils/labels.js";
+import { CUSTOM_JOB, jobTitleOptions, SCREENING_STORAGE_KEY, VOICE_LABELS } from "@/utils/labels.js";
 import { fetchJdSuggestions, resolveJdItem } from "@/utils/positionSearch.js";
+import { loadVoices, speakWithBrowser } from "@/utils/speech.js";
+import { PERSONA_OPTIONS, personaOf } from "@/utils/personas.js";
 import AutocompleteSelect from "@/components/ui/AutocompleteSelect.vue";
 import { INTERVIEW_PRESET_KEY, useUiStore } from "@/stores/ui.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
@@ -39,12 +41,6 @@ const MODE_PRESETS = {
   stress: { count: 8, duration: 20, hint: "压力面试：困难题为主，弱项会触发连续追问。" },
 };
 const DIFFICULTY_LABELS = { adaptive: "自适应", basic: "初级", mid: "中级", hard: "高级" };
-const VOICE_LABELS = {
-  female_warm: "女声 · 温和",
-  female_bright: "女声 · 明亮",
-  male_calm: "男声 · 沉稳",
-  male_energetic: "男声 · 有力",
-};
 const DEFAULT_NOTICE_ITEMS = [
   "建议使用 Chrome / Edge，并允许麦克风与摄像头权限；未开启视频录制时，摄像头仅本地预览。",
   "简历与作答内容保存在部署本产品的服务器数据库中，不会上传或传输给第三方。",
@@ -336,6 +332,27 @@ const practiceCount = ref("6");
 const practiceDuration = ref("10");
 const voice = ref("female_warm");
 const rate = ref("1");
+const persona = ref("warm_hr");
+let voicePreviewHandle = null;
+
+/** 人设变更时同步音色与语速，避免只换标签不换听感。 */
+function onPersonaChange() {
+  const item = personaOf(persona.value);
+  voice.value = item.voice;
+  rate.value = String(item.rate);
+  schedulePreview();
+  previewVoice();
+}
+
+/** 配置页试听：用与面试页相同的选音与分句逻辑，避免“选完只能猜”。 */
+function previewVoice() {
+  loadVoices().catch(() => {});
+  if (voicePreviewHandle) voicePreviewHandle.cancel();
+  voicePreviewHandle = speakWithBrowser(
+    "你好，我是本次面试的面试官。接下来我们会围绕你的岗位经历聊几个问题，不用紧张，按你的真实想法回答就好。",
+    { profileKey: voice.value, rate: Number(rate.value) || 1 }
+  );
+}
 const prepSeconds = ref("30");
 const answerSeconds = ref("180");
 const followupSeconds = ref("90");
@@ -352,6 +369,7 @@ const currentModePreset = computed(() => MODE_PRESETS[mode.value] || MODE_PRESET
 
 function collectSettings() {
   return {
+    persona: persona.value,
     voice: voice.value,
     rate: Number(rate.value),
     subtitles: subtitles.value,
@@ -742,13 +760,24 @@ onBeforeUnmount(() => {
             </select>
           </div>
           <div class="field">
-            <label class="label" for="interview-voice">面试官音色</label>
-            <select id="interview-voice" v-model="voice" @change="schedulePreview">
-              <option value="female_warm">女声 · 温和</option>
-              <option value="female_bright">女声 · 明亮</option>
-              <option value="male_calm">男声 · 沉稳</option>
-              <option value="male_energetic">男声 · 有力</option>
+            <label class="label" for="interview-persona">面试官人设</label>
+            <select id="interview-persona" v-model="persona" @change="onPersonaChange">
+              <option v-for="item in PERSONA_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
             </select>
+            <p class="field-hint">{{ personaOf(persona).description }}</p>
+          </div>
+          <div class="field">
+            <label class="label" for="interview-voice">面试官音色</label>
+            <div class="voice-preview-row">
+              <select id="interview-voice" v-model="voice" @change="schedulePreview">
+                <option value="female_warm">女声 · 温和</option>
+                <option value="female_bright">女声 · 明亮</option>
+                <option value="male_calm">男声 · 沉稳</option>
+                <option value="male_energetic">男声 · 有力</option>
+                <option value="female_en">女声 · 英文</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-small" @click="previewVoice">试听</button>
+            </div>
           </div>
           <div class="field">
             <label class="label" for="interview-rate">语速</label>
@@ -815,6 +844,7 @@ onBeforeUnmount(() => {
               <span class="badge badge-neutral">{{ DIFFICULTY_LABELS[bp.difficulty] || "" }}</span>
               <span class="badge badge-neutral">{{ bp.question_count || 0 }} 题</span>
               <span class="badge badge-neutral">约 {{ bp.duration_minutes }} 分钟</span>
+              <span class="badge badge-neutral">{{ personaOf(bpSettings.persona).label }}</span>
               <span class="badge badge-neutral">{{ VOICE_LABELS[bpSettings.voice] || "" }}</span>
               <span v-if="bp.focus_knowledge" class="badge badge-ongoing">
                 专项聚焦：{{ bp.focus_knowledge }}<template v-if="Number(bp.focus_matched) > 0"> · 聚焦命中 {{ bp.focus_matched }} 题</template>
@@ -971,5 +1001,20 @@ onBeforeUnmount(() => {
   .section-title {
     font-size: 15px;
   }
+}
+
+.voice-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-preview-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.voice-preview-row .btn {
+  white-space: nowrap;
 }
 </style>

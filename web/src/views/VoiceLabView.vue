@@ -21,6 +21,8 @@ const {
   engine,
   latency,
   interrupted,
+  ttsEnabled,
+  speaking,
   turns,
   connect,
   disconnect,
@@ -85,7 +87,7 @@ onUnmounted(() => disconnect());
       <p class="rt-kicker">P1 · REAL-TIME VOICE</p>
       <h1>实时语音链路预览</h1>
       <p class="rt-sub">
-        WebSocket 网关 + 流式 LLM。P1 只回推文本，不做 TTS；评分与落库仍走原面试流程。
+        WebSocket 网关 + 流式 LLM + 流式 TTS。主面试流程已接入 ack 模式；评分与落库仍走原面试流程。
       </p>
     </header>
 
@@ -150,6 +152,7 @@ onUnmounted(() => disconnect());
           </span>
           <span class="rt-meta-item">引擎：{{ engine || "-" }}</span>
           <span class="rt-meta-item">耗时：{{ latency === null ? "-" : `${latency}ms` }}</span>
+          <span class="rt-meta-item">服务端 TTS：{{ ttsEnabled ? (speaking ? "播报中" : "已启用") : "未配置" }}</span>
         </div>
 
         <p v-if="error" class="rt-error" role="status">{{ error }}</p>

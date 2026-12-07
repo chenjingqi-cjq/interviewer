@@ -201,3 +201,17 @@
 .state-view .back-btn {
   margin-top: 40rpx;
 }
+
+.tts-btn {
+  margin-top: 20rpx;
+  padding: 0 24rpx;
+  font-size: 24rpx;
+  color: #2f6fed;
+  background: #eef3ff;
+  border: 1rpx solid #cfe0ff;
+  border-radius: 999rpx;
+}
+
+.tts-btn::after {
+  border: none;
+}

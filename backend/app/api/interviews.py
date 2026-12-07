@@ -63,6 +63,7 @@ class AnswerRequest(BaseModel):
     follow_up_answer: str | None = None
     follow_up2_answer: str | None = None
     timeout: bool = False
+    delivery: dict | None = None
 
 
 class FinishRequest(BaseModel):
@@ -89,6 +90,7 @@ VOICE_PRESETS = {
     "female_bright": {"label": "女声 · 明亮", "pitch": 1.12, "rate": 1.05},
     "male_calm": {"label": "男声 · 沉稳", "pitch": 0.85, "rate": 0.95},
     "male_energetic": {"label": "男声 · 有力", "pitch": 0.92, "rate": 1.08},
+    "female_en": {"label": "女声 · 英文", "pitch": 1.0, "rate": 1.0},
 }
 RATE_OPTIONS = (0.85, 1.0, 1.15)
 PREP_OPTIONS = (15, 30, 45)
@@ -96,6 +98,7 @@ ANSWER_OPTIONS = (120, 180, 300)
 FOLLOWUP_OPTIONS = (60, 90, 120)
 
 DEFAULT_SETTINGS = {
+    "persona": "warm_hr",
     "voice": "female_warm",
     "rate": 1.0,
     "subtitles": True,
@@ -165,10 +168,49 @@ def _sanitize_fields(*values: str) -> list[str] | None:
     return sanitized
 
 
+def _sanitize_delivery(raw) -> dict | None:
+    """表达力指标白名单与数值收敛，避免前端传入任意结构污染报告。"""
+    if not isinstance(raw, dict):
+        return None
+
+    def number(key: str, low: int = 0, high: int = 100000) -> int | None:
+        value = raw.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return max(low, min(high, int(value)))
+
+    pace = str(raw.get("pace") or "")
+    structure = [
+        str(item)[:20]
+        for item in (raw.get("structure_keywords") or [])
+        if isinstance(item, str) and item.strip()
+    ][:10]
+    payload = {
+        "source": "speech",
+        "duration_seconds": number("duration_seconds"),
+        "speech_seconds": number("speech_seconds"),
+        "pause_ms": number("pause_ms"),
+        "pause_count": number("pause_count"),
+        "chars": number("chars"),
+        "chars_per_minute": number("chars_per_minute"),
+        "filler_count": number("filler_count"),
+        "filler_per_minute": number("filler_per_minute"),
+        "repeat_count": number("repeat_count"),
+        "pace": pace if pace in {"slow", "ok", "fast", "unknown"} else "unknown",
+        "structure_keywords": structure,
+    }
+    if payload["duration_seconds"] is None or payload["duration_seconds"] < 2:
+        return None
+    return payload
+
+
 def _normalize_settings(raw: dict | None) -> dict:
     """把前端提交的设置收敛到白名单选项，非法值回退默认值。"""
     source = raw if isinstance(raw, dict) else {}
     settings = dict(DEFAULT_SETTINGS)
+    persona = str(source.get("persona") or "")
+    if persona in {"warm_hr", "tech_lead", "stress", "global"}:
+        settings["persona"] = persona
     voice = str(source.get("voice") or "")
     if voice in VOICE_PRESETS:
         settings["voice"] = voice
@@ -903,6 +945,7 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
     payload["job_match"] = extra.get("job_match") or {}
     payload["knowledge_points"] = extra.get("knowledge_points") or []
     payload["error_patterns"] = extra.get("error_patterns") or []
+    payload["delivery"] = _delivery_summary(questions)
     recording_rows = conn.execute(
         "SELECT question_index, duration FROM recordings WHERE interview_id = ?",
         (interview["id"],),
@@ -993,6 +1036,58 @@ def _error_patterns(questions: list[dict]) -> list[dict]:
                 if text and text != TIMEOUT_ANSWER:
                     entry["quote"] = re.sub(r"\s+", " ", text)[:80]
     return sorted(buckets.values(), key=lambda item: -item["count"])
+
+
+def _delivery_summary(questions: list[dict]) -> dict | None:
+    """聚合语音作答的表达力指标；没有语音数据时返回 None。"""
+    items = []
+    for question in questions:
+        feedback = question.get("feedback")
+        if not isinstance(feedback, dict):
+            continue
+        delivery = feedback.get("delivery")
+        if isinstance(delivery, dict):
+            items.append(delivery)
+    if not items:
+        return None
+
+    def values(key: str) -> list[float]:
+        return [
+            float(item[key])
+            for item in items
+            if isinstance(item.get(key), (int, float)) and not isinstance(item.get(key), bool)
+        ]
+
+    rates = values("chars_per_minute")
+    fillers = values("filler_per_minute")
+    pauses = values("pause_ms")
+    pace_counts = {"slow": 0, "ok": 0, "fast": 0, "unknown": 0}
+    for item in items:
+        pace = item.get("pace")
+        pace_counts[pace if pace in pace_counts else "unknown"] += 1
+
+    avg_rate = round(sum(rates) / len(rates)) if rates else None
+    avg_filler = round(sum(fillers) / len(fillers), 1) if fillers else None
+    pause_seconds = round(sum(pauses) / 1000) if pauses else 0
+    tips: list[str] = []
+    if avg_rate is not None and avg_rate > 320:
+        tips.append("语速偏快，重点句后停半秒，让面试官跟上你的思路。")
+    elif avg_rate is not None and avg_rate < 180:
+        tips.append("语速偏慢，先把结论说出来，再补背景和细节。")
+    if avg_filler is not None and avg_filler >= 4:
+        tips.append("口头语偏多，回答前先想好第一句，减少“嗯、那个”。")
+    if pause_seconds >= 10:
+        tips.append("停顿偏多，可以用“第一、第二、最后”串起回答结构。")
+    if not tips:
+        tips.append("表达节奏整体稳定，继续保持结论先行、再补证据。")
+    return {
+        "sample_count": len(items),
+        "avg_chars_per_minute": avg_rate,
+        "avg_filler_per_minute": avg_filler,
+        "total_pause_seconds": pause_seconds,
+        "pace_counts": pace_counts,
+        "tips": tips[:3],
+    }
 
 
 def _report_extra(conn, interview, questions, dimension_scores) -> dict:
@@ -2462,6 +2557,9 @@ def submit_answer(
             "strengths": result["strengths"],
             "improvements": result["improvements"],
         }
+        delivery = _sanitize_delivery(payload.delivery)
+        if delivery:
+            feedback["delivery"] = delivery
         answered_before = any(
             item["answer_score"] is not None for item in question_rows
         )

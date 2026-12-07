@@ -84,6 +84,7 @@ export const VOICE_LABELS = {
   female_bright: "女声 · 明亮",
   male_calm: "男声 · 沉稳",
   male_energetic: "男声 · 有力",
+  female_en: "女声 · 英文",
 };
 
 export const DIFFICULTY_LABELS = {

@@ -1,5 +1,6 @@
 const format = require('../../utils/format');
 const request = require('../../utils/request');
+const tts = require('../../utils/tts');
 
 const DIM_NAMES = {
   professional: '专业能力',
@@ -75,7 +76,9 @@ Page({
     weaknesses: [],
     suggestions: [],
     knowledgePoints: [],
-    questions: []
+    questions: [],
+    ttsConfigured: false,
+    speaking: false
   },
 
   onLoad: function (options) {
@@ -86,6 +89,11 @@ Page({
     }
     this.interviewId = id;
     this.load();
+    tts.loadStatus().then(
+      function (status) {
+        this.setData({ ttsConfigured: Boolean(status && status.configured) });
+      }.bind(this)
+    );
   },
 
   load: function () {
@@ -219,6 +227,55 @@ Page({
     });
 
     wx.setNavigationBarTitle({ title: '面试报告' });
+  },
+
+  buildSummaryText: function () {
+    const parts = [];
+    if (this.data.jobTitle) {
+      parts.push('岗位：' + this.data.jobTitle);
+    }
+    if (this.data.scoreText && this.data.scoreText !== '—') {
+      parts.push('综合得分 ' + this.data.scoreText + ' 分');
+    }
+    const dims = (this.data.dims || [])
+      .slice(0, 3)
+      .map(function (item) {
+        return item.label + ' ' + item.scoreText + ' 分';
+      })
+      .join('，');
+    if (dims) {
+      parts.push('主要维度：' + dims);
+    }
+    const suggestions = (this.data.suggestions || []).slice(0, 2).join('；');
+    if (suggestions) {
+      parts.push('改进建议：' + suggestions);
+    }
+    return parts.join('。') + (parts.length ? '。' : '');
+  },
+
+  onSpeakSummary: function () {
+    if (this.data.speaking) {
+      tts.stop();
+      this.setData({ speaking: false });
+      return;
+    }
+    const text = this.buildSummaryText();
+    if (!text) return;
+    this.setData({ speaking: true });
+    tts
+      .speak(text, {
+        onEnded: function () {
+          this.setData({ speaking: false });
+        }.bind(this)
+      })
+      .then(
+        function (started) {
+          if (!started) {
+            this.setData({ speaking: false });
+            wx.showToast({ title: '语音播报不可用', icon: 'none' });
+          }
+        }.bind(this)
+      );
   },
 
   goBack: function () {
