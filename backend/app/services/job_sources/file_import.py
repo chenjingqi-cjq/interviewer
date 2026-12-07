@@ -13,10 +13,11 @@ import json
 from ..resume_parser import match_skills
 from .base import NormalizedPosition
 from .normalize import (
-    normalize_city,
+    CANONICAL_INDUSTRIES,
     normalize_education,
     normalize_experience,
     normalize_industry,
+    resolve_city,
 )
 
 FIELD_ALIASES: dict[str, tuple[str, ...]] = {
@@ -77,7 +78,9 @@ def positions_from_rows(rows: list[dict], source: str) -> list[NormalizedPositio
         if not title:
             continue
         company = _pick(row, "company")
-        city = normalize_city(_pick(row, "city"))
+        city = resolve_city(_pick(row, "city"))
+        raw_industry = _pick(row, "industry")
+        industry = raw_industry if raw_industry in CANONICAL_INDUSTRIES else normalize_industry(raw_industry, title)
         jd_text = _pick(row, "jd_text") or f"{title}（导入岗位，未提供详细 JD）"
         raw_education = _pick(row, "education")
         raw_experience = _pick(row, "experience")
@@ -92,7 +95,7 @@ def positions_from_rows(rows: list[dict], source: str) -> list[NormalizedPositio
             NormalizedPosition(
                 title=title,
                 company=company,
-                industry=_pick(row, "industry") or normalize_industry("", title),
+                industry=industry,
                 city=city,
                 education=(
                     normalize_education(raw_education, jd_text)
