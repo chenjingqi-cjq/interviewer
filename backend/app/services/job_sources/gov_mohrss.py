@@ -16,10 +16,12 @@ import requests
 from ..resume_parser import match_skills
 from .base import NormalizedPosition
 from .normalize import (
+    looks_like_city,
     normalize_city,
     normalize_education,
     normalize_experience,
     normalize_industry,
+    parse_city,
 )
 
 SOURCE = "gov_mohrss"
@@ -60,8 +62,39 @@ def _strip_province(value: str) -> str:
     return value
 
 
+# 源数据只给了区县名、且 cpca 内置区划未收录时的兜底映射。
+_DISTRICT_CITY_FALLBACK = {
+    "潞州区": "长治",
+    "广信区": "上饶",
+    "屯留区": "长治",
+    "神农架林区": "神农架",
+}
+
+
+def _resolve_city(raw: dict, current: str) -> str:
+    """城市不是地级市时，按地址/区县用 cpca 补齐；补不出则保留原值。"""
+    if looks_like_city(current):
+        return current
+    area = str(raw.get("area_") or "").strip()
+    detail = str(raw.get("acb202") or "").strip()
+    district = str(raw.get("aab302") or "").strip()
+    fallback = _DISTRICT_CITY_FALLBACK.get(district) or _DISTRICT_CITY_FALLBACK.get(current)
+    if fallback:
+        return fallback
+    for text in (detail, f"{area}{district}", f"{area}{current}", current):
+        resolved = parse_city(text)
+        if resolved:
+            return resolved
+    return current
+
+
 def _city_from(raw: dict) -> str:
     """area_ 有时是省级字段，需从完整地址/区县字段里再提取地级市。"""
+    return _resolve_city(raw, _city_from_basic(raw))
+
+
+def _city_from_basic(raw: dict) -> str:
+    """规则提取城市：直辖市、发布机构、地址、区县依次判断。"""
     area = str(raw.get("area_") or "").strip()
     detail = str(raw.get("acb202") or "").strip()
     district = str(raw.get("aab302") or "").strip()
