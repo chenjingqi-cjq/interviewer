@@ -7,3 +7,4 @@ python-docx
 reportlab
 requests
 openpyxl
+cpca
