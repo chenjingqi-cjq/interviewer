@@ -141,6 +141,8 @@ export function useInterviewMedia(options = {}) {
     voiceName: "",
     // 服务端 TTS：未配置时保持 false，全部走浏览器播报。
     tts: { configured: false, profiles: {}, voices: [], maxChars: 300 },
+    ttsResolved: false,
+    ttsReady: null,
     audioEl: null,
     audioUrl: null,
     audioAbort: null,
@@ -167,7 +169,8 @@ export function useInterviewMedia(options = {}) {
   // Chrome 的音色列表异步加载，提前预热，避免第一次播报退回系统默认音。
   if (speechSupported) loadVoices().catch(() => {});
   // 服务端 TTS 状态只在启动时拉一次；失败静默保持浏览器播报。
-  loadTtsStatus()
+  // 首题播报会先等这个状态返回，避免抢先用浏览器本地机械音色读题。
+  internal.ttsReady = loadTtsStatus()
     .then((status) => {
       internal.tts = {
         configured: Boolean(status && status.configured),
@@ -176,7 +179,10 @@ export function useInterviewMedia(options = {}) {
         maxChars: Math.max(60, (status && status.maxChars) || 300),
       };
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      internal.ttsResolved = true;
+    });
 
   let lastFaceMissingAt = 0;
   const objectUrls = [];
@@ -456,14 +462,26 @@ export function useInterviewMedia(options = {}) {
 
   function speakText(text, options = {}) {
     if (!text) return;
-    if (!speechSupported && !internal.tts.configured) return;
     stopSpeaking();
     const token = internal.speakToken;
-    if (internal.tts.configured) {
-      startServerSpeech(text, token, options);
+    const start = () => {
+      if (token !== internal.speakToken) return;
+      if (internal.tts.configured) {
+        startServerSpeech(text, token, options);
+        return;
+      }
+      startBrowserSpeech(text, token, options);
+    };
+    // 音色状态尚未返回时先等它：否则第一题会用浏览器本地的机械音色播报。
+    if (internal.ttsResolved) {
+      start();
       return;
     }
-    startBrowserSpeech(text, token, options);
+    if (internal.ttsReady) {
+      internal.ttsReady.then(start);
+      return;
+    }
+    start();
   }
   function setSpeechPrefs({ voice, rate, pitch, speechOn }) {
     if (voice !== undefined) {
@@ -994,7 +1012,9 @@ export function useInterviewMedia(options = {}) {
       textarea.addEventListener("input", internal.transcriptHandler);
     }
     const recognition = new SpeechRecognitionCtor();
-    recognition.lang = "zh-CN";
+    const asrLangRaw =
+      typeof options.asrLang === "function" ? options.asrLang() : options.asrLang;
+    recognition.lang = asrLangRaw || "zh-CN";
     recognition.continuous = true;
     recognition.interimResults = true;
     // 浏览器自带语音端点检测：说话结束 1.2 秒后没有新内容就自动停止收音。

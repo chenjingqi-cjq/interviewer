@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { diagnoseResume, getResumeAnalysis } from "@/api/index.js";
 import { clamp, formatDate } from "@/utils/format.js";
+import { localeState } from "@/i18n/index.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 import ScoreRing from "@/components/ScoreRing.vue";
@@ -32,6 +33,7 @@ const resumeId = computed(() => route.params.id);
 const data = ref(null);
 const loading = ref(true);
 const loadingText = ref("正在加载诊断结果…");
+const language = computed(() => (localeState.locale === "en" ? "en" : "zh"));
 
 const overall = computed(() => Math.round(Number(data.value && data.value.overall_score) || 0));
 const dimensions = computed(() => (data.value && data.value.dimensions) || {});
@@ -55,7 +57,7 @@ async function load(force) {
   let result = null;
   if (!force) {
     try {
-      result = await getResumeAnalysis(resumeId.value);
+      result = await getResumeAnalysis(resumeId.value, language.value);
     } catch (error) {
       if (error.code === "NO_ANALYSIS") {
         result = null;
@@ -68,7 +70,7 @@ async function load(force) {
   }
   if (!result) {
     try {
-      result = await diagnoseResume(resumeId.value);
+      result = await diagnoseResume(resumeId.value, { language: language.value });
     } catch (error) {
       show(error.message || "诊断失败，请稍后重试");
       loading.value = false;
@@ -80,6 +82,8 @@ async function load(force) {
 }
 
 onMounted(() => load(false));
+// 切换产品语言时按新语言重新取诊断文案。
+watch(language, () => load(false));
 </script>
 
 <template>

@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>AI 求职面试官 · 竞品分析与领先策略</title><style>
+@page { size: A4; margin: 16mm 15mm 18mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; color: #2F3A4A; font-size: 10.5px; line-height: 1.9; }
+.cover { height: 248mm; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 78mm; page-break-after: always; text-align: center; }
+.cover-eyebrow { font-size: 10px; letter-spacing: 3px; color: #A04E22; margin-bottom: 18px; }
+.cover h1 { margin: 0; font-family: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif; font-size: 38px; font-weight: 600; letter-spacing: 6px; color: #1F2D3D; page-break-before: avoid; }
+.cover-sub { margin-top: 14px; font-family: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif; font-size: 19px; letter-spacing: 3px; color: #5C6C82; }
+.cover-line { width: 96px; height: 2px; background: #A04E22; margin: 26px 0 22px; }
+.cover-lead { margin: 0 0 26px; font-size: 13px; color: #3A4A5E; letter-spacing: 1px; }
+.cover-meta { font-size: 10.5px; color: #6B7787; line-height: 2.05; }
+.cover-meta p { margin: 0; }
+h1, h2, h3, h4 { font-family: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif; color: #1F2D3D; page-break-after: avoid; }
+h2 { font-size: 19px; margin: 30px 0 12px; padding: 0 0 8px 10px; border-left: 4px solid #A04E22; border-bottom: 1px solid #E4E8EF; page-break-before: auto; }
+h2:first-of-type { margin-top: 0; }
+h3 { font-size: 13.5px; margin: 20px 0 6px; color: #2F4E6B; }
+h4 { font-size: 11px; margin: 14px 0 4px; color: #3A4A5E; }
+p { margin: 6px 0; }
+ul, ol { margin: 6px 0 10px; padding-left: 19px; }
+li { margin: 3px 0; }
+strong { color: #1F2D3D; }
+a { color: #2F4E6B; text-decoration: none; }
+sup.cite { color: #A04E22; font-size: 6.8px; vertical-align: super; margin-left: 1px; }
+blockquote { margin: 10px 0; padding: 9px 12px; background: #FAF7F0; border-left: 3px solid #C9A15A; color: #4B5666; }
+blockquote p { margin: 0; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 8.4px; line-height: 1.55; table-layout: fixed; }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; }
+table.keep { page-break-inside: avoid; }
+th, td { border: 1px solid #D8DEE7; padding: 5px 6px; vertical-align: top; word-break: break-word; overflow-wrap: anywhere; }
+th { background: #F0F3F7; color: #1F2D3D; font-weight: 700; text-align: left; }
+td:first-child { font-weight: 600; color: #253447; }
+tbody tr:nth-child(even) td { background: #FBFCFD; }
+hr { border: 0; border-top: 1px solid #E4E8EF; margin: 14px 0; }
+.position-map { margin: 12px 0 16px; page-break-inside: avoid; }
+.position-map svg { width: 100%; height: auto; }
+.position-map figcaption { margin-top: 6px; font-size: 8.5px; color: #7A8492; text-align: center; }
+@media screen {
+  body { max-width: 980px; margin: 0 auto; padding: 32px 24px 72px; font-size: 14px; background: #F3F0E8; }
+  .cover { height: auto; min-height: 620px; padding: 120px 20px 60px; margin-bottom: 28px; background: #FCFCFB; }
+  article { background: #fff; padding: 40px 52px 56px; }
+  h2 { font-size: 24px; margin-top: 36px; }
+  h3 { font-size: 17px; }
+  table { font-size: 11.5px; }
+  sup.cite { font-size: 9px; }
+  .position-map figcaption { font-size: 11px; }
+}
+</style></head>
+<body>
+
+<section class="cover">
+  <div class="cover-eyebrow">竞品研究 · 路演答辩版</div>
+  <h1>AI 求职面试官</h1>
+  <div class="cover-sub">竞品分析与领先策略</div>
+  <div class="cover-line"></div>
+  <p class="cover-lead">从“模拟一次”，到“持续变强”。</p>
+  <div class="cover-meta">
+    <p>版本：v1.4（第 6 轮：面试精灵阈值核验）</p>
+    <p>日期：2026-12-09</p>
+    <p>范围：国内为主 + 海外标杆 · 20 个主对象 · 近 12 个月公开信息</p>
+    <p>用途：比赛 / 路演答辩</p>
+  </div>
+</section>
+<article>
+<h2>0. 一页结论</h2>
+<h3>0.1 赛道判断</h3>
+<p>AI 面试不是一条赛道，而是三条：</p>
+<ol>
+<li><strong>模拟练习 / 求职全链路</strong>：代表是智联职悟空、牛客 AI 面试、实习僧·有时、猎聘 Dora。卖的是“练得更像、准备得更全”。</li>
+<li><strong>实时面试提词 / Copilot</strong>：代表是面试精灵（interview-genie）、Offer蛙、Offerin、多面鹅、Final Round AI。卖的是“面试现场别卡壳”，付费意愿强，但处在雇主规则灰色地带。</li>
+<li><strong>企业招聘 AI 面试</strong>：代表是 HireVue、海纳 AI、用友大易、北森、Moka。卖的是“批量初筛、标准统一、合规可审计”。</li>
+</ol>
+<p><strong>关键市场变化</strong>：Google Interview Warmup 已在 2026 年下线，免费、无门槛的默认练习选项出现空位 <sup class="cite">[14]</sup><sup class="cite">[15]</sup>。这对我们是窗口，不是护城河。</p>
+<h3>0.2 我们的真实位置</h3>
+<ul>
+<li><strong>功能闭环</strong>：领先于多数 C 端练习工具，和智联职悟空接近；职悟空已用长期记忆推送薄弱题，但第 4 轮逐项核验确认——它<strong>没有 7 天计划、没有错题本、没有周报</strong>，同岗位成长只有“成长档案/成长轨迹”的叙述 <sup class="cite">[36]</sup><sup class="cite">[38]</sup>。猎聘 Dora 官方确认“诊断→优化→模拟→推荐”闭环，且对求职者免费 <sup class="cite">[33]</sup>，是第二个免费全链路玩家。</li>
+<li><strong>语音与实时体验</strong>：具备实时 WS、可打断、逐句播报，属于可演示的差异化；但当前未配置 LLM、实时语音只在快速/标准模式灰度，答辩前必须把稳定性与 AI 质量补齐。</li>
+<li><strong>内容与岗位覆盖</strong>：明显落后于牛客、智联、面试鸭。不能讲“题库最大”，只能讲“按岗位/JD 定制得更快、更贴近候选人”。</li>
+<li><strong>企业与批量能力</strong>：有后台、岗位包、批量面试，但对比 HireVue/海纳/用友/北森仍是“可用”，不是“领先”。</li>
+</ul>
+<h3>0.3 三个可以讲的领先点</h3>
+<ol>
+<li><strong>最短路径的 5 题闭环</strong>：不用上传简历，选岗位 → 选语音/文字 → 5 题 → 报告。职悟空游客也能试，但要完整个性化仍需建档；猎聘 Dora 要先做简历诊断再进模拟 <sup class="cite">[33]</sup>；实习僧需面试券、单场约 20 分钟 <sup class="cite">[34]</sup>；牛客需登录；Final Round AI 免费版只能准备；HireVue 只对企业开放。</li>
+<li><strong>报告之后的 7 天训练结构</strong>：逐题原话 + 时间码 + 7 天计划 + 错题本 + 周报 + 同岗位成长。职悟空有弱项推送和每日求职任务提醒，但经逐项核验没有 7 天计划、错题本、周报 <sup class="cite">[36]</sup><sup class="cite">[38]</sup>；面试精灵有训练路径。四件套成套的，目前只有我们。</li>
+<li><strong>实时全双工语音练习场</strong>：可打断、逐句播报、首题保护。多数练习产品仍是“一问一答”的回合制。</li>
+</ol>
+<h3>0.4 四个必须补的短板</h3>
+<ol>
+<li><strong>AI 质量可信度</strong>：当前环境未配置 <code>LLM_API_KEY</code>，评分与追问走规则引擎兜底；竞品已普遍使用大模型，并公开人机一致性 89%–95%。这是答辩最容易被追问的点。</li>
+<li><strong>内容规模</strong>：当前题库约 9,800 道（首页口径），牛客公开口径为 3,000 万真实笔面试数据、140+ 岗位模型；面试鸭 10,000+ 题。规模不是我们的战场。</li>
+<li><strong>可验证的领先证据</strong>：我们有人机一致性、报告采纳率、训练后提分等指标吗？没有公开口径，就不能在答辩中说“更准”。</li>
+<li><strong>免费压力</strong>：职悟空核心 AI 免费不限次 <sup class="cite">[22]</sup><sup class="cite">[30]</sup>，猎聘 Dora 对求职者免费 <sup class="cite">[33]</sup>，实习僧走学校采购 <sup class="cite">[29]</sup>。三家免费/准免费已覆盖“全链路”，C 端订阅很难收费，商业化应转向学校/训练营/企业批量。更要注意：职悟空 App 已用系统推送做“每日小任务 + 晚上复盘提醒”<sup class="cite">[36]</sup>，正在补上“持续感”这一课。</li>
+</ol>
+<h3>0.5 答辩建议</h3>
+<ul>
+<li>讲“<strong>最低门槛的完整闭环</strong>”，不要讲“最全能的 AI 面试官”。</li>
+<li>讲“<strong>报告之后还能练</strong>”，不要讲“题库最多”。</li>
+<li>讲“<strong>实时语音可打断</strong>”，但要现场演示稳定链路，并准备“未配 LLM 时规则引擎兜底”的诚实说明。</li>
+<li>把“C 端 + B 端同源”作为结构优势，而不是功能优势。</li>
+<li>被问“对手有什么你没有”时，直接给 5.1 的清单：不跟实时提词/防作弊/网申代填，必须补英文面试与技术岗双考核。</li>
+</ul>
+<hr>
+<h2>1. 研究范围与方法</h2>
+<h3>1.1 产品范围</h3>
+<ul>
+<li><strong>A. 求职者模拟练习 / 全链路</strong>：智联职悟空、牛客 AI 面试、实习僧·有时 AI 面试、猎聘 Dora、面试精灵（追问陪练版）、多面鹅、职徒 AI 模拟面试、超级简历</li>
+<li><strong>B. 实时面试提词 / Copilot</strong>：面试精灵（实时助手版）、Offer蛙、Offerin、面试狗</li>
+<li><strong>C. 企业招聘 AI 面试</strong>：海纳 AI、用友大易、北森、Moka、HireVue、Paradox（Olivia）</li>
+<li><strong>D. 海外标杆 / 通用替代</strong>：Final Round AI、Interviewer.AI、Yoodli、Google Interview Warmup（已退场）、ChatGPT Voice、豆包</li>
+</ul>
+<p>共 20 个主对象，另以“海纳职通”“面试鸭”做渠道与内容侧的参照。</p>
+<h3>1.2 证据口径</h3>
+<ul>
+<li>P0：官网、定价页、应用商店、上市公司公告。</li>
+<li>P1：企业官方博客、权威媒体、行业白皮书。</li>
+<li>P2：第三方评测、社区文章。</li>
+<li>每条关键结论标来源编号；无法核实的功能写 <code>—</code> 或 <code>[unverified]</code>，不编数字。</li>
+<li>第 3 轮核验更新：面试精灵标准版 ¥68/月 <sup class="cite">[31]</sup>；猎聘 Dora 对 C 端免费 <sup class="cite">[33]</sup>；实习僧确认有 AI 模拟面试（5 类岗位）<sup class="cite">[34]</sup>；企业侧单人次报价 10 / 30 / 33 元 <sup class="cite">[32]</sup>。</li>
+</ul>
+<h3>1.3 当前产品基线（内部）</h3>
+<ul>
+<li>前端：Vue 3 + Vite 6，hash 路由 29 条、25 个页面组件；C 端 + 运营后台。</li>
+<li>后端：FastAPI + MySQL 8.4，44 张业务表。</li>
+<li>模式：快速 5 / 标准 8 / 深度 12 / 专项 5–12；压力 8 为历史兼容模式。</li>
+<li>计时：准备默认 30 s、作答默认 180 s、追问默认 90 s；快速体验为 15 / 120 / 60 s。</li>
+<li>语音：<code>/api/voice/ws</code> 实时 WS；首题播报不可打断，重听/试听可打断；TTS=edge，ASR=Vosk 本地模型，浏览器 Web Speech 兜底。</li>
+<li>报告：六维评分、逐题原话与时间码、录像回放、7 天训练计划、错题本、周报、同岗位成长、PDF 导出、匿名分享。</li>
+<li>约束：当前环境未配置 <code>LLM_API_KEY</code>，评分/追问走规则引擎；实时语音仅快速/标准模式灰度。</li>
+</ul>
+<hr>
+<h2>2. 市场格局</h2>
+<h3>2.1 三条线的竞争逻辑不同</h3>
+<table class="keep">
+<thead>
+<tr>
+<th>线条</th>
+<th>用户</th>
+<th>核心价值</th>
+<th>付费方</th>
+<th>我们的关系</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模拟练习 / 全链路</td>
+<td>学生、初阶职场人</td>
+<td>练得像、准备全、能看到进步</td>
+<td>个人订阅 / 平台补贴</td>
+<td>直接竞争</td>
+</tr>
+<tr>
+<td>实时提词 / Copilot</td>
+<td>临场焦虑的求职者</td>
+<td>现场不卡壳</td>
+<td>个人按小时/订阅</td>
+<td>替代方案，也是威胁</td>
+</tr>
+<tr>
+<td>企业招聘 AI 面试</td>
+<td>企业 HR、学校就业中心</td>
+<td>批量、标准、合规</td>
+<td>企业/机构</td>
+<td>B 端对照与合作可能</td>
+</tr>
+</tbody></table>
+<h3>2.2 免费默认选项消失</h3>
+<p>Google Interview Warmup 于 2022 年上线，免费、无需登录、浏览器即用；2026 年 4 月被 Google 下线，旧链接跳转到一般面试建议页 <sup class="cite">[14]</sup><sup class="cite">[15]</sup>。它留下的空位是：</p>
+<ul>
+<li>免费或极低门槛；</li>
+<li>不需要简历和账号；</li>
+<li>5 题左右、开口就能练；</li>
+<li>反馈轻量、没有分数焦虑。</li>
+</ul>
+<p><strong>这正是我们“5 题极速体验”的位置。</strong> 但要注意：空位不等于壁垒，职悟空用“免费全链路”正在覆盖同一批人。</p>
+<h3>2.3 需求侧信号</h3>
+<ul>
+<li>2026 届毕业生规模 1,270 万，校园招聘竞争持续加剧 <sup class="cite">[18]</sup>。</li>
+<li>公开调研称，超过 80% 的 2026 届受访毕业生在春招遇到 AI 面试或算法筛选；超过八成用过 AI 做模拟或辅助练习 <sup class="cite">[18]</sup>。</li>
+<li>企业侧 AI 面试应用率从 2024 年 17.9% 提升到 2025 年 33.3% <sup class="cite">[18]</sup>。</li>
+</ul>
+<p>这些数据来自媒体转述，答辩时建议标注口径，不要把“超过八成”说成精确统计。</p>
+<h3>2.4 竞争强度判断</h3>
+<ul>
+<li>市场类型：<strong>碎片化 + 早期</strong>。C 端没有绝对头部；B 端有 HireVue、海纳、用友、北森等成熟玩家。</li>
+<li>新进入者壁垒：技术门槛下降（大模型 API 普及），但<strong>内容、渠道、信任、评估效度</strong>仍是壁垒。</li>
+<li>替代品：ChatGPT Voice、豆包、Kimi 等通用语音助手，免费且足够“像在练”；但它们没有岗位/JD、没有评分、没有训练闭环。</li>
+</ul>
+<hr>
+<h2>3. 20 个产品全景</h2>
+<blockquote>
+<p>价格均为公开信息，币种/周期不同，不能直接横比；<code>—</code> 表示公开页未找到。第 3 轮已补：面试精灵标准版 ¥68/月、猎聘 Dora 对求职者免费、实习僧确认有 AI 模拟面试（5 类岗位）、企业侧单人次报价（见 4.8）。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>产品</th>
+<th>类型</th>
+<th>核心能力</th>
+<th>公开价格 / 免费</th>
+<th>最近 12 个月动作</th>
+<th>对我们的威胁</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>智联职悟空</td>
+<td>求职全链路</td>
+<td>9 大能力；模拟面试；长期记忆；弱项推送</td>
+<td>核心 AI 免费不限次；199 元面试卡为“未获 3 次人工面试可退”的结果承诺，不是模拟面试收费 <sup class="cite">[22]</sup><sup class="cite">[25]</sup></td>
+<td>2026-07 WAIC 发布；网页/小程序双端，APP 上架口径存在冲突 <sup class="cite">[24]</sup><sup class="cite">[30]</sup>；校园大赛覆盖 500+ 高校、5 万+ 学生 <sup class="cite">[35]</sup></td>
+<td><strong>极高</strong>：免费 + 真实岗位 + 校园渠道</td>
+</tr>
+<tr>
+<td>2</td>
+<td>牛客 AI 面试</td>
+<td>练习 + 企业</td>
+<td>技术岗题库、编程题“写代码 + 口述思路”双考核、情景 Roleplay、9 项防作弊、20+ 语种</td>
+<td>少量免费；会员约 20 元/月；完整报告/专项训练走牛客币 <sup class="cite">[26]</sup><sup class="cite">[45]</sup>；企业侧 30 元/人次 <sup class="cite">[32]</sup></td>
+<td>2026 年持续发布企业 AI 面试能力；10 万人并发 <sup class="cite">[44]</sup></td>
+<td><strong>高</strong>：内容与技术岗心智强</td>
+</tr>
+<tr>
+<td>3</td>
+<td>实习僧·有时 AI 面试</td>
+<td>校园练习</td>
+<td>3D 数字人、<strong>5 类岗位</strong>（产品/运营/人力/市场/财务）、面试券、测评报告 + 参考答案 <sup class="cite">[5]</sup><sup class="cite">[34]</sup></td>
+<td>学校采购/合作入口；AI 工具箱约 49 元/月起 <sup class="cite">[29]</sup></td>
+<td>校园渠道；覆盖 30 万+ 企业、1800 万+ 学生 <sup class="cite">[29]</sup></td>
+<td>中：渠道强，岗位窄</td>
+</tr>
+<tr>
+<td>4</td>
+<td>猎聘 Dora / 多面</td>
+<td>全链路 + 企业</td>
+<td>简历诊断、优化访谈、模拟面试、职位推荐；多面做企业 AI 面试</td>
+<td><strong>Dora 对求职者免费</strong> <sup class="cite">[33]</sup>；多面企业报价</td>
+<td>Dora 官方确认“诊断→优化→模拟→推荐”闭环 <sup class="cite">[27]</sup></td>
+<td><strong>高</strong>：免费 + 平台数据 + B 端</td>
+</tr>
+<tr>
+<td>5</td>
+<td>面试精灵（interviewelf）</td>
+<td>追问式陪练</td>
+<td>简历/JD 解析、连续追问、偏航提醒、复盘档案、训练路径</td>
+<td>体验版 ¥0；<strong>标准版 ¥68/月</strong>；<strong>企业版 ¥299/月起</strong>（按席位/部署报价）<sup class="cite">[31]</sup></td>
+<td>10,000+ 题库；标准版“无限次追问式模拟” <sup class="cite">[28]</sup></td>
+<td><strong>中高</strong>：理念接近“训练闭环”，有明确订阅价</td>
+</tr>
+<tr>
+<td>6</td>
+<td>多面鹅 OfferGoose</td>
+<td>实时提词 + 模拟</td>
+<td>实时提醒、模拟面试、押题、复盘</td>
+<td>¥108/30 min、¥188/120 min、¥378/300 min <sup class="cite">[11]</sup></td>
+<td>2025–2026 持续版本更新</td>
+<td>中：价格不低，偏实战</td>
+</tr>
+<tr>
+<td>7</td>
+<td>职徒 AI 模拟面试</td>
+<td>模拟练习</td>
+<td>自定义/岗位/大厂题库、数字人、双语、逐题建议</td>
+<td><code>—</code></td>
+<td>2026 年校园/社招场景</td>
+<td>中低</td>
+</tr>
+<tr>
+<td>8</td>
+<td>超级简历 WonderCV</td>
+<td>简历工具</td>
+<td>简历优化、ATS、模板、岗位定制</td>
+<td>基础免费 + 会员</td>
+<td>2026 年继续做 AI 简历</td>
+<td>低：面试能力弱</td>
+</tr>
+<tr>
+<td>9</td>
+<td>面试精灵（interview-genie）</td>
+<td>实时提词</td>
+<td>实时识别、RAG 简历、联网搜索、笔试助手</td>
+<td>语音 5 元/小时 + token 计费 <sup class="cite">[10]</sup></td>
+<td>2026 年价格页更新</td>
+<td>中：替代方案</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Offer蛙</td>
+<td>实时提词</td>
+<td>实时回答、自然口吻、多语言实时翻译、私人知识库、安全模式、笔试隐藏</td>
+<td>官网 ¥128/1 h、¥168/2 h、¥328/8 h；无限会员 ¥268/周起 <sup class="cite">[42]</sup></td>
+<td>2026 年评测较多</td>
+<td>低中：知识库旧</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Offerin</td>
+<td>实时提词</td>
+<td>实时快答、小窗、笔试、双端</td>
+<td>语音 0.3 元/分钟 + 快答 5 元/次 <sup class="cite">[10]</sup></td>
+<td>2025–2026 版本迭代</td>
+<td>低中：价格高、占位符问题</td>
+</tr>
+<tr>
+<td>12</td>
+<td>面试狗</td>
+<td>实时提词</td>
+<td>实时识别、问题库、笔试 OCR</td>
+<td>约 120 元/小时（媒体口径）<sup class="cite">[12]</sup></td>
+<td>2026 年评测</td>
+<td>低：简历定制弱</td>
+</tr>
+<tr>
+<td>13</td>
+<td>海纳 AI</td>
+<td>企业 AI 面试</td>
+<td>岗位模型、智能命题/追问、防作弊、评估</td>
+<td>企业报价</td>
+<td>2026 年 100+ 500 强、1500 万人次 <sup class="cite">[17]</sup></td>
+<td>中：B 端强，C 端不直接</td>
+</tr>
+<tr>
+<td>14</td>
+<td>用友大易</td>
+<td>企业 AI 面试</td>
+<td>600+ 岗位、30+ 胜任力、智能追问、报告</td>
+<td>企业报价</td>
+<td>2026 年 AI 面试客户 1000+，一致性 92.3% <sup class="cite">[18]</sup></td>
+<td>中：B 端强</td>
+</tr>
+<tr>
+<td>15</td>
+<td>北森</td>
+<td>企业 AI 面试</td>
+<td>300+ 岗位模型、三层追问、行为证据、测评</td>
+<td>企业报价</td>
+<td>2026 年 Mavens/AI 面试官 3.0 <sup class="cite">[19]</sup></td>
+<td>中：B 端强</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Moka</td>
+<td>企业招聘 AI</td>
+<td>1000+ 岗位模型、数字面试官、防作弊、ATS</td>
+<td>企业报价</td>
+<td>2026 年招聘 Eva / AI 面试 <sup class="cite">[20]</sup></td>
+<td>中低：B 端</td>
+</tr>
+<tr>
+<td>17</td>
+<td>HireVue</td>
+<td>企业 AI 面试</td>
+<td>异步视频、AI 面试官、评估、合规治理</td>
+<td>企业报价（约 $50k–250k/年，媒体口径）<sup class="cite">[16]</sup></td>
+<td>2026 年 AI Interviewer + 合规框架</td>
+<td>低：C 端不直接</td>
+</tr>
+<tr>
+<td>18</td>
+<td>Final Round AI</td>
+<td>海外 Copilot + 练习</td>
+<td>实时 Copilot、模拟面试、Debrief、Screen Help</td>
+<td>免费版；Pro $25/月起（年付），月付约 $150 <sup class="cite">[13]</sup></td>
+<td>2026 年持续增长，Trustpilot 约 2.8–2.9</td>
+<td>中：海外标杆，国内可用性弱</td>
+</tr>
+<tr>
+<td>19</td>
+<td>Interviewer.AI</td>
+<td>海外 B 端</td>
+<td>异步视频、AI Avatar、追问、评分</td>
+<td>$199 / $399 每月 <sup class="cite">[15]</sup></td>
+<td>2026 年定价与 AI Avatar 更新</td>
+<td>低：B 端</td>
+</tr>
+<tr>
+<td>20</td>
+<td>Yoodli</td>
+<td>海外表达教练</td>
+<td>AI 角色扮演、表达/节奏反馈、团队训练</td>
+<td>免费 5 次；Pro $8/月、Advanced $20/月（年付）<sup class="cite">[21]</sup></td>
+<td>2026 年角色扮演与团队版</td>
+<td>低中：只练表达，不练内容</td>
+</tr>
+<tr>
+<td>—</td>
+<td>Google Interview Warmup</td>
+<td>免费练习</td>
+<td>5 题、语音转写、关键词反馈</td>
+<td>免费</td>
+<td><strong>2026 年下线</strong> <sup class="cite">[14]</sup><sup class="cite">[15]</sup></td>
+<td>已退场，留下空位</td>
+</tr>
+<tr>
+<td>—</td>
+<td>ChatGPT Voice / 豆包</td>
+<td>通用 AI</td>
+<td>自由对话、角色扮演、语音</td>
+<td>免费/订阅</td>
+<td>持续迭代</td>
+<td>替代方案，非直接竞品</td>
+</tr>
+</tbody></table>
+<h3>3.1 两个容易混淆的名字</h3>
+<ul>
+<li><p><strong>海纳 AI</strong>：企业 AI 面试，微软系团队，服务 100+ 500 强、1500 万人次 <sup class="cite">[17]</sup>。</p>
+</li>
+<li><p><strong>海纳职通</strong>：广州叮咚科技的 AI 就业一体机，500 台、53 所高校，做简历诊断 + 模拟面试 + 岗位匹配 <sup class="cite">[23]</sup>。
+两者不是一家。答辩时如果混用，会被评委追问。</p>
+</li>
+<li><p><strong>面试精灵（interviewelf.com）</strong>：追问式陪练，练习型。</p>
+</li>
+<li><p><strong>面试精灵（interview-genie.com）</strong>：实时面试提词，实战型。
+同名不同产品，价格与定位完全不同。</p>
+</li>
+</ul>
+<hr>
+<h2>4. 核心对手深挖</h2>
+<h3>4.1 智联职悟空：最危险的国内对手</h3>
+<p><strong>定位</strong>：面向大学生与 1–3 年初阶职场人的 AI 求职搭子，覆盖“找方向、写简历、挑岗位、练面试、选 Offer”全链路 <sup class="cite">[1]</sup>。</p>
+<p><strong>能力</strong>：</p>
+<ul>
+<li>9 大能力，含个人画像、求职规划、简历定制、岗位匹配、模拟面试、Offer 分析。</li>
+<li>背靠智联招聘真实岗位库与 4 亿+ 职场用户 <sup class="cite">[1]</sup>。</li>
+<li>职业生涯长期记忆系统，跨会话记住经历、目标与偏好 <sup class="cite">[1]</sup>。</li>
+<li>2026 年 7 月 WAIC 发布，与同济、东南、中央财经等高校合作 <sup class="cite">[22]</sup>。</li>
+</ul>
+<p><strong>价格</strong>：核心 AI 免费不限次 <sup class="cite">[22]</sup>。199 元面试卡属于“求职闯关卡”，约定服务期内未获得 3 次人工面试可申请全额退款；1999 元 Offer 卡同理（未获 1 次 Offer 可退）<sup class="cite">[22]</sup><sup class="cite">[25]</sup>。<strong>它不是模拟面试的付费墙</strong>，而是结果承诺型增值服务，答辩时不要把它说成“职悟空开始收费”。</p>
+<p><strong>多端</strong>：网页端 + 微信小程序可直接使用，无需下载 APP <sup class="cite">[30]</sup>；另一方面有品牌号称 APP 已上线、多端记录同步 <sup class="cite">[24]</sup>。两处口径存在冲突，答辩前以应用商店是否可搜到为准（<code>[DISPUTED]</code>）。</p>
+<p><strong>渠道证据</strong>：2026 年 9–11 月主办全国大学生模拟求职大赛，初赛 AI 简历评估、复赛知识闯关 + 模拟面试（模拟面试不限次数），覆盖 500+ 高校、5 万+ 学生 <sup class="cite">[35]</sup>。这比“合作高校名单”更能说明校园渗透力。</p>
+<h4>4.1.1 四个训练功能逐项核验（第 4 轮）</h4>
+<table class="keep">
+<thead>
+<tr>
+<th>功能</th>
+<th>结论</th>
+<th>权威证据</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>7 天训练计划</td>
+<td>❌ 无</td>
+<td>官网 9 大能力无此项 <sup class="cite">[1]</sup>；官方 App 介绍只提“求职规划定时提醒 + 每日小任务” <sup class="cite">[36]</sup></td>
+<td>有“求职规划”（排秋招节奏、阶段性任务）<sup class="cite">[40]</sup> 和“每天可执行的小任务”（如今天优化一版简历）<sup class="cite">[36]</sup>，属于求职流程任务，不是按报告弱项生成的 7 天面试训练</td>
+</tr>
+<tr>
+<td>错题本</td>
+<td>❌ 无</td>
+<td>官网、App、官方号文章均无错题本 <sup class="cite">[1]</sup><sup class="cite">[36]</sup><sup class="cite">[38]</sup></td>
+<td>搜索到的“错题本”来自<strong>同名不同产品</strong>的考证刷题 App（公考/教资/注会题库）<sup class="cite">[37]</sup>，与智联职悟空无关，答辩时不要张冠李戴</td>
+</tr>
+<tr>
+<td>周报</td>
+<td>❌ 无</td>
+<td>官方只写“晚上提醒复盘当天的面试”的推送 <sup class="cite">[36]</sup></td>
+<td>没有周报生成、周维度汇总或成长报告</td>
+</tr>
+<tr>
+<td>同岗位成长</td>
+<td>⚠️ 部分</td>
+<td>长期记忆记录“职业经历、成长轨迹、偏好”，官方称建立“职业成长档案” <sup class="cite">[1]</sup><sup class="cite">[39]</sup></td>
+<td>有跨会话记忆与成长轨迹，但公开资料未见“同一岗位多轮练习的能力曲线/对比”；只能算“记得住”，不算“同岗位成长可视化”</td>
+</tr>
+</tbody></table>
+<p><strong>交叉验证</strong>：官方号自己的练法文章建议用户“完成一轮后，把问题分成答得空/答得乱/答不出三类，每轮优先改 2–3 个回答，再收起逐字稿练一次” <sup class="cite">[38]</sup>。这说明<strong>复盘方法是内容教的，不是产品自动生成训练计划</strong>；若产品已有 7 天计划，官方不必用一篇长文手把手教用户自己排。</p>
+<p><strong>一个流传但不可采信的说法</strong>：某营销稿称其复盘报告含“潜台词”栏并“定制 3 周表达力特训计划”。该文数据自相矛盾（称 2.4 亿用户，官方口径为 4 亿+），且官网、官方号、媒体访谈均未提及，标 <code>[unverified]</code>，不能写进答辩材料。</p>
+<p><strong>优势</strong>：</p>
+<ul>
+<li>免费不限次 + 真实岗位 + 校园渠道 + 双端（网页/小程序），获客成本远低于我们。</li>
+<li>长期记忆跨会话记住经历、目标与偏好；公开评测称会按薄弱题型推送练习 <sup class="cite">[30]</sup>。</li>
+<li>全链路覆盖，用户不需要在多个工具之间搬运。</li>
+<li>App 用系统推送把“每天做一点”跑起来了：早上推适合投的岗位、晚上提醒复盘当天面试、计划节点催办 <sup class="cite">[36]</sup>。这是对我们“持续训练”最直接的功能性威胁。</li>
+</ul>
+<p><strong>短板（已逐项核验）</strong>：</p>
+<ul>
+<li><strong>没有 7 天计划、没有错题本、没有周报</strong>；只有“长期记忆 + 弱项推送 + 每日求职任务提醒”。</li>
+<li>同岗位成长只有“成长档案/成长轨迹”的叙述，没有可展示的同岗位能力曲线 <sup class="cite">[39]</sup>。</li>
+<li>模拟面试更偏“求职流程的一环”，不是“高频训练系统”；报告之后靠用户自己按文章方法复盘 <sup class="cite">[38]</sup>。</li>
+<li>逐题原话证据 + 时间码回放，公开页面未展示。</li>
+<li>199 元面试卡 / 1999 元 Offer 卡是结果承诺型产品，退款规则以详情页为准 <sup class="cite">[25]</sup>。</li>
+</ul>
+<p><strong>对我们的威胁</strong>：<strong>极高</strong>。它用“免费 + 全链路 + 校园大赛 + 每日推送”抢入口与习惯 <sup class="cite">[35]</sup><sup class="cite">[36]</sup>；但“报告 → 7 天计划 → 错题本 → 周报 → 同岗位成长”这一整段，<strong>经第 4 轮核验仍为空</strong>。这是我们唯一可以逐项对照、现场演示的结构性差异，务必把四个功能做成一个连续界面，而不是四个分散入口。</p>
+<h3>4.2 牛客 AI 面试：内容与技术岗心智最强</h3>
+<p><strong>定位</strong>：企业 AI 面试 + 求职者练习双端；技术岗、校招、批量初筛是主场。</p>
+<p><strong>能力（企业官方口径）</strong>：</p>
+<ul>
+<li>3,000 万+ 真实笔面试数据训练，140+ 岗位模型 <sup class="cite">[2]</sup>。</li>
+<li>2 秒级多维追问，支持挖掘、引导、自适应、简历定制、STAR 五类策略 <sup class="cite">[3]</sup>。</li>
+<li>12 维度评分 + 思维链 + 原话证据链，可回溯 <sup class="cite">[3]</sup>。</li>
+<li>代码自动判分、Roleplay 情景模拟、20+ 防作弊、ATS 对接 <sup class="cite">[3]</sup>。</li>
+<li>单日 2,000+ 场并发，10 万级同时在线 <sup class="cite">[3]</sup>。</li>
+</ul>
+<p><strong>价格</strong>：少量免费次数；会员约 20 元/月（媒体口径）；完整报告与专项训练需牛客币/付费 <sup class="cite">[4]</sup><sup class="cite">[26]</sup>。</p>
+<p><strong>优势</strong>：</p>
+<ul>
+<li>内容与技术岗心智强，校招场景接近真实。</li>
+<li>B 端客户与品牌背书强（美团、百度、招商银行等）<sup class="cite">[3]</sup>。</li>
+<li>证据链、防作弊、并发能力，都是企业采购硬指标。</li>
+</ul>
+<p><strong>短板</strong>：</p>
+<ul>
+<li>C 端产品更像“企业面试的练习版”，缺少从报告到日常训练的完整闭环。</li>
+<li>对非技术岗、社招、转行的覆盖弱于技术岗。</li>
+<li>官方称支持 STAR 追问与简历定制；第三方评测称非技术岗、简历分层追问偏弱，口径存在冲突 <sup class="cite">[4]</sup><sup class="cite">[26]</sup>。</li>
+</ul>
+<p><strong>对我们的威胁</strong>：<strong>高</strong>。内容规模打不过；我们只能在“零门槛 + 训练闭环 + 实时语音体验”上做差异。</p>
+<h3>4.3 实习僧·有时 AI 面试：校园渠道型对手</h3>
+<p><strong>定位</strong>：面向高校毕业生的就业指导与实训系统，常由学校采购/合作开放。</p>
+<p><strong>能力</strong>：</p>
+<ul>
+<li>3D 超写实数字人面试官；多模态、生成式提问、千人千问、智能追问 <sup class="cite">[6]</sup>。</li>
+<li>20+ 岗位题库；专项练习（小程序端）按能力/难度训练 <sup class="cite">[6]</sup>。</li>
+<li>面试报告 + 训练记录；学校端可做针对性职业指导 <sup class="cite">[6]</sup>。</li>
+</ul>
+<p><strong>优势</strong>：</p>
+<ul>
+<li>校园渠道强，学生“不用自己找工具”；平台覆盖 30 万+ 企业、1800 万+ 学生 <sup class="cite">[29]</sup>。</li>
+<li>数字人形象对答辩/演示友好。</li>
+<li>与就业指导老师的工作流结合。</li>
+</ul>
+<p><strong>价格</strong>：学校采购/合作入口为主；AI 工具箱约 49 元/月起（媒体口径）<sup class="cite">[29]</sup>。</p>
+<p><strong>短板</strong>：</p>
+<ul>
+<li>C 端独立品牌弱，离开学校入口后触达有限。</li>
+<li>岗位面窄：App Store 官方描述只列产品、运营、人力、市场、财务 5 类岗位 <sup class="cite">[5]</sup>；2026-08 版本（v4.73.0）仍写“覆盖 5 类热门岗位” <sup class="cite">[34]</sup>。</li>
+<li>单场约 20 分钟、需面试券，更适合“完整体验一次”，不适合“现在马上练 5 题”（2024 年现场体验口径）<sup class="cite">[34]</sup>。</li>
+<li>此前“有/无 AI 模拟面试”的口径冲突已解决：<strong>有</strong>，但岗位与频次受限。</li>
+</ul>
+<p><strong>对我们的威胁</strong>：<strong>中</strong>。如果比赛场景是高校就业中心，它是渠道型对手；如果是学生自主选择，我们的零门槛与岗位广度更强。</p>
+<h3>4.4 猎聘 Dora / 多面：平台数据 + B 端双轮</h3>
+<p><strong>定位</strong>：Dora 是 C 端 AI 求职伙伴，多面是 B 端 AI 面试平台。</p>
+<p><strong>能力</strong>：</p>
+<ul>
+<li>Dora：简历诊断、优化访谈、模拟面试、职位推荐，形成“诊断→优化→模拟→推荐”闭环 <sup class="cite">[27]</sup>。</li>
+<li>多面：AI 面试、视频面试、ATS，3D 数字面试官、深度追问、防作弊 <sup class="cite">[7]</sup>。</li>
+<li>猎聘 2026 中期业绩公告：多面融合自研实时智能对话、多模态评估、胜任力建模与心理测量 <sup class="cite">[7]</sup>。</li>
+<li>平台底座：1.16 亿+ 人才库、22.5 万+ 猎头资源 <sup class="cite">[27]</sup>。</li>
+</ul>
+<p><strong>价格</strong>：Dora 对求职者免费（官方合作稿称“全免费求职者专属 AI 求职工具”）<sup class="cite">[33]</sup>；多面为企业报价。</p>
+<p><strong>优势</strong>：</p>
+<ul>
+<li>平台人才库与岗位数据；中高端定位（AI、具身智能、新能源等赛道）<sup class="cite">[33]</sup>。</li>
+<li>B 端销售能力与合规经验。</li>
+<li>免费策略使其在中高端人群里比职悟空更有吸引力。</li>
+</ul>
+<p><strong>短板</strong>：</p>
+<ul>
+<li>Dora 的入口顺序是“先诊断简历、再访谈优化、再模拟”，对“现在就想练一题”的用户仍多一步。</li>
+<li>C 端独立声量小于职悟空；公开评测与用户口碑样本更少。</li>
+</ul>
+<p><strong>对我们的威胁</strong>：<strong>高</strong>（由“中高”上调）。免费 + 平台数据 + 中高端人群，构成第二个“免费全链路”对手；我们的差异仍在“更短入口 + 训练周报”。</p>
+<h3>4.5 面试精灵：练习型与实战型要分开看</h3>
+<p><strong>A. 练习型（interviewelf.com）</strong></p>
+<ul>
+<li>定位：AI 追问式面试陪练；导入简历 + JD，生成追问训练、实时纠偏、复盘资产 <sup class="cite">[9]</sup>。</li>
+<li>能力：10,000+ 岗位题库；无限次追问；STAR 缺口识别；回答偏航提醒；复盘档案与训练路径 <sup class="cite">[28]</sup>。</li>
+<li>价格与阈值（官网定价区，2026-12 访问）<sup class="cite">[31]</sup>：</li>
+</ul>
+<table class="keep">
+<thead>
+<tr>
+<th>档位</th>
+<th>价格</th>
+<th>追问</th>
+<th>报告</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>体验版（3/8）</td>
+<td>¥0/月</td>
+<td>基础追问式模拟（未标次数）</td>
+<td><strong>1 次训练复盘摘要</strong>；AI 简历诊断 1 份</td>
+</tr>
+<tr>
+<td>标准版（7/8）</td>
+<td>¥68/月</td>
+<td><strong>无限次追问式模拟</strong></td>
+<td>全维度深度复盘报告；<strong>未标份数上限</strong>，按岗位持续生成下一轮训练清单</td>
+</tr>
+<tr>
+<td>企业版（8/8）</td>
+<td>¥299/月起</td>
+<td>按席位/部署配置</td>
+<td>团队培训数据看板、自定义岗位画像、私有化部署</td>
+</tr>
+</tbody></table>
+<p>  结论：<strong>能查到的“阈值”只有体验版 1 次复盘摘要、标准版无限次追问</strong>；官网没有公开“每条回答最多追问几层”，也没有给标准版报告份数上限。答辩时只能说“它不限次”，不能说“它限 X 次”。</p>
+<ul>
+<li>对我们的威胁：<strong>中高</strong>。理念最接近“训练闭环”，已有明确订阅价（¥68/月，低于 Final Round $25/月起），且企业版 ¥299/月起直接切入团队训练；但缺 5 题极速入口，公开资料未见周报/同岗位成长结构。</li>
+</ul>
+<p><strong>B. 实战型（interview-genie.com）</strong></p>
+<ul>
+<li>定位：实时面试助手；语音识别 5 元/小时 + 大模型 token 计费 <sup class="cite">[10]</sup>。</li>
+<li>能力：自动说话人识别、RAG 简历、联网搜索、笔试助手、长期记录 <sup class="cite">[12]</sup>。</li>
+<li>对我们的威胁：<strong>替代方案</strong>。它解决“现场”，我们解决“平时”；答辩时可明确“我们不做实时提词，避免合规风险”。</li>
+</ul>
+<h3>4.6 多面鹅 OfferGoose：实战 + 模拟的中间态</h3>
+<ul>
+<li>能力：实时提醒、模拟面试、押题、复盘；支持多语言 <sup class="cite">[11]</sup>。</li>
+<li>价格：¥108/30 min、¥188/120 min、¥378/300 min <sup class="cite">[11]</sup>。</li>
+<li>优势：App Store 4.7 分、体验完整、技术岗友好。</li>
+<li>短板：价格偏高；模拟面试与实时提词混在一起，定位不如纯练习产品清晰。</li>
+<li>威胁：<strong>中</strong>。对“临场焦虑”的用户吸引力强，但对“系统训练”的用户不够。</li>
+</ul>
+<h3>4.7 Final Round AI：海外 Copilot 标杆</h3>
+<ul>
+<li>能力：Live Interview Copilot、Practice Interview、Debrief、Screen Help、Stealth Mode <sup class="cite">[13]</sup>。</li>
+<li>价格：免费版仅准备；Pro $25/月起（年付），月付约 $150；无 live 试用 <sup class="cite">[13]</sup>。</li>
+<li>口碑：Trustpilot 约 2.8–2.9/5，退款与计费是主要投诉 <sup class="cite">[13]</sup>。</li>
+<li>对我们的威胁：<strong>中</strong>。国内可用性、合规与中文语境弱；但“练习 + 实战 + Debrief”的产品结构值得参考。</li>
+<li>重要提醒：实时 Copilot 在多数雇主规则里属于违规，答辩时不宜把它当作学习对象。</li>
+</ul>
+<h3>4.8 企业侧：HireVue / 海纳 / 用友 / 北森</h3>
+<table class="keep">
+<thead>
+<tr>
+<th>产品</th>
+<th>公开能力</th>
+<th>公开数据</th>
+<th>对我们的意义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>HireVue</td>
+<td>AI 面试官、异步视频、评估、合规治理、ATS</td>
+<td>70M+ 面试、700+ 企业（媒体口径）<sup class="cite">[16]</sup></td>
+<td>企业级合规与评估效度标杆</td>
+</tr>
+<tr>
+<td>海纳 AI</td>
+<td>岗位模型、智能命题/追问、防作弊、身份核验</td>
+<td>100+ 500 强、1500 万人次 <sup class="cite">[17]</sup></td>
+<td>大规模蓝灰领/校招初筛标杆</td>
+</tr>
+<tr>
+<td>用友大易</td>
+<td>600+ 岗位、30+ 胜任力、智能追问、报告</td>
+<td>1000+ AI 面试客户、92.3% 一致性 <sup class="cite">[18]</sup></td>
+<td>岗位模型与报告结构参考</td>
+</tr>
+<tr>
+<td>北森</td>
+<td>300+ 岗位模型、三层追问、行为证据、测评</td>
+<td>人机一致性 89–95% <sup class="cite">[19]</sup></td>
+<td>评估科学性与证据链参考</td>
+</tr>
+</tbody></table>
+<p><strong>企业侧单人次报价（2026-11 询价）</strong>：北森约 33 元、牛客 30 元、Moka 10 元（依次为 2 万元/600 人次、按次、1.8 万元账号赠 2 万积分）<sup class="cite">[32]</sup>。这给 B 端定价提供锚点：低于 10 元才有价格优势，高于 30 元必须拿效度证据。</p>
+<p><strong>结论</strong>：企业侧不是我们的短期战场。我们的机会是“C 端体验 + B 端可交付”的同源结构，服务高校就业中心、训练营、中小企业批量面试，而不是正面打 HireVue/海纳。</p>
+<hr>
+<h2>5. 功能矩阵</h2>
+<blockquote>
+<p>✅ 完整；⚠️ 基础/有限；❌ 无；— 公开资料未确认。<br>列：我们 / 职悟空 / 牛客 / 实习僧 / 面试精灵（陪练） / Final Round / HireVue。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>我们</th>
+<th>职悟空</th>
+<th>牛客</th>
+<th>实习僧</th>
+<th>面试精灵（陪练）</th>
+<th>Final Round</th>
+<th>HireVue</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>免注册 / 免上传入口</td>
+<td>✅ 游客 2 场</td>
+<td>⚠️ 游客可试，深度需建档</td>
+<td>❌ 需登录</td>
+<td>⚠️ 学校入口</td>
+<td>⚠️ 需简历/JD</td>
+<td>⚠️ 免费版仅准备</td>
+<td>❌ 企业邀请</td>
+</tr>
+<tr>
+<td>5 题轻量练习</td>
+<td>✅</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>岗位 / JD 定制</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>语音作答</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>实时打断 / 全双工</td>
+<td>✅ 灰度</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>✅ Copilot</td>
+<td>⚠️ 追问</td>
+</tr>
+<tr>
+<td>动态追问</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>单题重录 / 跳过</td>
+<td>✅</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>六维评分</td>
+<td>✅</td>
+<td>—</td>
+<td>✅ 12 维</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>逐题原话证据</td>
+<td>✅</td>
+<td>—</td>
+<td>✅</td>
+<td>⚠️</td>
+<td>✅</td>
+<td>✅ 转录</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>时间码回放</td>
+<td>✅</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>⚠️</td>
+<td>✅ 录像</td>
+</tr>
+<tr>
+<td>训练计划 / 错题本</td>
+<td>✅</td>
+<td>❌ 已核验无（仅弱项推送 + 每日求职任务）</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>✅ 训练路径</td>
+<td>❌</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>周报 / 同岗位成长</td>
+<td>✅</td>
+<td>❌ 周报无；成长仅“档案/轨迹”叙述</td>
+<td>❌</td>
+<td>❌</td>
+<td>— 公开未见</td>
+<td>❌</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>PDF 导出 / 匿名分享</td>
+<td>✅</td>
+<td>—</td>
+<td>⚠️</td>
+<td>⚠️</td>
+<td>—</td>
+<td>⚠️</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>企业后台 / 批量</td>
+<td>✅ 基础</td>
+<td>⚠️</td>
+<td>✅ 强</td>
+<td>✅ 学校端</td>
+<td>⚠️ 团队版</td>
+<td>⚠️</td>
+<td>✅ 强</td>
+</tr>
+<tr>
+<td>免费额度</td>
+<td>✅ 游客 2 场</td>
+<td>✅ 核心免费不限次</td>
+<td>⚠️ 少量免费 + 会员约 20 元/月</td>
+<td>⚠️ 学校采购 / 面试券；约 49 元起</td>
+<td>⚠️ 体验版免费；标准版 ¥68/月</td>
+<td>⚠️ 免费版受限</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>公开人机一致性</td>
+<td>❌</td>
+<td>—</td>
+<td>最高近 100%（企业口径）</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>89–95%</td>
+</tr>
+</tbody></table>
+<p><strong>读法</strong>：</p>
+<ul>
+<li>我们在“入口、报告、训练闭环”三行领先或并列。</li>
+<li>在“内容规模、企业能力、公开效度”三行落后。</li>
+<li>“实时全双工”是唯一竞品矩阵里没有直接对标的练习能力，但它是灰度能力，不能当作全面领先。</li>
+<li>第 3 轮确认：<strong>免费不再是差异点</strong>。职悟空、猎聘 Dora、实习僧（学校入口）都能免费或准免费跑完整链路；我们只能讲“更短、更细、更能坚持”。</li>
+<li>第 4 轮确认：<strong>“报告之后”仍是空档</strong>。职悟空只有长期记忆 + 弱项推送 + 每日求职任务提醒，没有 7 天计划、错题本、周报；同岗位成长只有“成长档案”的叙述 <sup class="cite">[36]</sup><sup class="cite">[38]</sup>。</li>
+</ul>
+<h3>5.1 竞品差异化功能清单（第 5 轮）</h3>
+<blockquote>
+<p>只列“对手有、我们没做或做得浅”的功能，并给出应对结论：跟、不跟、还是必须补。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>竞品</th>
+<th>独有 / 差异化功能</th>
+<th>证据</th>
+<th>我们的应对</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>智联职悟空</td>
+<td>网申代填、每日任务推送、真实岗位库 + 4 亿用户、校园大赛</td>
+<td><sup class="cite">[24]</sup><sup class="cite">[36]</sup><sup class="cite">[35]</sup></td>
+<td><strong>不跟</strong>：代填与校园渠道不是我们的战场；守住“免简历 5 题”</td>
+</tr>
+<tr>
+<td>猎聘 Dora / Doris</td>
+<td>简历诊断→优化访谈→模拟→推荐四段闭环、1.16 亿人才库、中高端岗位</td>
+<td><sup class="cite">[27]</sup><sup class="cite">[33]</sup></td>
+<td><strong>不跟</strong>：推荐依赖平台数据；我们做训练，不做撮合</td>
+</tr>
+<tr>
+<td>牛客</td>
+<td>编程题“写代码 + 口述思路”双考核、9 项防作弊、20+ 语种、10 万人并发、2 天建岗位模型</td>
+<td><sup class="cite">[44]</sup><sup class="cite">[45]</sup></td>
+<td><strong>短期不跟</strong>；但“技术岗双考核”是必须补的第二优先级</td>
+</tr>
+<tr>
+<td>实习僧·有时</td>
+<td>5 类岗位 + 面试券 + 1800 万学生校园渠道</td>
+<td><sup class="cite">[34]</sup></td>
+<td><strong>渠道合作</strong>，不正面打</td>
+</tr>
+<tr>
+<td>面试精灵（陪练）</td>
+<td>追问链、偏航提醒、训练路径、复盘档案、团队训练；标准版 ¥68/月“无限次追问”，企业版 ¥299/月起</td>
+<td><sup class="cite">[31]</sup></td>
+<td><strong>最接近的对手</strong>；我们差异在 5 题入口 + 周报 + 同岗位曲线</td>
+</tr>
+<tr>
+<td>面试精灵（实战）</td>
+<td>声纹 + LLM 自动说话人识别、RAG 简历、联网搜索、纯网页、LaTeX/流程图、跨设备笔试</td>
+<td><sup class="cite">[12]</sup></td>
+<td><strong>明确不做</strong>：实时提词有合规风险，答辩主动切割</td>
+</tr>
+<tr>
+<td>多面鹅 OfferGoose</td>
+<td>实时提醒 + 押题 + 压力测试 + 能力成长曲线</td>
+<td><sup class="cite">[11]</sup><sup class="cite">[22]</sup></td>
+<td><strong>盯住“能力成长曲线”</strong>；我们的同岗位曲线必须做成可截图</td>
+</tr>
+<tr>
+<td>职徒</td>
+<td>三题库（自定义/岗位/大厂面经）+ 数字人表情/着装点评 + 中英双语</td>
+<td><sup class="cite">[22]</sup></td>
+<td><strong>部分借鉴</strong>：可加“表达/仪态”点评项，但不做数字人</td>
+</tr>
+<tr>
+<td>Offer蛙 / Offerin / 面试狗</td>
+<td>自然口吻、多语言实时翻译、私人知识库、安全模式、双机互联、问题库</td>
+<td><sup class="cite">[42]</sup></td>
+<td><strong>不做</strong>；但“多语言”是我们明确的短板</td>
+</tr>
+<tr>
+<td>面灵 AI</td>
+<td>面试 + 笔试 + 网申三合一，按分钟计费（¥29/60 min 起）</td>
+<td><sup class="cite">[43]</sup></td>
+<td><strong>不做</strong>：不做笔试与网申，避免把产品做成“作弊工具”</td>
+</tr>
+<tr>
+<td>HireVue / 海纳 / 用友 / 北森 / Moka</td>
+<td>企业合规、蓝灰领规模、三层追问专利、ATS、单人次 10–33 元</td>
+<td><sup class="cite">[16]</sup><sup class="cite">[17]</sup><sup class="cite">[18]</sup><sup class="cite">[32]</sup></td>
+<td><strong>B 端轻量交付</strong>：不做 ATS 深水区</td>
+</tr>
+<tr>
+<td><strong>UP 求职 / 面搭（新观察）</strong></td>
+<td>UP：一岗一练 + 逐题点评 + “改进训练计划” + 积分；面搭：压力面试 + 断点续练</td>
+<td><sup class="cite">[46]</sup></td>
+<td><strong>最高警惕</strong>：这是离我们“训练闭环”最近的新进入者，需实测其计划是否按报告生成</td>
+</tr>
+</tbody></table>
+<p><strong>结论：不追求“功能全”，只守四条、补两条。</strong></p>
+<ul>
+<li><strong>守住</strong>：免简历 5 题入口；逐题原话 + 时间码；7 天计划 + 错题本 + 周报；实时全双工语音。</li>
+<li><strong>必须补</strong>：① 英文面试（至少中英双语切换）；② 技术岗“口述思路 + 代码”专项。</li>
+<li><strong>明确不做</strong>：实时提词、防作弊、网申代填、笔试截图、ATS 对接——这些要么合规风险高，要么把产品变成“作弊工具”，与“训练”定位冲突。</li>
+</ul>
+<p><strong>新观察对象说明</strong>：UP 求职与面搭不在原 20 个主对象内，但它们的“改进训练计划”“断点续练”直接压在我们的差异点上，第 5 轮起列入监控名单；其功能细节来自媒体横评 <sup class="cite">[46]</sup>，尚未逐一实测，标 <code>[待核验]</code>。</p>
+<hr>
+<h2>6. 定位与竞争位置</h2>
+<h3>6.1 2×2 定位</h3>
+<ul>
+<li>横轴：<strong>训练闭环深度</strong>（一次性模拟 → 持续训练/成长）</li>
+<li>纵轴：<strong>入口即时性</strong>（高门槛 → 零门槛）</li>
+</ul>
+<table class="keep">
+<thead>
+<tr>
+<th>象限</th>
+<th>特征</th>
+<th>代表</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>高闭环 + 零门槛</td>
+<td>打开就能练，练完还能继续练</td>
+<td><strong>我们</strong>（目标位置）</td>
+</tr>
+<tr>
+<td>高闭环 + 高门槛</td>
+<td>建档/付费后才能进入，但链路完整</td>
+<td>智联职悟空、牛客</td>
+</tr>
+<tr>
+<td>低闭环 + 零门槛</td>
+<td>免费轻量，练完即走</td>
+<td>Google Warmup（已退场）、Yoodli</td>
+</tr>
+<tr>
+<td>低闭环 + 高门槛</td>
+<td>企业邀约/付费实战</td>
+<td>HireVue、Final Round AI、多面鹅</td>
+</tr>
+</tbody></table>
+<p>我们的位置是“高闭环 + 零门槛”，目前没有强对手完全占据；但“零门槛”这一半正在被侵蚀：职悟空免费全链路、猎聘 Dora 对 C 端免费、实习僧走学校入口。我们真正的空档只剩“<strong>免简历、5 题、当场出报告、报告后还有周报</strong>”这一段。</p>
+
+<figure class="position-map">
+  <svg viewBox="0 0 680 400" role="img" aria-label="竞争定位示意图">
+    <rect x="70" y="30" width="520" height="300" fill="#FCFCFB" stroke="#D8DEE7"></rect>
+    <line x1="330" y1="330" x2="330" y2="30" stroke="#C9D2DE" stroke-dasharray="4 4"></line>
+    <line x1="70" y1="180" x2="590" y2="180" stroke="#C9D2DE" stroke-dasharray="4 4"></line>
+    <text x="70" y="18" font-size="11" fill="#6B7787">入口即时性（高）</text>
+    <text x="70" y="352" font-size="11" fill="#6B7787">入口即时性（低）</text>
+    <text x="600" y="352" font-size="11" fill="#6B7787" text-anchor="end">训练闭环深度（高）→</text>
+    <text x="86" y="338" font-size="10" fill="#9AA5B4">一次性模拟</text>
+    <text x="572" y="338" font-size="10" fill="#9AA5B4" text-anchor="end">持续训练</text>
+
+    <circle cx="465" cy="88" r="7" fill="#A04E22"></circle>
+    <text x="477" y="92" font-size="12" font-weight="700" fill="#A04E22">我们</text>
+    <text x="477" y="107" font-size="9.5" fill="#6B7787">最短路径 + 报告后训练</text>
+
+    <circle cx="482" cy="138" r="5.5" fill="#2F4E6B"></circle>
+    <text x="492" y="142" font-size="11" fill="#2F4E6B">猎聘 Dora</text>
+    <text x="492" y="156" font-size="9" fill="#7A8492">免费，先诊断再模拟</text>
+
+    <circle cx="448" cy="190" r="5.5" fill="#2F4E6B"></circle>
+    <text x="458" y="194" font-size="11" fill="#2F4E6B">智联职悟空</text>
+    <text x="458" y="208" font-size="9" fill="#7A8492">免费全链路，需建档</text>
+
+    <circle cx="360" cy="122" r="5.5" fill="#2F4E6B"></circle>
+    <text x="370" y="126" font-size="11" fill="#2F4E6B">牛客 AI 面试</text>
+    <text x="370" y="140" font-size="9" fill="#7A8492">内容/技术岗强</text>
+
+    <circle cx="282" cy="164" r="5.5" fill="#2F4E6B"></circle>
+    <text x="272" y="158" font-size="11" fill="#2F4E6B" text-anchor="end">实习僧·有时</text>
+    <text x="272" y="172" font-size="9" fill="#7A8492" text-anchor="end">校园渠道，5 类岗位</text>
+
+    <circle cx="372" cy="240" r="5.5" fill="#2F4E6B"></circle>
+    <text x="382" y="244" font-size="11" fill="#2F4E6B">面试精灵（陪练）</text>
+    <text x="382" y="258" font-size="9" fill="#7A8492">¥68/月，无限追问</text>
+
+    <circle cx="232" cy="240" r="5.5" fill="#8A6A1F"></circle>
+    <text x="240" y="244" font-size="11" fill="#8A6A1F">Final Round AI</text>
+    <text x="240" y="258" font-size="9" fill="#7A8492">Copilot + 付费练习</text>
+
+    <circle cx="182" cy="270" r="5.5" fill="#8A6A1F"></circle>
+    <text x="190" y="274" font-size="11" fill="#8A6A1F">多面鹅</text>
+
+    <circle cx="160" cy="118" r="5.5" fill="#9AA5B4"></circle>
+    <text x="168" y="122" font-size="11" fill="#7A8492">Google Warmup（已退场）</text>
+
+    <circle cx="150" cy="292" r="5.5" fill="#8A6A1F"></circle>
+    <text x="158" y="296" font-size="11" fill="#8A6A1F">HireVue / 海纳 / 用友 / 北森</text>
+    <text x="158" y="310" font-size="9" fill="#7A8492">企业邀约，候选人无入口</text>
+  </svg>
+  <figcaption>图 1　竞争定位示意：横轴为训练闭环深度，纵轴为入口即时性；位置为依据公开功能的相对判断，不是精确评分。</figcaption>
+</figure><h3>6.2 五力评估</h3>
+<table class="keep">
+<thead>
+<tr>
+<th>力量</th>
+<th>判断</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>供应商议价</td>
+<td>中高</td>
+<td>LLM/ASR/TTS 依赖外部；当前 edge/vosk 成本低但质量受限</td>
+</tr>
+<tr>
+<td>买方议价</td>
+<td>高</td>
+<td>学生价格敏感；免费替代多；学校/企业采购更强势</td>
+</tr>
+<tr>
+<td>新进入者</td>
+<td>高</td>
+<td>大模型降低门槛；但内容、渠道、信任难复制</td>
+</tr>
+<tr>
+<td>替代品</td>
+<td>高</td>
+<td>ChatGPT Voice、豆包、免费练习工具、真人模拟</td>
+</tr>
+<tr>
+<td>同业竞争</td>
+<td>高</td>
+<td>三条线同时竞争；实时提词打价格战</td>
+</tr>
+</tbody></table>
+<p><strong>行业吸引力</strong>：中高。需求真实、增长快，但利润被获客与模型成本挤压。</p>
+<h3>6.3 护城河评估</h3>
+<table class="keep">
+<thead>
+<tr>
+<th>护城河</th>
+<th>我们</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>网络效应</td>
+<td>弱</td>
+<td>用户之间不产生直接网络效应</td>
+</tr>
+<tr>
+<td>切换成本</td>
+<td>中</td>
+<td>训练历史、错题本、成长档案会沉淀；但可被导出/替代</td>
+</tr>
+<tr>
+<td>规模经济</td>
+<td>弱</td>
+<td>内容与模型成本随使用增长</td>
+</tr>
+<tr>
+<td>无形资产</td>
+<td>弱</td>
+<td>品牌、数据、专利、认证都弱于头部</td>
+</tr>
+</tbody></table>
+<p><strong>结论</strong>：短期没有硬护城河。领先点必须靠“体验 + 闭环 + 渠道”抢时间窗口，而不是宣称技术壁垒。</p>
+<hr>
+<h2>7. 领先性结论</h2>
+<h3>7.1 三个绝对领先点</h3>
+<h4>领先点 1：最短路径的 5 题闭环</h4>
+<ul>
+<li><strong>事实</strong>：首页选岗位 → 语音/文字 → 勾选协议 → 直接 5 题；游客 2 场；无需上传简历。</li>
+<li><strong>对比</strong>：职悟空游客也能试，但要完整个性化仍需建档；猎聘 Dora 要先诊断简历 <sup class="cite">[33]</sup>；实习僧需面试券、单场约 20 分钟、仅 5 类岗位 <sup class="cite">[34]</sup>；牛客需登录；Final Round 免费版只能准备；HireVue 需企业邀请；Google Warmup 已下线。</li>
+<li><strong>为什么能讲</strong>：这是答辩现场 30 秒能进入第一题的差异。职悟空的免费全链路更适合“系统准备”，不适合“现在马上练一题”。</li>
+<li><strong>能撑多久</strong>：6 个月内会被复制。职悟空核心功能免费不限次 <sup class="cite">[24]</sup>，价格战打不过，必须靠报告与训练留存。</li>
+<li><strong>不能讲成</strong>：“唯一免费 / 唯一零门槛”。职悟空核心 AI 免费不限次 <sup class="cite">[22]</sup>，猎聘 Dora 对求职者免费 <sup class="cite">[33]</sup>，实习僧走学校入口 <sup class="cite">[34]</sup>。</li>
+</ul>
+<h4>领先点 2：报告之后的 7 天训练结构</h4>
+<ul>
+<li><strong>事实</strong>：报告有逐题原话、时间码、六维评分、7 天训练计划、错题本、周报、同岗位成长、PDF/匿名分享。</li>
+<li><strong>对比</strong>：职悟空有长期记忆与弱项推送 <sup class="cite">[30]</sup>、每日求职任务与定时提醒 <sup class="cite">[36]</sup>，但第 4 轮逐项核验确认没有 7 天计划、错题本、周报 <sup class="cite">[38]</sup>；面试精灵有训练路径与复盘档案 <sup class="cite">[28]</sup>；猎聘 Dora 是“诊断→优化→模拟→推荐”的四段闭环，公开资料未展示 7 天计划与周报 <sup class="cite">[33]</sup>；公开资料未见任何一家把“7 天计划 + 错题本 + 周报 + 同岗位成长”组合成一个界面。</li>
+<li><strong>为什么能讲</strong>：把“一次模拟”变成“持续练习”，这是留存与效果的核心。</li>
+<li><strong>能撑多久</strong>：6–12 个月。单个功能都容易被复制（职悟空复制“每日任务”只用了推送），难复制的是“报告扣分点 → 7 天计划 → 错题本 → 周报 → 同岗位曲线”的连续数据链。</li>
+<li><strong>不能讲成</strong>：“唯一有报告 / 唯一有训练”。报告和复盘已不稀缺，稀缺的是“周报 + 同岗位成长”的连续记录。</li>
+</ul>
+<h4>领先点 3：实时全双工语音练习场</h4>
+<ul>
+<li><strong>事实</strong>：<code>/api/voice/ws</code> 实时链路；可打断；逐句播报；首题保护；TTS=edge、ASR=Vosk、Web Speech 兜底。</li>
+<li><strong>对比</strong>：多数练习产品是回合制；Final Round 是实时 Copilot（实战，不是练习）；Yoodli 练表达，不练岗位内容。</li>
+<li><strong>为什么能讲</strong>：现场演示“打断面试官、马上接着说”，比参数更有说服力。</li>
+<li><strong>能撑多久</strong>：6–12 个月。技术门槛在降，但中文面试的稳定性仍是难点。</li>
+<li><strong>不能讲成</strong>：“全线实时”。目前只在快速/标准模式灰度；未配 LLM 时追问质量受限。</li>
+</ul>
+<h3>7.2 分维度领先 / 持平 / 落后</h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>我们的位置</th>
+<th>最强对手</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>功能闭环</td>
+<td>领先（C 端，半个身位）</td>
+<td>职悟空 / 猎聘 Dora</td>
+<td>优势只在“训练闭环”，不在“链路完整”</td>
+</tr>
+<tr>
+<td>语音与实时</td>
+<td>局部领先</td>
+<td>Final Round / 牛客</td>
+<td>练习场景领先；实战 Copilot 不参与</td>
+</tr>
+<tr>
+<td>内容与岗位</td>
+<td>落后</td>
+<td>牛客 / 智联 / 面试鸭</td>
+<td>不讲规模，讲定制与贴合</td>
+</tr>
+<tr>
+<td>报告与证据</td>
+<td>C 端领先，B 端落后</td>
+<td>牛客 / 北森</td>
+<td>逐题时间码是亮点，但缺效度数据</td>
+</tr>
+<tr>
+<td>企业能力</td>
+<td>落后</td>
+<td>HireVue / 海纳 / 用友</td>
+<td>不正面打，做“轻量可交付”</td>
+</tr>
+<tr>
+<td>商业与增长</td>
+<td>待验证</td>
+<td>职悟空 / Final Round</td>
+<td>免费有入口，缺付费模型</td>
+</tr>
+<tr>
+<td>创新性</td>
+<td>持平</td>
+<td>职悟空 / Final Round</td>
+<td>零门槛 + 训练闭环是组合创新</td>
+</tr>
+</tbody></table>
+<h3>7.3 不能讲的五句话</h3>
+<ol>
+<li>“题库最大 / 岗位最全。”——数据不支持。</li>
+<li>“AI 评分最准。”——没有公开效度数据。</li>
+<li>“实时语音全面上线。”——仍是灰度，且依赖 LLM。</li>
+<li>“我们没有竞品。”——职悟空、牛客、实习僧同场。</li>
+<li>“唯一免费 / 唯一零门槛。”——职悟空免费不限次 <sup class="cite">[22]</sup>、Dora 免费 <sup class="cite">[33]</sup>、实习僧走学校 <sup class="cite">[34]</sup>。</li>
+</ol>
+<h3>7.4 内容覆盖的正确讲法</h3>
+<p>不要说“9,800 道题很多”，要说：</p>
+<ul>
+<li>每道题都绑定岗位/JD，练的是“这个岗位会问什么”；</li>
+<li>报告里的每个扣分点都能回到原话和时间码；</li>
+<li>训练计划按同岗位的薄弱点生成，不是通用题库。</li>
+</ul>
+<p>把“规模劣势”转成“定制深度 + 证据可追溯”的叙事。</p>
+<hr>
+<h2>8. 差距与补短路线（规划，不改代码）</h2>
+<h3>8.1 P0：答辩前必须补齐（1–2 周）</h3>
+<ol>
+<li><strong>配置 LLM 并做模型路由</strong>：至少一套可用模型；规则引擎保留为兜底；报告与追问标注引擎来源。</li>
+<li><strong>做 30–50 条评测集</strong>：覆盖 5 个岗位、3 个难度；人工打分 vs 系统打分，算出可公开的一致性口径。</li>
+<li><strong>实时语音稳定性</strong>：快速/标准模式全链路压测；准备“网络失败回退 Web Speech”的演示话术。</li>
+<li><strong>演示脚本</strong>：5 题极速 → 报告时间码 → 训练计划 → 错题本/周报；控制在 3 分钟内。</li>
+</ol>
+<h3>8.2 P1：形成可验证的领先（1–3 个月）</h3>
+<ol>
+<li><strong>内容证明</strong>：选 10 个目标岗位，公开“岗位 → 题目 → 评分点”的映射样例。</li>
+<li><strong>训练效果</strong>：跟踪“同一用户 2 周内二次练习的分数变化”，形成小样本报告。</li>
+<li><strong>报告证据</strong>：把“原话 + 时间码 + 改写建议”做成可分享的样例页。</li>
+<li><strong>B 端轻交付</strong>：学校就业中心/训练营的批量面试 + 班级报告，不碰企业 ATS 深水区。</li>
+</ol>
+<h3>8.3 P2：建立结构优势（3–12 个月）</h3>
+<ol>
+<li><strong>C 端 + B 端同源</strong>：同一套岗位/题库/评分，C 端练习、B 端批量；用 B 端收入补贴 C 端免费。</li>
+<li><strong>成长档案</strong>：跨岗位、跨时间的技能画像；这是比“单次报告”更强的切换成本。</li>
+<li><strong>合规边界</strong>：明确“不做实时提词/作弊”，把“练习”与“实战辅助”切割，降低答辩与学校采购风险。</li>
+</ol>
+<hr>
+<h2>9. 答辩叙事建议（不是讲稿）</h2>
+<h3>9.1 叙事结构</h3>
+<ol>
+<li><strong>问题</strong>：AI 面试来了，但求职者练的还是“看题、背题”；免费默认工具 Google Warmup 在 2026 年下线。</li>
+<li><strong>我们的答案</strong>：打开就能练的 5 题 → 一份能回到原话的报告 → 报告之后还有 7 天训练。</li>
+<li><strong>对比</strong>：职悟空更全、牛客内容更强、HireVue 更企业级；但没有人把“零门槛 + 证据报告 + 持续训练”做成一条完整体验。</li>
+<li><strong>证据</strong>：现场演示 5 题、时间码回放、训练计划；展示实时语音打断。</li>
+<li><strong>边界</strong>：我们不做实时提词；我们知道内容规模不是优势，所以把力气花在岗位定制与训练闭环。</li>
+<li><strong>收尾</strong>：从“模拟一次”到“持续变强”，这是 AI 面试练习的下一站。</li>
+</ol>
+<h3>9.2 现场演示顺序（3 分钟）</h3>
+<ol>
+<li>首页选岗位 → 5 题极速（30 秒）。</li>
+<li>报告：点一条原话 → 跳到视频时间码（40 秒）。</li>
+<li>训练：7 天计划 + 错题本 + 周报（40 秒）。</li>
+<li>实时语音：打断面试官 → 继续作答（40 秒）。</li>
+<li>收尾：C 端 + B 端同源，学校/训练营可批量（30 秒）。</li>
+</ol>
+<h3>9.3 答辩风险问答</h3>
+<ul>
+<li><p><strong>问：你们和职悟空、猎聘 Dora 有什么区别？</strong>
+答：三家都免费或准免费，所以不要比“谁更全”。职悟空是“免费全链路 + 校园大赛”，Dora 是“先诊断再模拟”。我们是“更短的训练路径”：不用上传、5 题就开练，报告后有周报和同岗位成长。它们更全，我们更快、更细、更能坚持。</p>
+</li>
+<li><p><strong>问：职悟空不是也有 7 天计划、错题本、周报吗？</strong>
+答：第 4 轮逐项核验过：没有。官网 9 大能力里只有“模拟面试 + 面试报告”；App 有“求职规划定时提醒 + 每天可执行的小任务”，晚上提醒复盘当天面试，但那是求职流程任务，不是按报告弱项生成的 7 天训练。错题本来自同名但不同产品的考证刷题 App，不是智联职悟空。周报也没有。我们可以在现场把这三个界面直接打开对照。</p>
+</li>
+<li><p><strong>问：你们内容有牛客多吗？</strong>
+答：没有。我们不比题库规模，比“岗位定制 + 逐题证据 + 训练计划”。牛客是内容与 B 端强，我们是 C 端训练体验强。</p>
+</li>
+<li><p><strong>问：你们 AI 准吗？</strong>
+答：当前环境未配 LLM 时走规则引擎兜底；我们正在建 30–50 条评测集，用人工一致性口径说话，不空口说“最准”。</p>
+</li>
+<li><p><strong>问：实时语音是全线吗？</strong>
+答：目前快速/标准模式灰度，支持打断与逐句播报；异常自动回退浏览器识别。我们不做实时提词，避免合规风险。</p>
+</li>
+</ul>
+<hr>
+<h2>10. 来源</h2>
+<ul>
+<li><sup class="cite">[1]</sup> 智联职悟空官网，<a href="https://wukong.zhaopin.com/%EF%BC%88%E8%AE%BF%E9%97%AE">https://wukong.zhaopin.com/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[2]</sup> 牛客 AI 面试：2026 年企业 AI 面试能力盘点，<a href="https://hr.nowcoder.com/article/11232%EF%BC%882026-01-29%EF%BC%89">https://hr.nowcoder.com/article/11232（2026-01-29）</a></li>
+<li><sup class="cite">[3]</sup> 牛客 AI 面试：2026 年被较多企业采用的 AI 面试工具盘点，<a href="https://hr-pre.nowcoder.com/article/14345%EF%BC%882026-03-12%EF%BC%89">https://hr-pre.nowcoder.com/article/14345（2026-03-12）</a></li>
+<li><sup class="cite">[4]</sup> 2026 年职业规划 AI 工具横评（含牛客求职者练习版），<a href="https://www.cnblogs.com/zxcvg/p/22489294%EF%BC%882026%EF%BC%89">https://www.cnblogs.com/zxcvg/p/22489294（2026）</a></li>
+<li><sup class="cite">[5]</sup> 实习僧 App Store 页面，<a href="https://apps.apple.com/cn/app/id1064868841">https://apps.apple.com/cn/app/id1064868841</a></li>
+<li><sup class="cite">[6]</sup> 实习僧·有时 AI 面试系统使用手册，<a href="https://m.sohu.com/a/807858884_121123843%EF%BC%882024-09-10%EF%BC%89">https://m.sohu.com/a/807858884_121123843（2024-09-10）</a></li>
+<li><sup class="cite">[7]</sup> 同道猎聘 2026 中期业绩公告（多面），<a href="http://www.cnfin.com/announ/detail/index.html?announ=hk&amp;code=06100&amp;dannoun=hkdetail&amp;id=840645432928%EF%BC%882026-08-21%EF%BC%89">http://www.cnfin.com/announ/detail/index.html?announ=hk&amp;code=06100&amp;dannoun=hkdetail&amp;id=840645432928（2026-08-21）</a></li>
+<li><sup class="cite">[8]</sup> 猎聘 AI 求职伙伴 Dora 报道，<a href="http://finance.sina.cn/tech/2026-05-22/detail-inhyufhk8427689.d.html%EF%BC%882026-05-22%EF%BC%89">http://finance.sina.cn/tech/2026-05-22/detail-inhyufhk8427689.d.html（2026-05-22）</a></li>
+<li><sup class="cite">[9]</sup> 面试精灵（追问式陪练）官网，<a href="https://interviewelf.com/%EF%BC%88%E8%AE%BF%E9%97%AE">https://interviewelf.com/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[10]</sup> 面试精灵（实时助手）定价，<a href="https://interview-genie.com/blog/pricing/%EF%BC%882025-03-31%EF%BC%89">https://interview-genie.com/blog/pricing/（2025-03-31）</a></li>
+<li><sup class="cite">[11]</sup> 多面鹅 App Store 页面与定价，<a href="https://apps.apple.com/cn/app/id6504543050%EF%BC%88%E8%AE%BF%E9%97%AE">https://apps.apple.com/cn/app/id6504543050（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[12]</sup> 七款 AI 面试助手实测（媒体口径），<a href="http://m.toutiao.com/group/7714649401037161011/%EF%BC%882026%EF%BC%89">http://m.toutiao.com/group/7714649401037161011/（2026）</a></li>
+<li><sup class="cite">[13]</sup> Final Round AI 定价与评测，<a href="https://www.finalroundai.com/glossary/interview-copilot-pricing%EF%BC%882026-09-18%EF%BC%89%EF%BC%9Bhttps://thita.ai/blog/interview/final-round-ai-review%EF%BC%882026-11-13%EF%BC%89">https://www.finalroundai.com/glossary/interview-copilot-pricing（2026-09-18）；https://thita.ai/blog/interview/final-round-ai-review（2026-11-13）</a></li>
+<li><sup class="cite">[14]</sup> Google Interview Warmup 下线说明，<a href="https://interviewsidekick.com/blog/interview-warmup%EF%BC%882026-12-04%EF%BC%89">https://interviewsidekick.com/blog/interview-warmup（2026-12-04）</a></li>
+<li><sup class="cite">[15]</sup> Google Interview Warmup 退场与替代，<a href="https://techiehub.blog/which-ai-tool-is-best-for-interview-preparation/%EF%BC%882026-10-28%EF%BC%89">https://techiehub.blog/which-ai-tool-is-best-for-interview-preparation/（2026-10-28）</a></li>
+<li><sup class="cite">[16]</sup> HireVue AI Interviewer 官网，<a href="https://www.hirevue.com/solutions/ai-interviewer%EF%BC%88%E8%AE%BF%E9%97%AE">https://www.hirevue.com/solutions/ai-interviewer（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[17]</sup> 海纳 AI 产品与规模，<a href="https://caifuhao.eastmoney.com/news/20260625154205732383460%EF%BC%882026-06-25%EF%BC%89">https://caifuhao.eastmoney.com/news/20260625154205732383460（2026-06-25）</a></li>
+<li><sup class="cite">[18]</sup> 用友大易 AI 面试能力与客户数据，<a href="https://www.dayee.com/content/detail/index-c5d.html%EF%BC%882026-11-20%EF%BC%89">https://www.dayee.com/content/detail/index-c5d.html（2026-11-20）</a></li>
+<li><sup class="cite">[19]</sup> 北森 AI 面试官与人才科学，<a href="https://www.beisen.com/res/3484.html%EF%BC%882026-09-29%EF%BC%89">https://www.beisen.com/res/3484.html（2026-09-29）</a></li>
+<li><sup class="cite">[20]</sup> Moka AI 数字面试官，<a href="https://www.mokahr.com/blog/49503.html%EF%BC%882026-11-04%EF%BC%89">https://www.mokahr.com/blog/49503.html（2026-11-04）</a></li>
+<li><sup class="cite">[21]</sup> Yoodli 定价，<a href="https://yoodli.ai/pricing%EF%BC%88%E8%AE%BF%E9%97%AE">https://yoodli.ai/pricing（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[22]</sup> 智联职悟空 199 元面试卡与高校合作，<a href="http://szb.xnnews.com.cn/sqsd/202611/t20261116_9191286.htm%EF%BC%882026-11-16%EF%BC%89">http://szb.xnnews.com.cn/sqsd/202611/t20261116_9191286.htm（2026-11-16）</a></li>
+<li><sup class="cite">[23]</sup> 海纳职通 AI 就业一体机（与海纳 AI 不同品牌），<a href="https://news.sohu.com/a/1107258328_122294435%EF%BC%882026-11-27%EF%BC%89">https://news.sohu.com/a/1107258328_122294435（2026-11-27）</a></li>
+<li><sup class="cite">[24]</sup> 职悟空 APP 上线、核心 AI 免费不限次（品牌号文章），<a href="http://m.toutiao.com/group/7688972009224634890/%EF%BC%882026%EF%BC%89">http://m.toutiao.com/group/7688972009224634890/（2026）</a></li>
+<li><sup class="cite">[25]</sup> 职悟空“求职闯关卡”面试卡/Offer 卡规则（公开产品页镜像），<a href="https://z5k.com.cn/%EF%BC%88%E8%AE%BF%E9%97%AE">https://z5k.com.cn/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[26]</sup> 牛客 AI 面试会员价格与能力横评（第三方），<a href="https://www.cnblogs.com/nut-king/p/22873145%EF%BC%882026%EF%BC%89">https://www.cnblogs.com/nut-king/p/22873145（2026）</a></li>
+<li><sup class="cite">[27]</sup> 猎聘产品体系（含 Dora 官方说明），<a href="https://ir.liepin.com/product/%EF%BC%88%E8%AE%BF%E9%97%AE">https://ir.liepin.com/product/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[28]</sup> 面试精灵官网（能力矩阵与定价结构），<a href="https://interviewelf.com/%EF%BC%88%E8%AE%BF%E9%97%AE">https://interviewelf.com/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[29]</sup> 实习僧平台规模与 AI 工具箱价格（媒体），<a href="https://www.sohu.com/a/1079059832_122451718%EF%BC%882026-09-21%EF%BC%89">https://www.sohu.com/a/1079059832_122451718（2026-09-21）</a></li>
+<li><sup class="cite">[30]</sup> 职悟空长期记忆与弱项推送、网页/小程序双端（第三方评测），<a href="https://www.csdn.net/article/2026-09-20/166135444%EF%BC%882026-09-20%EF%BC%89">https://www.csdn.net/article/2026-09-20/166135444（2026-09-20）</a></li>
+<li><sup class="cite">[31]</sup> 面试精灵官网定价区（体验版 ¥0、标准版 ¥68/月、训练强度 3/8→7/8），<a href="https://interviewelf.com/%EF%BC%88%E8%AE%BF%E9%97%AE">https://interviewelf.com/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[32]</sup> 上观新闻/南方周末《“AI 面试官”大行其道，靠谱吗？》：北森约 33 元/人次、牛客 30 元/人次、Moka 10 元/人次，<a href="https://www.jfdaily.com.cn/sgh/detail?id=4100272%EF%BC%882026-11-24%EF%BC%89">https://www.jfdaily.com.cn/sgh/detail?id=4100272（2026-11-24）</a></li>
+<li><sup class="cite">[33]</sup> 新浪财经《猎聘大数据拆解 2026 AI 产品经理求职黄金窗口》：Dora 对求职者全免费，<a href="https://finance.sina.com.cn/tjhz/2026-07-20/doc-iniimeaq8177862.shtml%EF%BC%882026-07-20%EF%BC%89">https://finance.sina.com.cn/tjhz/2026-07-20/doc-iniimeaq8177862.shtml（2026-07-20）</a></li>
+<li><sup class="cite">[34]</sup> 实习僧 v4.73.0（AI 模拟面试覆盖产品/运营/人力/市场/财务 5 类岗位，2026-08-02），<a href="https://mip.pc6.com/s/170/1704616.html%EF%BC%9B%E7%8E%B0%E5%9C%BA%E4%BD%93%E9%AA%8C%E5%8F%A3%E5%BE%84%EF%BC%88%E7%BA%A6">https://mip.pc6.com/s/170/1704616.html；现场体验口径（约</a> 20 分钟、面试券、报告 + 参考答案），<a href="https://c.m.163.com/news/a/ISS18U5R0514A42S.html%EF%BC%882024-03-09%EF%BC%89">https://c.m.163.com/news/a/ISS18U5R0514A42S.html（2024-03-09）</a></li>
+<li><sup class="cite">[35]</sup> 千龙网《智联招聘全国大学生模拟求职大赛线上赛区收官》：500+ 高校、5 万+ 学生、模拟面试不限次数，<a href="https://china.qianlong.com/2026/1126/8755868.shtml%EF%BC%882026-11-26%EF%BC%89">https://china.qianlong.com/2026/1126/8755868.shtml（2026-11-26）</a></li>
+<li><sup class="cite">[36]</sup> ZAKER 新闻《职悟空 App 上线，主打“会主动提醒”的求职助手》：每日小任务、求职规划定时提醒、晚上提醒复盘当天面试，<a href="https://app.myzaker.com/news/article.php?pk=6ad6028c1bc8e07b6100000f%EF%BC%882026-10-19%EF%BC%89">https://app.myzaker.com/news/article.php?pk=6ad6028c1bc8e07b6100000f（2026-10-19）</a></li>
+<li><sup class="cite">[37]</sup> 同名但不同产品：考证刷题类“职悟空”App 下载页（含错题本，与智联职悟空无关），<a href="https://m.golue.com/az/v1571740.html%EF%BC%882026-11-12%EF%BC%89">https://m.golue.com/az/v1571740.html（2026-11-12）</a></li>
+<li><sup class="cite">[38]</sup> 职悟空官方号《面试总卡在“再具体说说”？职悟空 AI 模拟面试能帮你练这 5 件事》：报告复盘方法由用户手动执行，<a href="https://m.toutiao.com/group/7707594911784944137/%EF%BC%882026-11%EF%BC%89">https://m.toutiao.com/group/7707594911784944137/（2026-11）</a></li>
+<li><sup class="cite">[39]</sup> IT 时报《一个 AI 求职搭子，陪年轻人从校园走进职场》：长期记忆建立“职业成长档案”，<a href="https://m.toutiao.com/group/7666331156517847561/%EF%BC%882026-07%EF%BC%89">https://m.toutiao.com/group/7666331156517847561/（2026-07）</a></li>
+<li><sup class="cite">[40]</sup> 南方都市报《智联招聘 AI 创新产品“职悟空”入选 2026 年度 AI 新物种》：求职规划把过程拆成阶段性任务、长期成长档案，<a href="http://m.toutiao.com/group/7671203013908185626/%EF%BC%882026-11%EF%BC%89">http://m.toutiao.com/group/7671203013908185626/（2026-11）</a></li>
+<li><sup class="cite">[41]</sup> 职悟空 App Store 页面与用户评论（“列了行动清单，每天照着打勾”），<a href="https://apps.apple.com/cn/app/id6809379797%EF%BC%88%E8%AE%BF%E9%97%AE">https://apps.apple.com/cn/app/id6809379797（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[42]</sup> Offer蛙官网：定价（¥128/1 小时起）、多语言实时翻译、私人知识库、安全模式、笔试隐藏，<a href="https://mianshizhushou.com/%EF%BC%88%E8%AE%BF%E9%97%AE">https://mianshizhushou.com/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[43]</sup> 面灵 AI 价格说明：面试 + 笔试 + 模拟三合一，¥29/60 min、¥89/240 min、¥199/600 min，<a href="https://www.mianlingai.com/doc/pricing/%EF%BC%88%E8%AE%BF%E9%97%AE">https://www.mianlingai.com/doc/pricing/（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[44]</sup> 牛客企业版《26 届秋招 AI 面试应用指南》：9 项防作弊、20+ 语种、10 万人并发、2 天建岗位模型，<a href="https://hr.nowcoder.com/article/2222%EF%BC%882025-08-08%EF%BC%89">https://hr.nowcoder.com/article/2222（2025-08-08）</a></li>
+<li><sup class="cite">[45]</sup> 牛客 AI 模拟面试产品页：编程题“写代码 + 口述思路”双考核、NowGPT、数字人，<a href="https://prompt.cn/sites/10579.html%EF%BC%88%E8%AE%BF%E9%97%AE">https://prompt.cn/sites/10579.html（访问</a> 2026-12-09）</li>
+<li><sup class="cite">[46]</sup> 《做了 8 年 HR，认真试了 5 款 AI 模拟面试工具》：UP 求职“改进训练计划”、面搭“压力面试 + 断点续练”，<a href="https://m.hgdaily.com.cn/p/520339.html%EF%BC%882026-10-29%EF%BC%89">https://m.hgdaily.com.cn/p/520339.html（2026-10-29）</a></li>
+</ul>
+<hr>
+<h2>11. 证据缺口</h2>
+<p>以下信息未能在公开资料中确认，答辩前建议补测或向对方销售索取：</p>
+<ol>
+<li>牛客完整报告/专项训练的<strong>具体金额</strong>（公开只说明“牛客币付费”，未给价目；企业侧 30 元/人次已确认 <sup class="cite">[32]</sup>）。</li>
+<li>面试精灵“每条回答最多追问几层”的硬阈值（官网只写标准版“无限次追问”，未给层数）；标准版报告份数无公开上限；企业版席位单价需询价（起价 ¥299/月）<sup class="cite">[31]</sup>。</li>
+<li>UP 求职“改进训练计划”、面搭“断点续练”是否按报告弱项自动生成（媒体描述，未实测）<sup class="cite">[46]</sup>。</li>
+<li>我们的人机一致性、训练后提分、报告采纳率。</li>
+<li>各竞品近 12 个月的真实用户量与留存（公开数据多为企业自述）。</li>
+</ol>
+<h3>11.1 第 4 轮已核验（不再列为缺口）</h3>
+<ul>
+<li><strong>职悟空 7 天计划：无。</strong> 官网 9 大能力只有“模拟面试 + 面试报告”<sup class="cite">[1]</sup>；App 有“求职规划定时提醒 + 每日小任务”，晚上提醒复盘当天面试，但属于求职流程任务，不是按报告弱项生成的 7 天训练 <sup class="cite">[36]</sup><sup class="cite">[41]</sup>。</li>
+<li><strong>职悟空错题本：无。</strong> 官网、App、官方号均无；检索到的“错题本”属于同名不同产品的考证刷题 App <sup class="cite">[37]</sup>。</li>
+<li><strong>职悟空周报：无。</strong> 只有“提醒复盘当天面试”的推送，没有周维度汇总或成长报告 <sup class="cite">[36]</sup>。</li>
+<li><strong>职悟空同岗位成长：部分。</strong> 长期记忆记录经历、成长轨迹、偏好，官方称“职业成长档案”<sup class="cite">[39]</sup><sup class="cite">[40]</sup>；但没有同岗位多轮练习的能力曲线或对比，不能算“同岗位成长可视化”。</li>
+<li><strong>职悟空 APP 是否上架：已上架。</strong> 2026-10 起在各大应用市场上线，主打主动提醒 <sup class="cite">[36]</sup>；网页与小程序仍可直接使用，所以“无需下载”与“APP 已上线”并不矛盾。</li>
+</ul>
+<h3>11.2 第 6 轮已核验：面试精灵的套餐阈值</h3>
+<ul>
+<li><strong>追问次数</strong>：标准版明确写“无限次追问式模拟”；体验版只写“基础追问式模拟面试”，未给次数 <sup class="cite">[31]</sup>。</li>
+<li><strong>报告份数</strong>：体验版 <strong>1 次训练复盘摘要</strong>（另含 AI 简历诊断 1 份）；标准版写“全维度深度复盘报告”，<strong>未设公开份数上限</strong>，并“按岗位持续生成下一轮训练清单” <sup class="cite">[31]</sup>。</li>
+<li><strong>企业版</strong>：¥299/月起，按席位与部署方式报价，含团队看板、自定义岗位画像、私有化部署 <sup class="cite">[31]</sup>。</li>
+<li><strong>仍缺</strong>：每条回答的追问层数（例如 3 层还是 5 层）没有任何公开口径；这属于产品内部策略，只能实测。</li>
+</ul>
+<blockquote>
+<p>第 4 轮的意义：把“我们以为的差异”变成了“可逐项对照的证据”。</p>
+<p>第 5 轮的意义：把“对手有什么”变成了一张可答辩的清单——我们不跟提词/防作弊/网申代填，必须补英文面试与技术岗双考核。真正要盯的新对手不是大厂，而是 UP 求职、面搭这类“也在做训练计划”的小团队 <sup class="cite">[46]</sup>。</p>
+<p>第 6 轮的意义：把“面试精灵是不是也无限”问到底——标准版确实写“无限次追问”，但“每条回答能追几层”并不公开；这句话以后不能再当作“它没有限制”的证据。</p>
+<p>本报告为 v1.4 第 6 轮版本。</p>
+</blockquote>
+
+</article>
+</body>
+</html>

@@ -2,11 +2,18 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { getShare } from "@/api/index.js";
-import { DIMENSION_NAMES, HIRE_VERDICTS } from "@/utils/labels.js";
+import { DIMENSION_LABELS_EN, DIMENSION_NAMES, DIMENSION_NAMES_EN, HIRE_VERDICTS } from "@/utils/labels.js";
 import { clamp, formatDate } from "@/utils/format.js";
+import { localeState } from "@/i18n/index.js";
 import ScoreRing from "@/components/ScoreRing.vue";
 
 const route = useRoute();
+const english = computed(() => localeState.locale === "en");
+
+/** 报告里存的是中文维度名，英文界面下映射；其他题目标签仍按报告原文展示。 */
+function dimensionText(label) {
+  return english.value ? DIMENSION_LABELS_EN[label] || label : label;
+}
 
 const errorState = ref(null); // { title, text }
 const payload = ref(null);
@@ -31,7 +38,7 @@ const dimensionRows = computed(() => {
   return Object.keys(DIMENSION_NAMES).map((key) => {
     const raw = Number(scores[key]);
     const value = Number.isFinite(raw) ? Math.round(raw) : 0;
-    return { key, label: DIMENSION_NAMES[key], value, width: clamp(value, 0, 100) };
+    return { key, label: english.value ? DIMENSION_NAMES_EN[key] || DIMENSION_NAMES[key] : DIMENSION_NAMES[key], value, width: clamp(value, 0, 100) };
   });
 });
 
@@ -194,7 +201,7 @@ onMounted(async () => {
               <span class="badge badge-neutral">第 {{ q.idx }} 题</span>
               <span v-if="q.skipped" class="badge badge-neutral badge-skipped">已跳过</span>
               <span v-if="q.category_label" class="tag tag-neutral">{{ q.category_label }}</span>
-              <span v-if="q.dimension_label" class="tag tag-neutral">{{ q.dimension_label }}</span>
+              <span v-if="q.dimension_label" class="tag tag-neutral">{{ dimensionText(q.dimension_label) }}</span>
               <span v-if="q.difficulty" class="tag tag-neutral">{{ q.difficulty }}</span>
               <span class="qa-summary-score">
                 <template v-if="q.skipped"><span class="badge badge-neutral">0 分</span></template>

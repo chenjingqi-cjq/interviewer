@@ -574,6 +574,15 @@ def ensure_position_source_schema(conn: Connection) -> None:
     )
 
 
+def ensure_question_code_schema(conn: Connection) -> None:
+    """questions 增量迁移：技术双考核需要保存候选人提交的代码文本。"""
+    columns = {
+        row["Field"] for row in conn.execute("SHOW COLUMNS FROM questions").fetchall()
+    }
+    if "code_text" not in columns:
+        conn.execute("ALTER TABLE questions ADD COLUMN `code_text` LONGTEXT NULL")
+
+
 def init_db() -> None:
     """建表 + 内置角色 + 模板版本快照；DDL 全是 IF NOT EXISTS，可反复启动。"""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -582,6 +591,7 @@ def init_db() -> None:
     try:
         conn.executescript(SCHEMA_SQL)
         ensure_position_source_schema(conn)
+        ensure_question_code_schema(conn)
         _ensure_builtin_roles(conn)
         ensure_template_version_snapshots(conn)
         conn.commit()

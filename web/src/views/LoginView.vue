@@ -13,6 +13,7 @@ import { toSvg } from "@/vendor/qrcode.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
 import { readJson, removeKey, writeJson } from "@/utils/storage.js";
+import { t } from "@/i18n/index.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 import ProductLogo from "@/components/ProductLogo.vue";
 
@@ -548,11 +549,12 @@ onBeforeUnmount(() => {
       <label class="legal-agree" for="legal-agree-checkbox">
         <input id="legal-agree-checkbox" v-model="legalAgree" type="checkbox" />
         <span>
-          我已阅读并同意
-          <a href="#/legal/terms" target="_blank" rel="noopener">《用户协议》</a>
-          <a href="#/legal/privacy" target="_blank" rel="noopener">《隐私政策》</a>
-          与
-          <a href="#/legal/compliance" target="_blank" rel="noopener">《合规与合法性声明》</a>
+          {{ t("我已阅读并同意", "I have read and agree to") }}
+          <a href="#/legal/terms" target="_blank" rel="noopener">{{ t("《用户协议》", "Terms of Service") }}</a>
+          {{ t(" 与 ", " and ") }}
+          <a href="#/legal/privacy" target="_blank" rel="noopener">{{ t("《隐私政策》", "Privacy Policy") }}</a>
+          {{ t(" 与 ", " and ") }}
+          <a href="#/legal/compliance" target="_blank" rel="noopener">{{ t("《合规与合法性声明》", "Compliance & Legality Statement") }}</a>
         </span>
       </label>
 

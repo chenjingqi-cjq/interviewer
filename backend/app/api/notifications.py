@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, Query
@@ -74,16 +75,51 @@ def _ensure_training_notification(conn, user_id: int) -> None:
     )
 
 
-def _item(row) -> dict:
+def _item(row, language: str = "zh") -> dict:
+    title = row["title"]
+    body = row["body"]
+    if str(language or "").startswith("en") or language == "bilingual":
+        title, body = _english_notification(row["type"], title, body)
     return {
         "id": row["id"],
         "type": row["type"],
-        "title": row["title"],
-        "body": row["body"],
+        "title": title,
+        "body": body,
         "link": row["link"],
         "is_read": bool(row["is_read"]),
         "created_at": row["created_at"],
     }
+
+
+# 通知内容在写入时是中文；英文界面读取时按类型做等价翻译，历史数据同样生效。
+def _english_notification(kind: str, title: str, body: str) -> tuple[str, str]:
+    if kind == "training":
+        if title == "今日训练任务待完成":
+            title = "Training tasks due today"
+        elif title == "该回来练习了":
+            title = "Time to practice again"
+        match = re.match(r"^今日有 (\d+) 个训练任务待完成，坚持练习巩固薄弱知识点。$", body or "")
+        if match:
+            body = (
+                f"You have {match.group(1)} training tasks due today. "
+                "Keep practicing to reinforce weak areas."
+            )
+        match = re.match(r"^你已 (\d+) 天未练习，还有 (\d+) 个训练任务待完成。$", body or "")
+        if match:
+            body = (
+                f"You haven't practiced for {match.group(1)} days, and "
+                f"{match.group(2)} training tasks are still due."
+            )
+    elif kind == "report_ready":
+        if title == "面试报告已生成":
+            title = "Interview report ready"
+        match = re.match(r"^「(.+)」的报告已生成，点击查看得分与改进建议。$", body or "")
+        if match:
+            body = (
+                f'The report for "{match.group(1)}" is ready. '
+                "Open it to see your score and suggestions."
+            )
+    return title, body
 
 
 @router.get("")
@@ -91,6 +127,7 @@ def list_notifications(
     unread_only: bool = Query(False),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    lang: str = Query("zh"),
     user: dict = Depends(current_user),
 ):
     offset = (page - 1) * page_size
@@ -112,7 +149,7 @@ def list_notifications(
             (user["id"],),
         ).fetchone()["count"]
     return {
-        "items": [_item(row) for row in rows],
+        "items": [_item(row, lang) for row in rows],
         "total": total,
         "unread_count": unread_count,
     }

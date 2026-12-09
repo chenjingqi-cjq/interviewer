@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS `questions` (
     `hint` LONGTEXT NOT NULL DEFAULT (''),
     `skill_tags` LONGTEXT NOT NULL DEFAULT ('[]'),
     `answer_text` LONGTEXT,
+    `code_text` LONGTEXT,
     `answer_score` BIGINT,
     `skipped` BIGINT NOT NULL DEFAULT 0,
     `bank_id` BIGINT,

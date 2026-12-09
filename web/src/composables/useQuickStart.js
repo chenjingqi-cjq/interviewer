@@ -6,13 +6,40 @@
  */
 import { ref } from "vue";
 import { createInterview, getMe, uploadResume } from "@/api/index.js";
+import { isEnglish } from "@/i18n/index.js";
 import { track } from "@/utils/track.js";
 import { useAuthStore } from "@/stores/auth.js";
 
 export const QUICK_JOBS = ["后端开发工程师", "产品经理"];
 
+// 英文模式下用英文岗位名写入面试与报告，避免英文报告里出现中文岗位。
+const EN_QUICK_JOB_TITLES = {
+  后端开发工程师: "Backend Engineer",
+  产品经理: "Product Manager",
+};
+
 /** 极速体验用的内置简历文本，按岗位给出足够撑起追问的关键词。 */
 export function quickResumeText(jobTitle) {
+  if (isEnglish()) {
+    if (jobTitle === "产品经理") {
+      return [
+        "Name: Quick Trial User",
+        "Target role: Product Manager",
+        "Skill: Requirements analysis and user research; able to uncover real pain points from interviews",
+        "Skill: Proficient in PRDs and flowcharts; drives design and engineering to deliver on schedule",
+        "Project: Led a 0-to-1 launch of a tool product; active users grew 40% in 3 months",
+        "Skill: Data-driven iteration; can read tracking data and funnels to locate drop-off",
+      ].join("\n");
+    }
+    return [
+      "Name: Quick Trial User",
+      "Target role: Backend Engineer",
+      "Skill: Proficient in Java and Spring Boot; experienced in microservice decomposition and API design",
+      "Skill: Familiar with MySQL index optimization and Redis caching; can diagnose slow queries",
+      "Project: Led an order-system refactor, cutting average API response time from 320ms to 90ms",
+      "Skill: Understands message queues and distributed consistency; comfortable with high concurrency",
+    ].join("\n");
+  }
   if (jobTitle === "产品经理") {
     return [
       "姓名：极速体验用户",
@@ -79,24 +106,30 @@ export function useQuickStart() {
           // 用量读取失败时交给后端 409 兜底，不阻断启动。
         }
       }
+      // 英文模式下产品语言已切到英文：面试语言、人设与音色一起切，避免中英混搭。
+      const english = isEnglish();
+      const interviewJobTitle = english ? EN_QUICK_JOB_TITLES[jobTitle] || jobTitle : jobTitle;
       const file = new File([quickResumeText(jobTitle)], "quick-start.txt", { type: "text/plain" });
       const form = new FormData();
       form.append("file", file);
-      form.append("job_title", jobTitle);
+      form.append("job_title", interviewJobTitle);
       form.append("jd_text", "");
       const resume = await uploadResume(form);
       const created = await createInterview({
         resume_id: resume.id,
-        job_title: jobTitle,
+        job_title: interviewJobTitle,
         jd_text: "",
         mode: "quick",
         difficulty: "adaptive",
         question_count: 5,
         duration_minutes: 10,
+        language: english ? "en" : "zh",
         client_token: clientToken || newClientToken(),
         settings: {
-          voice: "female_warm",
+          persona: english ? "global" : "warm_hr",
+          voice: english ? "female_en" : "female_warm",
           rate: 1,
+          language: english ? "en" : "zh",
           subtitles: true,
           dynamic_followup: true,
           video_recording: false,

@@ -10,6 +10,8 @@ import { useLatestOnly } from "@/composables/ui.js";
 import { INTERVIEW_PRESET_KEY } from "@/stores/ui.js";
 import { formatDate } from "@/utils/format.js";
 import { track } from "@/utils/track.js";
+import { DIMENSION_LABELS_EN, GROWTH_LEVEL_NAMES_EN } from "@/utils/labels.js";
+import { localeState } from "@/i18n/index.js";
 import ScoreTrendChart from "@/components/growth/ScoreTrendChart.vue";
 import GrowthLadder from "@/components/growth/GrowthLadder.vue";
 
@@ -32,6 +34,7 @@ const route = useRoute();
 const router = useRouter();
 const latest = useLatestOnly();
 const { busy: quickBusy, error: quickError, startQuick } = useQuickStart();
+const english = computed(() => localeState.locale === "en");
 
 const jobOptions = ref([]);
 const selectedJob = ref("");
@@ -105,6 +108,24 @@ const nextFocus = computed(() =>
 const knownJob = computed(() =>
   jobOptions.value.some((item) => item.job_title === selectedJob.value),
 );
+
+/** 后端只回中文的维度名/等级名，英文模式在这里映射，避免页面中英混排。 */
+function dimensionLabel(label) {
+  return english.value ? DIMENSION_LABELS_EN[label] || label : label;
+}
+
+function levelLabel(level) {
+  if (!level) return "";
+  const name = english.value ? GROWTH_LEVEL_NAMES_EN[level.code] || level.name : level.name;
+  return `${level.code} ${name}`;
+}
+
+const growthHint = computed(() => {
+  const job = selectedJob.value || (english.value ? "this role" : "同岗位");
+  return english.value
+    ? `Complete one more interview for "${job}" to see your growth curve.`
+    : `再完成 1 场「${job}」面试，就能看到成长曲线。`;
+});
 
 function deltaText(value) {
   if (value === null || value === undefined) return "—";
@@ -234,7 +255,7 @@ onMounted(() => {
                 :key="item.job_title"
                 :value="item.job_title"
               >
-                {{ item.job_title }}（{{ item.count }} 场）
+                {{ item.job_title }}{{ english ? ` (${item.count} sessions)` : `（${item.count} 场）` }}
               </option>
             </select>
           </div>
@@ -258,10 +279,10 @@ onMounted(() => {
 
       <div class="actions quick-entry-row">
         <router-link class="btn btn-ghost btn-small" to="/weekly" @click="track('entry_click', { source: 'growth_weekly' })">
-          本周训练{{ weeklyCount != null ? `（${weeklyCount} 场）` : "" }}
+          {{ english ? "This week's practice" : "本周训练" }}{{ weeklyCount != null ? (english ? ` (${weeklyCount} sessions)` : `（${weeklyCount} 场）`) : "" }}
         </router-link>
         <router-link class="btn btn-ghost btn-small" to="/wrong-book" @click="track('entry_click', { source: 'growth_wrong' })">
-          错题本{{ wrongOpen != null ? `（${wrongOpen} 题）` : "" }}
+          {{ english ? "Wrong answers" : "错题本" }}{{ wrongOpen != null ? (english ? ` (${wrongOpen} questions)` : `（${wrongOpen} 题）`) : "" }}
         </router-link>
       </div>
 
@@ -272,7 +293,7 @@ onMounted(() => {
 
         <div v-if="sessions === 0" class="empty-card">
           <p class="empty-title">
-            {{ selectedJob ? `「${selectedJob}」还没有已完成的面试` : "还没有可复盘的面试" }}
+            {{ selectedJob ? (english ? `No completed interviews for "${selectedJob}" yet` : `「${selectedJob}」还没有已完成的面试`) : (english ? "No interviews to review yet" : "还没有可复盘的面试") }}
           </p>
           <p class="muted">
             完成至少一场面试后，这里会汇总分数走势、六维变化与薄弱点。
@@ -333,7 +354,7 @@ onMounted(() => {
           </nav>
 
           <p v-if="sessions === 1" class="hint-line">
-            再完成 1 场「{{ selectedJob || "同岗位" }}」面试，就能看到成长曲线。
+            {{ growthHint }}
           </p>
 
           <section v-show="activeTab === 'trend'" class="panel">
@@ -357,7 +378,7 @@ onMounted(() => {
                   :key="item.key"
                   class="dimension-row"
                 >
-                  <span class="dim-name">{{ item.label }}</span>
+                  <span class="dim-name">{{ dimensionLabel(item.label) }}</span>
                   <span class="dim-value">
                     {{ item.first ?? "—" }} → {{ item.latest ?? "—" }}
                   </span>
@@ -439,8 +460,8 @@ onMounted(() => {
                 <span class="time-date">{{ formatDate(item.created_at) }}</span>
                 <span class="time-mode">{{ modeLabel(item.mode) }}</span>
                 <span v-if="levelHistoryMap.get(item.interview_id)" class="time-level">
-                  {{ levelHistoryMap.get(item.interview_id).code }} {{ levelHistoryMap.get(item.interview_id).name }}
-                  <b v-if="levelHistoryMap.get(item.interview_id).promoted">晋级</b>
+                  {{ levelLabel(levelHistoryMap.get(item.interview_id)) }}
+                  <b v-if="levelHistoryMap.get(item.interview_id).promoted">{{ english ? "Promoted" : "晋级" }}</b>
                 </span>
                 <span class="time-score">{{ item.total_score }} 分</span>
                 <span class="time-delta" :class="deltaClass(item.delta)">

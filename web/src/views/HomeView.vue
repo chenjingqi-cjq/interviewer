@@ -19,6 +19,7 @@ import { useQuickStart } from "@/composables/useQuickStart.js";
 import { recognitionSupported } from "@/composables/useInterviewMedia.js";
 import { detectServerAsr } from "@/composables/useServerAsr.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
+import { t } from "@/i18n/index.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 import OnboardingTour from "@/components/OnboardingTour.vue";
 import BottomSheet from "@/components/ui/BottomSheet.vue";
@@ -447,14 +448,14 @@ async function markDone(planId) {
             <svg class="eyebrow-spark" viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true" focusable="false">
               <path d="M6 0l1.4 4.6L12 6 7.4 7.4 6 12 4.6 7.4 0 6l4.6-1.4z" />
             </svg>
-            AI 求职面试官 · 语音实时模拟
+            {{ t("AI 求职面试官 · 语音实时模拟", "AI Interview Coach · Real-time voice mock interviews") }}
           </span>
           <h1 id="hero-title" class="hero-title">
-            把每一次面试，<br />
-            提前<span class="hero-hl">练一遍</span>。
+            {{ t("把每一次面试，", "Rehearse every interview,") }}<br />
+            {{ t("提前", "before it ") }}<span class="hero-hl">{{ t("练一遍", "happens") }}</span>{{ t("。", ".") }}
           </h1>
           <p class="hero-sub">
-            选个岗位，答 5 道题。AI 会追问，答完能看到哪里没说清。
+            {{ t("选个岗位，答 5 道题。AI 会追问，答完能看到哪里没说清。", "Pick a role, answer 5 questions. AI follows up, and you'll see what was unclear.") }}
           </p>
           <div class="start">
             <div class="start-head">

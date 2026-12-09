@@ -130,6 +130,7 @@ def get_resume(resume_id: int, user: dict = Depends(current_user)):
 class DiagnoseRequest(BaseModel):
     jd_text: str = ""
     job_title: str = ""
+    language: str = ""
 
 
 def _analysis_payload(row) -> dict:
@@ -175,7 +176,8 @@ def diagnose(
                 jd_text = screening["jd_text"] or ""
 
         parsed = loads(row["parsed_json"], {}) or {}
-        result = diagnose_resume(parsed, row["content_text"], jd_text)
+        language = (payload.language if payload else "") or ""
+        result = diagnose_resume(parsed, row["content_text"], jd_text, language=language)
         created_at = _now()
 
         conn.execute(
@@ -213,10 +215,14 @@ def diagnose(
 
 
 @router.get("/{resume_id}/analysis")
-def get_analysis(resume_id: int, user: dict = Depends(current_user)):
+def get_analysis(
+    resume_id: int,
+    lang: str = Query(""),
+    user: dict = Depends(current_user),
+):
     with db_session() as conn:
         row = conn.execute(
-            "SELECT id FROM resumes WHERE id = ? AND user_id = ?",
+            "SELECT * FROM resumes WHERE id = ? AND user_id = ?",
             (resume_id, user["id"]),
         ).fetchone()
         if not row:
@@ -226,8 +232,35 @@ def get_analysis(resume_id: int, user: dict = Depends(current_user)):
             "ORDER BY id DESC LIMIT 1",
             (resume_id, user["id"]),
         ).fetchone()
-    if analysis is None:
-        return error_response("NO_ANALYSIS", "尚未生成诊断，请先执行简历诊断", 404)
+        if analysis is None:
+            return error_response("NO_ANALYSIS", "尚未生成诊断，请先执行简历诊断", 404)
+        # 指定语言时按请求语言重算文案（规则计算，成本很低），保证中英切换一致。
+        if lang:
+            screening = conn.execute(
+                "SELECT jd_text FROM screenings WHERE resume_id = ? AND user_id = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (resume_id, user["id"]),
+            ).fetchone()
+            parsed = loads(row["parsed_json"], {}) or {}
+            computed = diagnose_resume(
+                parsed,
+                row["content_text"],
+                (screening["jd_text"] if screening else "") or "",
+                language=lang,
+            )
+            return {
+                "id": analysis["id"],
+                "resume_id": resume_id,
+                "overall_score": computed["overall_score"],
+                "dimensions": computed["dimensions"],
+                "dimension_labels": computed["dimension_labels"],
+                "strengths": computed["strengths"],
+                "weaknesses": computed["weaknesses"],
+                "highlights": computed["highlights"],
+                "summary": computed["summary"],
+                "engine": computed["engine"],
+                "created_at": analysis["created_at"],
+            }
     return _analysis_payload(analysis)
 
 

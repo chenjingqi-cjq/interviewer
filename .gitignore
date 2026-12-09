@@ -39,6 +39,7 @@ coverage/
 *.swp
 .DS_Store
 Thumbs.db
+.tmp-report/
 
 # ---- generated quality report (keep golden_set.json) ----
 backend/eval/last_report*.json

@@ -132,9 +132,15 @@ export function resolveVoice(profileKey = "female_warm") {
     profile.lang === "en"
       ? (english.length ? english : voices)
       : (chinese.length ? chinese : voices);
+  // 优先在「自然/在线」音色里选，避开系统自带的机械老音色。
+  const natural = pool.filter((voice) => /natural|online/i.test(voice.name || ""));
+  const groups = natural.length ? [natural, pool] : [pool];
   let matched = null;
-  for (const pattern of profile.patterns) {
-    matched = pickByPattern(pool, pattern, profile.gender);
+  for (const group of groups) {
+    for (const pattern of profile.patterns) {
+      matched = pickByPattern(group, pattern, profile.gender);
+      if (matched) break;
+    }
     if (matched) break;
   }
   if (!matched) {

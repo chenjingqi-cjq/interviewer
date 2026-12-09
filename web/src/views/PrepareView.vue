@@ -94,7 +94,14 @@ let faceDetector = null;
 let trialTimer = null;
 
 const modeLabel = computed(() => {
-  const map = { normal: "标准面试", practice: "专项练习", stress: "压力面试" };
+  const map = {
+    quick: "快速面试",
+    standard: "标准面试",
+    deep: "深度面试",
+    normal: "标准面试",
+    practice: "专项练习",
+    stress: "压力面试",
+  };
   return map[data.value && data.value.mode] || "模拟面试";
 });
 const settings = computed(() => (data.value && data.value.settings) || {});
@@ -543,11 +550,12 @@ function skipToInterview() {
         <dl class="info-list">
           <div><dt>岗位</dt><dd>{{ data.job_title || "模拟面试" }}</dd></div>
           <div><dt>模式</dt><dd>{{ modeLabel }}<span v-if="data.mode === 'stress'" class="badge verdict-reject">压力面试</span></dd></div>
+          <div><dt>语言</dt><dd>{{ data.language_label || (data.language === 'en' ? 'English' : data.language === 'bilingual' ? '中英双语' : '中文') }}</dd></div>
           <div><dt>题量</dt><dd>{{ data.question_total || data.questions?.length || 0 }} 题</dd></div>
           <div><dt>单题时长</dt><dd>{{ answerMinutes }} 分钟 / 题（含准备）</dd></div>
           <div><dt>动态追问</dt><dd>{{ settings.dynamic_followup === false ? "关闭" : "开启" }}</dd></div>
           <div><dt>视频录制</dt><dd>{{ settings.video_recording ? "开启" : "关闭" }}</dd></div>
-          <div><dt>作答方式</dt><dd>{{ settings.speech_input ? "语音问答（麦克风）" : "文字作答" }}</dd></div>
+          <div><dt>作答方式</dt><dd>{{ settings.speech_input ? "语音问答（麦克风）" : "文字作答" }}<template v-if="settings.dual_assessment"> · 技术双考核（代码文本）</template></dd></div>
           <div><dt>计时方式</dt><dd>{{ settings.strict_timing === false ? "宽松（超时可继续作答）" : "严格（超时自动提交）" }}</dd></div>
         </dl>
       </div>

@@ -87,6 +87,34 @@ export const VOICE_LABELS = {
   female_en: "女声 · 英文",
 };
 
+/** 成长页的六维与等级名由后端按中文返回，英文模式在前端映射。 */
+export const DIMENSION_LABELS_EN = {
+  "专业能力": "Professional skills",
+  "逻辑思维": "Logical thinking",
+  "表达沟通": "Communication",
+  "岗位匹配": "Role fit",
+  "应变追问": "Follow-ups",
+  "职业素养": "Professionalism",
+};
+
+export const GROWTH_LEVEL_NAMES_EN = {
+  L1: "Starting",
+  L2: "Foundation",
+  L3: "Advanced",
+  L4: "Proficient",
+  L5: "Expert",
+};
+
+/** 六维 key → 英文名，供按 key 渲染的页面使用。 */
+export const DIMENSION_NAMES_EN = {
+  professional: "Professional skills",
+  logic: "Logical thinking",
+  expression: "Communication",
+  job_match: "Role fit",
+  adaptability: "Follow-ups",
+  professionalism: "Professionalism",
+};
+
 export const DIFFICULTY_LABELS = {
   adaptive: "自适应",
   basic: "初级",
