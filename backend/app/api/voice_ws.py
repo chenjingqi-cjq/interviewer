@@ -26,7 +26,7 @@ from typing import Any
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
-from ..db import db_session
+from ..db import db_session, loads
 from ..services import ai_log, analytics, asr, llm, tts
 from ..services.auth import resolve_session
 
@@ -58,6 +58,7 @@ class VoiceSession:
     tts_rate: float = 1.0
     tts_enabled: bool = False
     user_id: int | None = None
+    language: str = "zh"
 
 
 def _int(value: Any, default: int) -> int:
@@ -95,6 +96,9 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
     tts_voice = str(payload.get("tts_voice") or "female_warm").strip()[:40] or "female_warm"
     tts_rate = _tts_rate(payload.get("tts_rate"))
     tts_enabled = tts.is_configured()
+    language = str(payload.get("language") or "").strip().lower()
+    if language not in {"zh", "en", "bilingual"}:
+        language = ""
 
     if interview_id:
         with db_session() as conn:
@@ -106,6 +110,9 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
                 raise VoiceError("NOT_FOUND", "面试会话不存在")
             if interview["status"] != "ongoing":
                 raise VoiceError("INTERVIEW_NOT_ACTIVE", "面试已结束或已过期")
+            if not language:
+                stored = loads(interview["settings_json"], {}) or {}
+                language = str(stored.get("language") or "zh")
             idx = _int(payload.get("question_index"), int(interview["current_index"] or 1))
             question = conn.execute(
                 "SELECT * FROM questions WHERE interview_id = ? AND idx = ?",
@@ -128,6 +135,7 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
                 tts_rate=tts_rate,
                 tts_enabled=tts_enabled,
                 user_id=user["id"],
+                language=language or "zh",
             )
 
     topic = str(payload.get("topic") or "通用岗位").strip()[:80]
@@ -145,12 +153,30 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
         tts_rate=tts_rate,
         tts_enabled=tts_enabled,
         user_id=user["id"],
+        language=language or "zh",
     )
 
 
 def _system_prompt(session: VoiceSession) -> str:
     jd = re.sub(r"\s+", " ", session.jd_text or "").strip()[:600]
     extra = f"岗位 JD 摘要：{jd}。" if jd else ""
+    if str(session.language or "zh") != "zh":
+        extra_en = f" Job description: {jd}." if jd else ""
+        if session.mode == "ack":
+            return (
+                "You are a senior interviewer in a mock interview. "
+                f"Role: {session.job_title or 'general role'}. "
+                f"The candidate just answered: {session.question}.{extra_en} "
+                "Reply in one short, natural English sentence confirming the key point you heard. "
+                "Do not ask a question, do not score, do not give advice. Keep it under 25 words."
+            )
+        return (
+            "You are a senior interviewer conducting a live voice interview. "
+            f"Role: {session.job_title or 'general role'}. "
+            f"Current question: {session.question}.{extra_en} "
+            "Respond in natural spoken English: first confirm one useful point you heard, "
+            "then ask one specific follow-up detail. No markdown, no lists, under 80 words."
+        )
     if session.mode == "ack":
         # 主面试流程由服务端评分并生成追问，这里只做一句口语化确认，避免重复提问。
         return (
@@ -181,8 +207,18 @@ _STOP_TERMS = {
 }
 
 
-def _fallback_text(answer: str) -> str:
+def _fallback_text(answer: str, language: str = "zh") -> str:
     body = re.sub(r"\s+", "", answer)
+    if str(language or "zh") != "zh":
+        if len(body) < 30:
+            return (
+                "That was quite brief. Lead with your conclusion, then add one concrete example: "
+                "what you were responsible for, what you did, and what the result was."
+            )
+        return (
+            "Thanks, I follow the main point. Could you be more specific about your own actions "
+            "and the measurable result?"
+        )
     if len(body) < 15:
         return "你的回答比较简短。可以先说结论，再补一个具体例子：你当时负责什么、怎么做的、结果如何？"
     terms = re.findall(r"[\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9]{1,9}", answer)
@@ -193,16 +229,22 @@ def _fallback_text(answer: str) -> str:
     )
 
 
-def _ack_fallback_text(answer: str) -> str:
+def _ack_fallback_text(answer: str, language: str = "zh") -> str:
     """ack 模式的本地兜底：只确认收到，不生成新问题。"""
+    if str(language or "zh") != "zh":
+        return "Got it, thank you. Let's continue."
     body = re.sub(r"\s+", "", answer)
     if len(body) < 10:
         return "好的，我了解你的意思，我们继续。"
     return "好的，我听到你的回答了，我们继续。"
 
 
-def _fallback_chunks(answer: str, mode: str = "chat"):
-    text = _ack_fallback_text(answer) if mode == "ack" else _fallback_text(answer)
+def _fallback_chunks(answer: str, mode: str = "chat", language: str = "zh"):
+    text = (
+        _ack_fallback_text(answer, language)
+        if mode == "ack"
+        else _fallback_text(answer, language)
+    )
     for index in range(0, len(text), 8):
         yield text[index : index + 8]
 
@@ -369,13 +411,13 @@ async def _stream_turn(
         except llm.LLMFallback:
             engine = "fallback" if not parts else "llm_partial"
             if not parts:
-                for chunk in _fallback_chunks(answer, session.mode):
+                for chunk in _fallback_chunks(answer, session.mode, session.language):
                     await push_delta(chunk)
                     await asyncio.sleep(0.03)
         except Exception:
             engine = "fallback" if not parts else "llm_partial"
             if not parts:
-                for chunk in _fallback_chunks(answer, session.mode):
+                for chunk in _fallback_chunks(answer, session.mode, session.language):
                     await push_delta(chunk)
                     await asyncio.sleep(0.03)
     except asyncio.CancelledError:

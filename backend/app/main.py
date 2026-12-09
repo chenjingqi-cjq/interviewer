@@ -25,6 +25,7 @@ from app.api import (
     admin_content,
     admin_positions_sync,
     admin_rbac,
+    agent_public,
     analytics,
     asr,
     auth,
@@ -131,6 +132,7 @@ app.include_router(analytics.router)
 app.include_router(resumes.router)
 app.include_router(screenings.router)
 app.include_router(interviews.router)
+app.include_router(agent_public.router)
 app.include_router(recordings.router)
 app.include_router(training.router)
 app.include_router(wrong_book.router)

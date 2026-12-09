@@ -235,6 +235,7 @@ export function useRealtimeVoice() {
           sample_rate: 16000,
           tts_voice: options.ttsVoice || "female_warm",
           tts_rate: options.ttsRate || 1,
+          language: options.language || "zh",
         });
       };
 
@@ -382,7 +383,7 @@ export function useRealtimeVoice() {
     interrupted.value = false;
 
     const recognitionInstance = new SpeechRecognitionCtor();
-    recognitionInstance.lang = "zh-CN";
+    recognitionInstance.lang = options.lang || "zh-CN";
     recognitionInstance.continuous = true;
     recognitionInstance.interimResults = true;
     recognitionInstance.onspeechstart = () => {

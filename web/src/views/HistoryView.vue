@@ -15,9 +15,10 @@ import {
   screenResume,
 } from "@/api/index.js";
 import { deleteAllRecordings, deleteRecordings } from "@/utils/recordings.js";
-import { SCREENING_STORAGE_KEY } from "@/utils/labels.js";
+import { DIMENSION_LABELS_EN, SCREENING_STORAGE_KEY } from "@/utils/labels.js";
 import { fetchJdSuggestions, fetchPositionSuggestions, resolveJdItem } from "@/utils/positionSearch.js";
 import { INTERVIEW_PRESET_KEY } from "@/stores/ui.js";
+import { localeState } from "@/i18n/index.js";
 import { formatDate } from "@/utils/format.js";
 import { useLatestOnly, useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
@@ -25,6 +26,7 @@ import AutocompleteSelect from "@/components/ui/AutocompleteSelect.vue";
 import Pager from "@/components/ui/Pager.vue";
 
 const PAGE_SIZE = 20;
+const english = computed(() => localeState.locale === "en");
 const HISTORY_VIEW_KEY = "teae-history-view";
 const FILTER_STATUS_VALUES = new Set(["", "finished", "ongoing", "expired"]);
 const FILTER_SCORE_VALUES = new Set(["", "80-100", "60-79", "0-59"]);
@@ -467,16 +469,28 @@ const trendDimensionRows = computed(() => {
       const after = Number(last[key]);
       if (!Number.isFinite(before) || !Number.isFinite(after)) return null;
       const delta = after - before;
-      return { label: labels[key], delta, tone: delta > 0 ? "pass" : delta < 0 ? "reject" : "hold", sign: delta > 0 ? `+${delta}` : String(delta) };
+      const label = labels[key];
+      return {
+        label: english.value ? DIMENSION_LABELS_EN[label] || label : label,
+        delta,
+        tone: delta > 0 ? "pass" : delta < 0 ? "reject" : "hold",
+        sign: delta > 0 ? `+${delta}` : String(delta),
+      };
     })
     .filter(Boolean);
 });
 const trendSpanText = computed(() => {
   const items = trendItems.value;
   if (!items.length) return "";
-  return items.length > 1
-    ? `第 1 次 ${formatDate(items[0].created_at)} → 第 ${items.length} 次 ${formatDate(items[items.length - 1].created_at)}`
-    : `仅 1 次记录（${formatDate(items[0].created_at)}）`;
+  if (items.length > 1) {
+    const firstDate = formatDate(items[0].created_at);
+    const lastDate = formatDate(items[items.length - 1].created_at);
+    return english.value
+      ? `Session 1 ${firstDate} → Session ${items.length} ${lastDate}`
+      : `第 1 次 ${firstDate} → 第 ${items.length} 次 ${lastDate}`;
+  }
+  const date = formatDate(items[0].created_at);
+  return english.value ? `Only 1 record (${date})` : `仅 1 次记录（${date}）`;
 });
 
 /* 对比模型 */
@@ -748,7 +762,7 @@ onMounted(() => {
               <text class="trend-axis" :x="dot.cx" y="146" text-anchor="middle">{{ dot.label }}</text>
             </g>
           </svg>
-          <p class="field-hint">{{ trendSpanText }}{{ trend.job_title ? ` · 岗位「${trend.job_title}」` : " · 全部岗位" }}</p>
+          <p class="field-hint">{{ trendSpanText }}{{ trend.job_title ? (english ? ` · Role “${trend.job_title}”` : ` · 岗位「${trend.job_title}」`) : (english ? " · All roles" : " · 全部岗位") }}</p>
           <p class="label bp-label-gap">六维变化（首次 → 最近）</p>
           <div class="tag-list">
             <span v-if="!trendDimensionRows.length" class="muted">暂无维度数据</span>

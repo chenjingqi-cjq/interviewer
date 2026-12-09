@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { createInterview } from "@/api/index.js";
+import { isEnglish } from "@/i18n/index.js";
 import { SCREENING_VERDICTS } from "@/utils/labels.js";
 import { clamp, formatDate } from "@/utils/format.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
@@ -62,12 +63,20 @@ async function onStart() {
   clear();
   await startBusy.run(async () => {
     try {
+      const english = isEnglish();
       const created = await createInterview({
         resume_id: resumeId.value,
         job_title: jobTitle.value,
         jd_text: jdText.value,
         question_count: 6,
         mode: mode.value,
+        language: english ? "en" : "zh",
+        settings: {
+          language: english ? "en" : "zh",
+          persona: english ? "global" : "warm_hr",
+          voice: english ? "female_en" : "female_warm",
+          rate: 1,
+        },
       });
       router.push(`/interview/${created.interview_id}`);
     } catch (error) {

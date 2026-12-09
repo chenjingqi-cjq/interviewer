@@ -14,6 +14,7 @@ from .interviews import (
     MODE_PRESETS,
     LEGACY_MODES,
     _answered_count,
+    _language_of,
     _parse_ts,
     _report_question_items,
     _training_plan_groups,
@@ -58,6 +59,7 @@ def get_shared_report(token: str):
         training_plan = _training_plan_groups(conn, interview["id"])
 
     extra = loads(report["extra_json"], {}) if "extra_json" in report.keys() else {}
+    language = _language_of(interview)
     knowledge_points = [
         {
             "name": point.get("name"),
@@ -91,7 +93,7 @@ def get_shared_report(token: str):
             "weaknesses": loads(report["weaknesses_json"], []) or [],
             "suggestions": loads(report["suggestions_json"], []) or [],
             "knowledge_points": knowledge_points,
-            "questions": _report_question_items(question_rows),
+            "questions": _report_question_items(question_rows, language=language),
             "training_points": [
                 row["knowledge_point"] for row in training_rows
             ],

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   autocompletePositions,
@@ -17,10 +17,12 @@ import {
 } from "@/api/index.js";
 import { CUSTOM_JOB, jobTitleOptions, SCREENING_STORAGE_KEY, VOICE_LABELS } from "@/utils/labels.js";
 import { fetchJdSuggestions, resolveJdItem } from "@/utils/positionSearch.js";
-import { loadVoices, speakWithBrowser } from "@/utils/speech.js";
+import { loadVoices, splitSpeechText, speakWithBrowser, cleanSpeechText } from "@/utils/speech.js";
+import { loadTtsStatus, synthesizeSpeech } from "@/api/tts.js";
 import { PERSONA_OPTIONS, personaOf } from "@/utils/personas.js";
 import AutocompleteSelect from "@/components/ui/AutocompleteSelect.vue";
 import { INTERVIEW_PRESET_KEY, useUiStore } from "@/stores/ui.js";
+import { localeState } from "@/i18n/index.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
 import { formatDate } from "@/utils/format.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
@@ -32,6 +34,7 @@ const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
 const JOB_TITLE_OPTIONS = jobTitleOptions();
 const ALL_JOB_VALUES = JOB_TITLE_OPTIONS.flatMap((group) => group.jobs.map((job) => job.value));
+const VOICE_OPTIONS = Object.entries(VOICE_LABELS).map(([value, label]) => ({ value, label }));
 
 const MODE_PRESETS = {
   quick: { count: 5, duration: 10, hint: "快速模式：5 道核心题，适合时间有限的初筛练习。" },
@@ -330,10 +333,59 @@ const mode = ref("standard");
 const difficulty = ref("adaptive");
 const practiceCount = ref("6");
 const practiceDuration = ref("10");
-const voice = ref("female_warm");
-const rate = ref("1");
-const persona = ref("warm_hr");
+// 产品英文模式下默认直接开英文面试；用户手动改过语言后不再跟随。
+const language = ref(localeState.locale === "en" ? "en" : "zh");
+const languageTouched = ref(false);
+const voice = ref(language.value === "en" ? "female_en" : "female_warm");
+const rate = ref(language.value === "en" ? "1" : "0.98");
+const persona = ref(language.value === "en" ? "global" : "warm_hr");
 let voicePreviewHandle = null;
+let previewAudio = null;
+let previewAbort = null;
+let previewSeq = 0;
+
+const PERSONA_OPTIONS_FILTERED = computed(() =>
+  PERSONA_OPTIONS.filter((item) =>
+    language.value === "zh" ? item.value !== "global" : item.value === "global",
+  ),
+);
+const VOICE_OPTIONS_FILTERED = computed(() =>
+  VOICE_OPTIONS.filter((item) => (language.value === "zh" ? item.value !== "female_en" : item.value === "female_en")),
+);
+
+/** 语言与面试官脚本、音色保持一致，避免中文音色读英文题。 */
+function syncPersonaForLanguage() {
+  if (language.value !== "zh") {
+    persona.value = "global";
+    voice.value = "female_en";
+    rate.value = "1";
+  } else {
+    persona.value = "warm_hr";
+    voice.value = "female_warm";
+    rate.value = "0.98";
+  }
+  schedulePreview();
+  previewVoice();
+}
+
+/** 用户手动切换面试语言后，不再跟随顶栏的产品语言。 */
+function onLanguageChange() {
+  languageTouched.value = true;
+  syncPersonaForLanguage();
+}
+
+// 顶栏切到英文模式时，若用户还没手动改过，默认面试语言跟随为英文。
+watch(
+  () => localeState.locale,
+  (locale) => {
+    if (languageTouched.value) return;
+    const next = locale === "en" ? "en" : "zh";
+    if (language.value !== next) {
+      language.value = next;
+      syncPersonaForLanguage();
+    }
+  },
+);
 
 /** 人设变更时同步音色与语速，避免只换标签不换听感。 */
 function onPersonaChange() {
@@ -344,14 +396,121 @@ function onPersonaChange() {
   previewVoice();
 }
 
-/** 配置页试听：用与面试页相同的选音与分句逻辑，避免“选完只能猜”。 */
-function previewVoice() {
+/** 停止当前试听：同时取消浏览器播报与服务端音频。 */
+function stopVoicePreview() {
+  previewSeq += 1;
+  if (previewAbort) {
+    try {
+      previewAbort.abort();
+    } catch (_error) {
+      // 忽略
+    }
+    previewAbort = null;
+  }
+  if (previewAudio) {
+    try {
+      previewAudio.pause();
+    } catch (_error) {
+      // 忽略
+    }
+    previewAudio.src = "";
+    previewAudio = null;
+  }
+  if (voicePreviewHandle) {
+    try {
+      voicePreviewHandle.cancel();
+    } catch (_error) {
+      // 忽略
+    }
+    voicePreviewHandle = null;
+  }
+}
+
+function playPreviewBlob(blob, seq) {
+  return new Promise((resolve) => {
+    if (seq !== previewSeq) {
+      resolve(false);
+      return;
+    }
+    let url = "";
+    try {
+      url = URL.createObjectURL(blob);
+    } catch (_error) {
+      resolve(false);
+      return;
+    }
+    const audio = new Audio(url);
+    previewAudio = audio;
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onpause = null;
+      try {
+        URL.revokeObjectURL(url);
+      } catch (_error) {
+        // 忽略
+      }
+      if (previewAudio === audio) previewAudio = null;
+      resolve(ok);
+    };
+    audio.onended = () => finish(true);
+    audio.onerror = () => finish(false);
+    // 试听被切换/停止打断时 pause 不会触发 ended，这里收尾避免 Promise 悬空。
+    audio.onpause = () => {
+      if (!audio.ended) finish(false);
+    };
+    const played = audio.play();
+    if (played && typeof played.catch === "function") played.catch(() => finish(false));
+  });
+}
+
+/** 配置页试听：优先服务端神经音色（与面试页一致），未配置或失败才回退浏览器播报。 */
+async function previewVoice() {
+  stopVoicePreview();
+  const seq = previewSeq;
   loadVoices().catch(() => {});
-  if (voicePreviewHandle) voicePreviewHandle.cancel();
-  voicePreviewHandle = speakWithBrowser(
-    "你好，我是本次面试的面试官。接下来我们会围绕你的岗位经历聊几个问题，不用紧张，按你的真实想法回答就好。",
-    { profileKey: voice.value, rate: Number(rate.value) || 1 }
-  );
+  const sample =
+    language.value === "zh"
+      ? "你好，我是本次面试的面试官。接下来我们会围绕你的岗位经历聊几个问题，不用紧张，按你的真实想法回答就好。"
+      : "Hi, I'm your interviewer today. We'll talk through your experience in English. Take your time and answer honestly.";
+
+  const status = await loadTtsStatus().catch(() => null);
+  if (seq !== previewSeq) return;
+  if (status && status.configured) {
+    const chunks = splitSpeechText(cleanSpeechText(sample), Math.max(60, status.maxChars || 300));
+    const voiceId = (status.profiles && status.profiles[voice.value]) || voice.value;
+    let played = false;
+    for (const chunk of chunks) {
+      if (seq !== previewSeq) return;
+      const controller = new AbortController();
+      previewAbort = controller;
+      let blob = null;
+      try {
+        blob = await synthesizeSpeech(chunk, {
+          voice: voiceId,
+          rate: Number(rate.value) || 1,
+          signal: controller.signal,
+        });
+      } catch (_error) {
+        break;
+      }
+      previewAbort = null;
+      if (seq !== previewSeq) return;
+      played = await playPreviewBlob(blob, seq);
+      if (!played) break;
+    }
+    previewAbort = null;
+    if (played || seq !== previewSeq) return;
+    // 服务端合成失败：回退浏览器播报，保证试听可用。
+  }
+  if (seq !== previewSeq) return;
+  voicePreviewHandle = speakWithBrowser(sample, {
+    profileKey: voice.value,
+    rate: Number(rate.value) || 1,
+  });
 }
 const prepSeconds = ref("30");
 const answerSeconds = ref("180");
@@ -361,6 +520,7 @@ const dynamicFollowup = ref(true);
 const videoRecording = ref(false);
 const strictTiming = ref(true);
 const speechInput = ref(true);
+const dualAssessment = ref(false);
 const noticeConfirm = ref(false);
 const noticeItems = ref(DEFAULT_NOTICE_ITEMS);
 
@@ -377,10 +537,12 @@ function collectSettings() {
     video_recording: videoRecording.value,
     strict_timing: strictTiming.value,
     speech_input: speechInput.value,
+    dual_assessment: dualAssessment.value,
     prep_seconds: Number(prepSeconds.value),
     answer_seconds: Number(answerSeconds.value),
     followup_seconds: Number(followupSeconds.value),
     company_pack: companyPack.value,
+    language: language.value,
   };
 }
 function buildPayload(confirmNotice) {
@@ -394,6 +556,7 @@ function buildPayload(confirmNotice) {
     question_count: isPractice.value ? Number(practiceCount.value) : preset.count,
     duration_minutes: isPractice.value ? Number(practiceDuration.value) : preset.duration,
     settings: collectSettings(),
+    language: language.value,
     confirm_notice: confirmNotice,
   };
   if (focusKnowledge.value) {
@@ -538,6 +701,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (quotaTimer) clearTimeout(quotaTimer);
   if (previewTimer) clearTimeout(previewTimer);
+  stopVoicePreview();
 });
 </script>
 
@@ -737,6 +901,17 @@ onBeforeUnmount(() => {
             <p class="field-hint">{{ currentModePreset.hint }}</p>
           </div>
           <div class="field">
+            <label class="label" for="interview-language">面试语言</label>
+            <select id="interview-language" v-model="language" @change="onLanguageChange">
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+              <option value="bilingual">中英双语</option>
+            </select>
+            <p class="field-hint">
+              {{ language === "zh" ? "中文出题与追问。" : language === "en" ? "英文出题、英文追问与英文报告反馈。" : "英文出题，题目提示保留中文参考。" }}
+            </p>
+          </div>
+          <div class="field">
             <label class="label" for="interview-difficulty">难度</label>
             <select id="interview-difficulty" v-model="difficulty" @change="schedulePreview">
               <option value="adaptive">自适应（由浅入深）</option>
@@ -762,7 +937,7 @@ onBeforeUnmount(() => {
           <div class="field">
             <label class="label" for="interview-persona">面试官人设</label>
             <select id="interview-persona" v-model="persona" @change="onPersonaChange">
-              <option v-for="item in PERSONA_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
+              <option v-for="item in PERSONA_OPTIONS_FILTERED" :key="item.value" :value="item.value">{{ item.label }}</option>
             </select>
             <p class="field-hint">{{ personaOf(persona).description }}</p>
           </div>
@@ -770,11 +945,7 @@ onBeforeUnmount(() => {
             <label class="label" for="interview-voice">面试官音色</label>
             <div class="voice-preview-row">
               <select id="interview-voice" v-model="voice" @change="schedulePreview">
-                <option value="female_warm">女声 · 温和</option>
-                <option value="female_bright">女声 · 明亮</option>
-                <option value="male_calm">男声 · 沉稳</option>
-                <option value="male_energetic">男声 · 有力</option>
-                <option value="female_en">女声 · 英文</option>
+                <option v-for="item in VOICE_OPTIONS_FILTERED" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
               <button type="button" class="btn btn-ghost btn-small" @click="previewVoice">试听</button>
             </div>
@@ -818,8 +989,9 @@ onBeforeUnmount(() => {
           <label class="check-row"><input type="checkbox" v-model="videoRecording" @change="schedulePreview"> <span>开启视频录制</span></label>
           <label class="check-row"><input type="checkbox" v-model="strictTiming" @change="schedulePreview"> <span>严格计时（超时自动提交）</span></label>
           <label class="check-row"><input type="checkbox" v-model="speechInput" @change="schedulePreview"> <span>语音问答（麦克风作答）</span></label>
+          <label class="check-row"><input type="checkbox" v-model="dualAssessment" @change="schedulePreview"> <span>技术双考核（口述思路 + 代码文本）</span></label>
         </div>
-        <p class="field-hint">开启视频录制后，作答录像会上传到本服务器保存并在本机留存副本，保留 <span>{{ ui.videoRetentionLabel }}</span>后自动清理；关闭严格计时后，超时只提醒、不自动提交。开启语音问答后，作答时可点麦克风说话，识别结果自动填入回答框，需要允许浏览器使用麦克风。</p>
+        <p class="field-hint">开启技术双考核后，技术题与场景设计题会额外要求提交代码文本；评分按思路 60% + 代码 40% 计算，代码只做结构与边界评估，不联网运行。开启视频录制后，作答录像会上传到本服务器保存并在本机留存副本，保留 <span>{{ ui.videoRetentionLabel }}</span>后自动清理；关闭严格计时后，超时只提醒、不自动提交。开启语音问答后，作答时可点麦克风说话，识别结果自动填入回答框，需要允许浏览器使用麦克风。</p>
       </div>
 
       <div class="section">
@@ -841,6 +1013,7 @@ onBeforeUnmount(() => {
           <template v-else-if="blueprint">
             <div class="bp-summary">
               <span class="badge badge-neutral">{{ bp.mode_label || "" }}</span>
+              <span v-if="bp.language && bp.language !== 'zh'" class="badge badge-ongoing">{{ bp.language_label || bp.language }}</span>
               <span class="badge badge-neutral">{{ DIFFICULTY_LABELS[bp.difficulty] || "" }}</span>
               <span class="badge badge-neutral">{{ bp.question_count || 0 }} 题</span>
               <span class="badge badge-neutral">约 {{ bp.duration_minutes }} 分钟</span>
@@ -859,6 +1032,7 @@ onBeforeUnmount(() => {
               <span>{{ bpSettings.subtitles ? "显示字幕" : "隐藏字幕" }}</span>
               <span>{{ bpSettings.video_recording ? "开启录制" : "不录制" }}</span>
               <span>{{ bpSettings.speech_input ? "语音问答" : "文字作答" }}</span>
+              <span v-if="bpSettings.dual_assessment">技术双考核</span>
             </div>
             <div class="bp-columns">
               <div>

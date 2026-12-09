@@ -1,10 +1,19 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { getWeeklyReport } from "@/api/index.js";
+import { localeState } from "@/i18n/index.js";
+import { DIMENSION_LABELS_EN } from "@/utils/labels.js";
 
 const data = ref(null);
 const loading = ref(true);
 const errorMessage = ref("");
+const english = computed(() => localeState.locale === "en");
+const WEEKLY_DIMENSION_EN = { ...DIMENSION_LABELS_EN, "应变能力": "Adaptability" };
+
+/** 周报维度名由后端按中文返回，英文模式下在这里映射。 */
+function dimensionLabel(label) {
+  return english.value ? WEEKLY_DIMENSION_EN[label] || label : label;
+}
 
 const current = computed(() => (data.value && data.value.current) || {});
 const hasData = computed(() => Number(current.value.interviews) > 0);
@@ -86,7 +95,7 @@ onMounted(load);
             </div>
             <div class="dimension-list">
               <div v-for="item in data.dimensions" :key="item.key" class="dimension-row">
-                <span class="dim-name">{{ item.label }}</span>
+                <span class="dim-name">{{ dimensionLabel(item.label) }}</span>
                 <div class="dim-track">
                   <span class="dim-fill" :style="{ width: `${Math.min(100, Math.max(0, item.current || 0))}%` }"></span>
                 </div>

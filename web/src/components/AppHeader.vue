@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth.js";
 import { useUiStore } from "@/stores/ui.js";
+import { localeState, toggleLocale } from "@/i18n/index.js";
 import ProductLogo from "@/components/ProductLogo.vue";
 
 defineProps({ compact: { type: Boolean, default: false } });
@@ -249,6 +250,14 @@ function acceptMode(event) {
         </details>
 
         <div class="header-user">
+          <button
+            class="theme-toggle lang-toggle"
+            type="button"
+            data-no-i18n
+            :aria-label="localeState.locale === 'en' ? 'Switch to Chinese' : 'Switch to English'"
+            :title="localeState.locale === 'en' ? 'Switch to Chinese' : 'Switch to English'"
+            @click="toggleLocale"
+          >{{ localeState.locale === "en" ? "中文" : "EN" }}</button>
           <button
             class="theme-toggle"
             type="button"

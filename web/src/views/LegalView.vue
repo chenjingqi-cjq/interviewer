@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { getLegalMeta } from "@/api/index.js";
+import { localeState } from "@/i18n/index.js";
+import { LEGAL_DOCS_EN } from "@/fixtures/legalDocsEn.js";
 
 const FALLBACK_VERSION = "v1.3";
 const FALLBACK_UPDATED_AT = "2026-11-22";
@@ -222,9 +224,20 @@ const DOCS = [
 const route = useRoute();
 const version = ref(FALLBACK_VERSION);
 const updatedAt = ref(FALLBACK_UPDATED_AT);
+const english = computed(() => localeState.locale === "en");
+
+/** 英文界面使用英文文档；中文为正式文本。 */
+const docs = computed(() =>
+  DOCS.map((doc) => {
+    const en = LEGAL_DOCS_EN[doc.key];
+    return english.value && en
+      ? { ...doc, title: en.title || doc.title, summary: en.summary || doc.summary, body: en.body || doc.body }
+      : doc;
+  }),
+);
 
 const activeDoc = computed(
-  () => DOCS.find((doc) => doc.key === route.params.kind) || DOCS[0],
+  () => docs.value.find((doc) => doc.key === route.params.kind) || docs.value[0],
 );
 
 onMounted(async () => {
@@ -261,7 +274,7 @@ watch(
     <div class="legal-layout">
       <nav class="legal-nav" aria-label="法律文件目录">
         <router-link
-          v-for="doc in DOCS"
+          v-for="doc in docs"
           :key="doc.key"
           :to="`/legal/${doc.key}`"
           class="legal-nav-item"

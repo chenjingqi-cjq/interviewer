@@ -51,6 +51,8 @@ class CreateInterviewRequest(BaseModel):
     confirm_notice: bool = False
     client_token: str | None = None
     focus_knowledge: str | None = None
+    # 留空时沿用 settings.language；显式传入才覆盖，避免旧前端只传 settings 时被强制成中文。
+    language: str = ""
 
 
 class FeedbackRequest(BaseModel):
@@ -62,6 +64,7 @@ class FeedbackRequest(BaseModel):
 
 class AnswerRequest(BaseModel):
     answer: str = ""
+    code: str = ""
     follow_up_answer: str | None = None
     follow_up2_answer: str | None = None
     timeout: bool = False
@@ -108,13 +111,21 @@ DEFAULT_SETTINGS = {
     "video_recording": False,
     "strict_timing": True,
     "speech_input": True,
+    "dual_assessment": False,
     "prep_seconds": PREP_SECONDS,
     "answer_seconds": ANSWER_SECONDS,
     "followup_seconds": FOLLOWUP_SECONDS,
     "company_pack": "",
+    "language": "zh",
 }
+LANGUAGES = {"zh": "中文", "en": "English", "bilingual": "中英双语"}
 
 CATEGORY_LABELS = coach.CATEGORY_LABELS
+
+
+def _language_of(row) -> str:
+    """面试语言：存储在 settings_json 中，老数据缺失时回退中文。"""
+    return str(_settings_of(row).get("language") or "zh")
 
 NOTICE_ITEMS = [
     {"key": "device", "text": "建议使用 Chrome / Edge，并允许麦克风与摄像头权限；未开启视频录制时，摄像头仅本地预览。"},
@@ -152,6 +163,15 @@ TRAINING_TASK_TEMPLATES = [
     "第 {day} 天：阅读「{kp}」相关资料，输出一份对比笔记",
     "第 {day} 天：把「{kp}」知识点讲给他人听，检验表达是否清晰",
     "第 {day} 天：复盘本周「{kp}」学习成果，制定下周巩固计划",
+]
+EN_TRAINING_TASK_TEMPLATES = [
+    "Day {day}: Review the core concepts of “{kp}” and write three key points in your own words",
+    "Day {day}: Complete one focused practice question on “{kp}” and note common mistakes",
+    "Day {day}: List common interview follow-ups on “{kp}” and how you would answer them",
+    "Day {day}: Record a mock answer to a “{kp}” question and review it",
+    "Day {day}: Read reference material on “{kp}” and write a comparison note",
+    "Day {day}: Explain “{kp}” to someone else and check whether it sounds clear",
+    "Day {day}: Review this week's progress on “{kp}” and plan next week's reinforcement",
 ]
 
 
@@ -231,7 +251,7 @@ def _normalize_settings(raw: dict | None) -> dict:
     except (TypeError, ValueError):
         rate = settings["rate"]
     settings["rate"] = rate if rate in RATE_OPTIONS else 1.0
-    for key in ("subtitles", "dynamic_followup", "video_recording", "strict_timing", "speech_input"):
+    for key in ("subtitles", "dynamic_followup", "video_recording", "strict_timing", "speech_input", "dual_assessment"):
         if key in source:
             settings[key] = bool(source[key])
     for key, options in (
@@ -246,6 +266,14 @@ def _normalize_settings(raw: dict | None) -> dict:
         settings[key] = value if value in options else DEFAULT_SETTINGS[key]
     pack_id = str(source.get("company_pack") or "").strip()[:64]
     settings["company_pack"] = pack_id if company_packs.get_pack(pack_id) else ""
+    language = str(source.get("language") or "").strip().lower()
+    settings["language"] = language if language in LANGUAGES else DEFAULT_SETTINGS["language"]
+    # 英文 / 双语面试默认使用外企人设与英文音色；用户显式选择时以用户为准。
+    if settings["language"] != "zh":
+        if not str(source.get("persona") or ""):
+            settings["persona"] = "global"
+        if not str(source.get("voice") or ""):
+            settings["voice"] = "female_en"
     return settings
 
 
@@ -294,7 +322,11 @@ def _resolve_config(payload: CreateInterviewRequest) -> tuple[dict | None, objec
             "INVALID_ARGUMENT", "difficulty 仅支持 basic / mid / hard / adaptive", 422
         )
 
-    settings = _normalize_settings(payload.settings)
+    settings_source = dict(payload.settings or {})
+    payload_language = (payload.language or "").strip().lower()
+    if payload_language in LANGUAGES:
+        settings_source["language"] = payload_language
+    settings = _normalize_settings(settings_source)
     return (
         {
             "mode": mode,
@@ -325,6 +357,7 @@ def _plan_questions(
         domain = resume_domain
     focus_knowledge = (payload.focus_knowledge or "").strip()[:80]
     pack = company_packs.get_pack((config.get("settings") or {}).get("company_pack"))
+    language = (config.get("settings") or {}).get("language") or "zh"
     if rewrite:
         questions, engine = interviewer.generate_questions(
             parsed,
@@ -337,6 +370,7 @@ def _plan_questions(
             user_id=user_id,
             company_pack=pack,
             job_title=payload.job_title,
+            language=language,
         )
     else:
         questions, engine = interviewer.preview_questions(
@@ -350,6 +384,7 @@ def _plan_questions(
             user_id=user_id,
             company_pack=pack,
             job_title=payload.job_title,
+            language=language,
         )
     return questions, engine, domain
 
@@ -367,6 +402,7 @@ def _coverage_matrix(
     plan_categories: list[str],
     questions: list[dict],
     followup_enabled: bool = True,
+    language: str = "zh",
 ) -> list[dict]:
     """按类别计划与六维实际分布生成考察矩阵。"""
     targets: dict[str, int] = {}
@@ -387,6 +423,8 @@ def _coverage_matrix(
         targets["adaptability"] = max(targets.get("adaptability", 0), 1)
     actual["adaptability"] = followups
 
+    labels = interviewer.report_dimension_names(language)
+    is_en = interviewer._language_is_en(language)
     rows = []
     for key, label in DIMENSIONS:
         target = targets.get(key, 0)
@@ -395,11 +433,13 @@ def _coverage_matrix(
         rows.append(
             {
                 "key": key,
-                "label": label,
+                "label": labels.get(key, label),
                 "target": target,
                 "actual": count,
                 "covered": bool(planned),
-                "source": "追问" if key == "adaptability" else "题目",
+                "source": ("Follow-up" if is_en else "追问")
+                if key == "adaptability"
+                else ("Questions" if is_en else "题目"),
             }
         )
     return rows
@@ -424,6 +464,7 @@ def _ensure_coverage(
     user_id: int,
     parsed: dict,
     followup_enabled: bool,
+    language: str = "zh",
 ) -> tuple[list[dict], list[str], bool]:
     """覆盖校验：缺维度时用同方向题库替换超额题，记录补题结果。"""
     targets: dict[str, int] = {}
@@ -458,31 +499,36 @@ def _ensure_coverage(
             actual[dimension] = actual.get(dimension, 0) + 1
             filled.append(dimension)
 
-    rows = _coverage_matrix(plan_categories, questions, followup_enabled)
+    rows = _coverage_matrix(plan_categories, questions, followup_enabled, language)
     ok = all(row["covered"] for row in rows if row["key"] != "adaptability")
     return rows, filled, ok
 
 
-def _format_distribution(questions: list[dict]) -> list[dict]:
+def _format_distribution(questions: list[dict], language: str = "zh") -> list[dict]:
     categories: dict[str, int] = {}
     for question in questions:
         key = question.get("category") or "technical"
         categories[key] = categories.get(key, 0) + 1
     return [
-        {"key": key, "label": CATEGORY_LABELS.get(key, key), "count": count}
+        {
+            "key": key,
+            "label": interviewer.category_label(key, language),
+            "count": count,
+        }
         for key, count in sorted(categories.items(), key=lambda item: -item[1])
     ]
 
 
-def _format_dimension_distribution(questions: list[dict]) -> list[dict]:
+def _format_dimension_distribution(questions: list[dict], language: str = "zh") -> list[dict]:
     counts: dict[str, int] = {}
     for question in questions:
         key = interviewer.question_dimension(question)
         counts[key] = counts.get(key, 0) + 1
+    labels = interviewer.report_dimension_names(language)
     return [
         {
             "key": key,
-            "label": name,
+            "label": labels.get(key, name),
             "count": counts.get(key, 0),
         }
         for key, name in DIMENSIONS
@@ -528,7 +574,7 @@ def _retake_history(row, include_answer: bool = False) -> list[dict]:
 
 
 def _report_question_items(
-    question_rows, recording_durations: dict[int, int] | None = None
+    question_rows, recording_durations: dict[int, int] | None = None, language: str = "zh"
 ) -> list[dict]:
     """报告逐题反馈（脱敏版）：不含作答原文与追问内容，改进建议附证据片段。"""
     recording_durations = recording_durations or {}
@@ -548,14 +594,14 @@ def _report_question_items(
                 "idx": row["idx"],
                 "text": row["text"],
                 "category": row["category"],
-                "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+                "category_label": interviewer.category_label(row["category"], language),
                 "dimension": row["dimension"],
-                "dimension_label": QUESTION_DIMENSION_LABELS.get(
-                    row["dimension"], "综合能力"
-                ),
+                "dimension_label": interviewer.dimension_label(row["dimension"], language),
                 "difficulty": row["difficulty"],
                 "score": row["answer_score"],
                 "skipped": bool(row["skipped"]),
+                "code_score": (feedback.get("code") or {}).get("score"),
+                "oral_score": feedback.get("oral_score"),
                 "recording_duration_ms": duration_ms or None,
                 "strengths": [
                     str(text) for text in (feedback.get("strengths") or []) if str(text).strip()
@@ -570,7 +616,7 @@ def _report_question_items(
     return items
 
 
-def _question_dict(row) -> dict:
+def _question_dict(row, language: str = "zh") -> dict:
     keys = row.keys()
     follow_up = None
     if row["follow_up_text"]:
@@ -600,14 +646,15 @@ def _question_dict(row) -> dict:
         "idx": row["idx"],
         "text": row["text"],
         "category": row["category"],
-        "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+        "category_label": interviewer.category_label(row["category"], language),
         "dimension": row["dimension"],
-        "dimension_label": QUESTION_DIMENSION_LABELS.get(row["dimension"], "综合能力"),
+        "dimension_label": interviewer.dimension_label(row["dimension"], language),
         "difficulty": row["difficulty"],
         "hint": row["hint"],
         "skill_tags": loads(row["skill_tags"], []) or [],
         "domain": (row["domain"] if "domain" in row.keys() else None) or "it",
         "answer_text": row["answer_text"],
+        "code_text": (row["code_text"] if "code_text" in keys else None) or "",
         "answer_score": row["answer_score"],
         "skipped": bool(row["skipped"]) if "skipped" in keys else False,
         "retake_count": (row["retake_count"] if "retake_count" in keys else 0) or 0,
@@ -621,15 +668,15 @@ def _question_dict(row) -> dict:
     }
 
 
-def _public_question(row) -> dict:
+def _public_question(row, language: str = "zh") -> dict:
     keys = row.keys()
     return {
         "idx": row["idx"],
         "text": row["text"],
         "category": row["category"],
-        "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+        "category_label": interviewer.category_label(row["category"], language),
         "dimension": row["dimension"],
-        "dimension_label": QUESTION_DIMENSION_LABELS.get(row["dimension"], "综合能力"),
+        "dimension_label": interviewer.dimension_label(row["dimension"], language),
         "difficulty": row["difficulty"],
         "hint": row["hint"],
         "domain": (row["domain"] if "domain" in keys else None) or "it",
@@ -661,6 +708,8 @@ def _interview_dict(row) -> dict:
         "created_at": row["created_at"],
         "finished_at": row["finished_at"],
         "settings": _settings_of(row),
+        "language": _language_of(row),
+        "language_label": LANGUAGES.get(_language_of(row), "中文"),
         "domain": (row["domain"] if "domain" in keys else None) or "it",
     }
 
@@ -774,8 +823,9 @@ def _sweep_expired(conn, user_id: int | None = None) -> None:
 
 def _generate_report(conn, interview, question_rows) -> None:
     """按已答题生成首版报告：finish 与过期收尾共用。"""
-    questions = [_question_dict(item) for item in question_rows]
-    report = interviewer.build_report(dict(interview), questions)
+    language = _language_of(interview)
+    questions = [_question_dict(item, language) for item in question_rows]
+    report = interviewer.build_report(dict(interview), questions, language=language)
     extra = _report_extra(conn, interview, questions, report["dimension_scores"])
     report["extra"].update(extra)
     _ensure_training_plans(
@@ -783,6 +833,7 @@ def _generate_report(conn, interview, question_rows) -> None:
         interview["id"],
         report["extra"],
         interview["user_id"] if "user_id" in interview.keys() else None,
+        language,
     )
     wrong_book.upsert_from_questions(
         conn,
@@ -893,6 +944,7 @@ def _report_dict(
         "extra": loads(row["extra_json"], {}) if "extra_json" in row.keys() else {},
         "difficulty_changes": _difficulty_changes(interview),
         "env_events": _env_event_counts(interview),
+        "language": _language_of(interview) if interview is not None else "zh",
         "training_plan": [],
     }
     if conn is not None and interview is not None:
@@ -902,7 +954,8 @@ def _report_dict(
 
 def _decorate_report(conn, row, interview, question_rows) -> dict:
     """补齐六维、岗位匹配、知识点、参考答案、反馈与重新生成资格。"""
-    questions = [_question_dict(item) for item in question_rows]
+    language = _language_of(interview)
+    questions = [_question_dict(item, language) for item in question_rows]
     payload = _report_dict(
         row,
         _answered_count(question_rows),
@@ -910,13 +963,17 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
         interview=interview,
         conn=conn,
     )
-    payload["engine_model"] = agent_trace.engine_meta(payload.get("engine"))[1]
+    engine_model = agent_trace.engine_meta(payload.get("engine"))[1]
+    if interviewer._language_is_en(language) and engine_model == "规则引擎":
+        engine_model = "Rules engine"
+    payload["engine_model"] = engine_model
     blueprint = loads(interview["blueprint_json"], {}) or {}
     plan_categories = blueprint.get("plan_categories") or question_bank.plan_for(len(questions))
     payload["coverage"] = _coverage_matrix(
         plan_categories,
         questions,
         bool(_settings_of(interview).get("dynamic_followup", True)),
+        language,
     )
     payload["coverage_ok"] = all(
         row["covered"] for row in payload["coverage"] if row["key"] != "adaptability"
@@ -933,7 +990,7 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
 
     # 历史报告只有五维或缺少扩展信息时，按现有题目即时补算，保证雷达图六维完整。
     if missing_dims or not extra.get("job_match"):
-        recomputed = interviewer.build_report(dict(interview), questions)
+        recomputed = interviewer.build_report(dict(interview), questions, language=language)
         if missing_dims:
             payload["dimension_scores"] = recomputed["dimension_scores"]
             payload["strengths"] = recomputed["strengths"]
@@ -946,19 +1003,26 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
                 interview["jd_text"] or "",
                 questions,
                 payload["dimension_scores"],
+                language,
             )
         )
-        base_extra["error_patterns"] = _error_patterns(questions)
+        base_extra["error_patterns"] = _error_patterns(questions, language)
         payload["extra"] = base_extra
 
     extra = payload["extra"] or {}
-    payload["dimension_labels"] = extra.get("dimension_labels") or {
-        key: name for key, name in DIMENSIONS
-    }
-    payload["dimension_names"] = [name for _key, name in DIMENSIONS]
+    payload["dimension_labels"] = extra.get("dimension_labels") or (
+        interviewer.report_dimension_names(language)
+    )
+    payload["dimension_names"] = [
+        payload["dimension_labels"].get(key, name) for key, name in DIMENSIONS
+    ]
     payload["job_match"] = extra.get("job_match") or {}
     payload["knowledge_points"] = extra.get("knowledge_points") or []
     payload["error_patterns"] = extra.get("error_patterns") or []
+    payload["dual_assessment"] = extra.get("dual_assessment") or {
+        "enabled": False,
+        "items": [],
+    }
     payload["delivery"] = _delivery_summary(questions)
     recording_rows = conn.execute(
         "SELECT question_index, duration FROM recordings WHERE interview_id = ?",
@@ -968,12 +1032,17 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
         int(item["question_index"]): int(item["duration"] or 0)
         for item in recording_rows
     }
-    payload["questions"] = _report_question_items(question_rows, recording_durations)
+    payload["questions"] = _report_question_items(question_rows, recording_durations, language)
     payload["references"] = {
-        str(question["idx"]): coach.build_reference(question, domain)
+        str(question["idx"]): coach.build_reference(question, domain, language)
         for question in questions
     }
-    payload["agent_trace"] = agent_trace.list_for_interview(conn, interview["id"])
+    # 决策轨迹的角色与摘要由规则引擎生成中文，英文报告不混排，直接不展示。
+    payload["agent_trace"] = (
+        []
+        if interviewer._language_is_en(language)
+        else agent_trace.list_for_interview(conn, interview["id"])
+    )
 
     # 报告模块开关：缺失字段默认全开，关闭后不输出对应模块。
     modules = {
@@ -1031,7 +1100,7 @@ def _decorate_report(conn, row, interview, question_rows) -> dict:
     return payload
 
 
-def _error_patterns(questions: list[dict]) -> list[dict]:
+def _error_patterns(questions: list[dict], language: str = "zh") -> list[dict]:
     """按追问缺口聚合错误模式，并附一条对应作答原话。"""
     buckets: dict[str, dict] = {}
     for question in questions:
@@ -1040,7 +1109,7 @@ def _error_patterns(questions: list[dict]) -> list[dict]:
             gap = (item.get("gap") or "").strip()
             if not gap:
                 continue
-            label = interviewer.GAP_LABELS.get(gap, gap)
+            label = interviewer.gap_detail(gap, language).get("gap_label") or gap
             entry = buckets.setdefault(
                 label, {"name": label, "gap": gap, "count": 0, "quote": ""}
             )
@@ -1104,15 +1173,60 @@ def _delivery_summary(questions: list[dict]) -> dict | None:
     }
 
 
+def _dual_assessment(questions: list[dict]) -> dict:
+    """技术双考核汇总：思路分、代码分与边界覆盖，供报告页展示。"""
+    items = []
+    oral_scores = []
+    code_scores = []
+    boundary_hits = 0
+    for question in questions:
+        feedback = question.get("feedback") or {}
+        code_feedback = feedback.get("code") or {}
+        if not code_feedback:
+            continue
+        oral = feedback.get("oral_score")
+        code = code_feedback.get("score")
+        metrics = code_feedback.get("metrics") or {}
+        if isinstance(oral, (int, float)):
+            oral_scores.append(float(oral))
+        if isinstance(code, (int, float)):
+            code_scores.append(float(code))
+        if metrics.get("has_boundary"):
+            boundary_hits += 1
+        items.append(
+            {
+                "idx": question.get("idx"),
+                "oral_score": oral,
+                "code_score": code,
+                "has_code": bool(code_feedback.get("has_code")),
+                "has_boundary": bool(metrics.get("has_boundary")),
+            }
+        )
+    if not items:
+        return {"enabled": False, "items": []}
+    return {
+        "enabled": True,
+        "oral_avg": int(sum(oral_scores) / len(oral_scores) + 0.5) if oral_scores else None,
+        "code_avg": int(sum(code_scores) / len(code_scores) + 0.5) if code_scores else None,
+        "boundary_hits": boundary_hits,
+        "items": items,
+    }
+
+
 def _report_extra(conn, interview, questions, dimension_scores) -> dict:
     resume_row = conn.execute(
         "SELECT * FROM resumes WHERE id = ?", (interview["resume_id"],)
     ).fetchone()
     parsed = (loads(resume_row["parsed_json"], {}) if resume_row else {}) or {}
     extra = coach.build_extra(
-        parsed, interview["jd_text"] or "", questions, dimension_scores
+        parsed,
+        interview["jd_text"] or "",
+        questions,
+        dimension_scores,
+        _language_of(interview),
     )
-    extra["error_patterns"] = _error_patterns(questions)
+    extra["error_patterns"] = _error_patterns(questions, _language_of(interview))
+    extra["dual_assessment"] = _dual_assessment(questions)
     return extra
 
 
@@ -1134,7 +1248,7 @@ def _duplicate_interview_response(conn, row) -> dict:
     data["difficulty_label"] = DIFFICULTIES.get(data["difficulty"], "自适应")
     data["blueprint"] = loads(row["blueprint_json"], {}) or {}
     data["domain_label"] = domain_label(data["domain"])
-    data["current_question"] = _public_question(current) if current else None
+    data["current_question"] = _public_question(current, _language_of(row)) if current else None
     data["duplicated"] = True
     return data
 
@@ -1142,6 +1256,12 @@ def _duplicate_interview_response(conn, row) -> dict:
 @router.post("")
 def create_interview(
     payload: CreateInterviewRequest, user: dict = Depends(current_user)
+):
+    return _create_interview(payload, user, skip_limits=False)
+
+
+def _create_interview(
+    payload: CreateInterviewRequest, user: dict, skip_limits: bool = False
 ):
     guarded = _sanitize_fields(
         payload.job_title, payload.jd_text, payload.focus_knowledge or ""
@@ -1157,7 +1277,7 @@ def create_interview(
         return error
 
     with db_session() as conn:
-        if user.get("is_guest"):
+        if not skip_limits and user.get("is_guest"):
             guest_limit = as_int(get_setting(conn, "guest_interview_limit"), 2)
             existing_count = conn.execute(
                 "SELECT COUNT(*) FROM interviews WHERE user_id = ?", (user["id"],)
@@ -1171,7 +1291,7 @@ def create_interview(
 
         # 每日面试上限：由运营后台「系统参数」配置，0 表示不限制。
         daily_limit = as_int(get_setting(conn, "max_interviews_per_day"), 10)
-        if daily_limit > 0:
+        if not skip_limits and daily_limit > 0:
             cutoff_24h = (
                 datetime.now() - timedelta(hours=24)
             ).isoformat(timespec="seconds")
@@ -1197,7 +1317,7 @@ def create_interview(
                 return _duplicate_interview_response(conn, existing)
 
         # 同岗位 24 小时创建限次：专项练习不计数也不受限。
-        if config["mode"] != "practice":
+        if not skip_limits and config["mode"] != "practice":
             cutoff = (
                 datetime.now() - timedelta(hours=RATE_LIMIT_WINDOW_HOURS)
             ).isoformat(timespec="seconds")
@@ -1244,8 +1364,13 @@ def create_interview(
             user["id"],
             parsed_resume,
             bool(settings.get("dynamic_followup", True)),
+            settings.get("language") or "zh",
         )
         focus_knowledge, focus_matched = _focus_summary(payload, questions)
+        # 覆盖校验可能替换成中文题，这里补翻成英文，保证整场语言一致。
+        questions = interviewer.localize_missing(
+            questions, settings.get("language") or "zh", domain
+        )
 
         created_at = _now()
         blueprint = {
@@ -1259,10 +1384,17 @@ def create_interview(
             "answer_seconds": settings["answer_seconds"],
             "followup_seconds": settings["followup_seconds"],
             "settings": settings,
-            "categories": _format_distribution(questions),
-            "dimensions": _format_dimension_distribution(questions),
+            "language": settings.get("language") or "zh",
+            "language_label": LANGUAGES.get(settings.get("language") or "zh", "中文"),
+            "categories": _format_distribution(questions, settings.get("language") or "zh"),
+            "dimensions": _format_dimension_distribution(
+                questions, settings.get("language") or "zh"
+            ),
             "scoring_dimensions": [
-                {"key": key, "label": name} for key, name in DIMENSIONS
+                {"key": key, "label": label}
+                for key, label in interviewer.report_dimension_names(
+                    settings.get("language") or "zh"
+                ).items()
             ],
             "notice_confirmed": bool(payload.confirm_notice),
             "focus_knowledge": focus_knowledge,
@@ -1442,6 +1574,7 @@ def create_interview(
             daemon=True,
         ).start()
 
+    language = settings.get("language") or "zh"
     return {
         "interview_id": interview_id,
         "resume_id": payload.resume_id,
@@ -1456,6 +1589,8 @@ def create_interview(
         "answer_seconds": settings["answer_seconds"],
         "followup_seconds": settings["followup_seconds"],
         "settings": settings,
+        "language": language,
+        "language_label": LANGUAGES.get(language, "中文"),
         "blueprint": blueprint,
         "question_total": len(questions),
         "current_index": 1,
@@ -1466,13 +1601,9 @@ def create_interview(
             "idx": 1,
             "text": questions[0]["text"],
             "category": questions[0]["category"],
-            "category_label": CATEGORY_LABELS.get(
-                questions[0]["category"], questions[0]["category"]
-            ),
+            "category_label": interviewer.category_label(questions[0]["category"], language),
             "dimension": questions[0]["dimension"],
-            "dimension_label": QUESTION_DIMENSION_LABELS.get(
-                questions[0]["dimension"], "综合能力"
-            ),
+            "dimension_label": interviewer.dimension_label(questions[0]["dimension"], language),
             "difficulty": questions[0]["difficulty"],
             "hint": questions[0]["hint"],
             "domain": domain,
@@ -1506,6 +1637,7 @@ def preview_interview(
     focus_knowledge, focus_matched = _focus_summary(payload, questions)
 
     settings = config["settings"]
+    language = settings.get("language") or "zh"
     return {
         "blueprint": {
             "mode": config["mode"],
@@ -1517,12 +1649,15 @@ def preview_interview(
             "prep_seconds": settings["prep_seconds"],
             "answer_seconds": settings["answer_seconds"],
             "followup_seconds": settings["followup_seconds"],
-            "categories": _format_distribution(questions),
-            "dimensions": _format_dimension_distribution(questions),
+            "categories": _format_distribution(questions, language),
+            "dimensions": _format_dimension_distribution(questions, language),
             "scoring_dimensions": [
-                {"key": key, "label": name} for key, name in DIMENSIONS
+                {"key": key, "label": label}
+                for key, label in interviewer.report_dimension_names(language).items()
             ],
             "settings": settings,
+            "language": language,
+            "language_label": LANGUAGES.get(language, "中文"),
             "focus_knowledge": focus_knowledge,
             "focus_matched": focus_matched,
         },
@@ -1530,12 +1665,8 @@ def preview_interview(
             {
                 "idx": index,
                 "category": question["category"],
-                "category_label": CATEGORY_LABELS.get(
-                    question["category"], question["category"]
-                ),
-                "dimension_label": QUESTION_DIMENSION_LABELS.get(
-                    question["dimension"], "综合能力"
-                ),
+                "category_label": interviewer.category_label(question["category"], language),
+                "dimension_label": interviewer.dimension_label(question["dimension"], language),
                 "difficulty": question["difficulty"],
                 "text": question["text"],
             }
@@ -2088,9 +2219,10 @@ def get_interview(interview_id: int, user: dict = Depends(current_user)):
                 ).fetchone()
 
     data = _interview_dict(row)
+    language = data.get("language") or "zh"
     data["answered_count"] = _answered_count(question_rows)
-    data["questions"] = [_question_dict(item) for item in question_rows]
-    data["current_question"] = _public_question(current) if current else None
+    data["questions"] = [_question_dict(item, language) for item in question_rows]
+    data["current_question"] = _public_question(current, language) if current else None
     data["timing"] = _timing(row, current)
     data["blueprint"] = loads(row["blueprint_json"], {}) or {}
     return data
@@ -2190,7 +2322,7 @@ def skip_question(interview_id: int, user: dict = Depends(current_user)):
             "answered_count": _answered_count(question_rows),
             "question_total": interview["question_total"],
             "all_done": all(item["answer_score"] is not None for item in question_rows),
-            "question": _public_question(next_question) if next_question else None,
+            "question": _public_question(next_question, _language_of(interview)) if next_question else None,
             "skipped_count": sum(1 for item in question_rows if item["skipped"] == 1),
         }
 
@@ -2252,7 +2384,8 @@ def retake_question(interview_id: int, user: dict = Depends(current_user)):
         )
         history = history[-5:]
         conn.execute(
-            "UPDATE questions SET answer_text = NULL, answer_score = NULL, "
+            "UPDATE questions SET answer_text = NULL, code_text = NULL, "
+            "answer_score = NULL, "
             "feedback_json = NULL, follow_up_text = NULL, follow_up_answer = NULL, "
             "follow_up_score = NULL, follow_up_gap = '', follow_up2_text = NULL, "
             "follow_up2_answer = NULL, follow_up2_score = NULL, follow_up2_gap = '', "
@@ -2275,7 +2408,7 @@ def retake_question(interview_id: int, user: dict = Depends(current_user)):
         interview_id=interview_id,
     )
     return {
-        "question": _public_question(updated),
+        "question": _public_question(updated, _language_of(interview)),
         "retake_count": retake_count + 1,
         "retake_limit": limit,
     }
@@ -2320,6 +2453,10 @@ def _maybe_replace_for_adaptive(
     )
     if replacement is None:
         return []
+    # 自适应补题同样要跟随面试语言，避免英文面试中途插入中文题。
+    replacement = interviewer.apply_language(
+        [replacement], _language_of(interview), domain
+    )[0]
 
     conn.execute(
         "UPDATE questions SET text = ?, category = ?, dimension = ?, difficulty = ?, "
@@ -2356,13 +2493,16 @@ def submit_answer(
     interview_id: int, payload: AnswerRequest, user: dict = Depends(current_user)
 ):
     guarded = _sanitize_fields(
-        payload.answer, payload.follow_up_answer or "", payload.follow_up2_answer or ""
+        payload.answer,
+        payload.code,
+        payload.follow_up_answer or "",
+        payload.follow_up2_answer or "",
     )
     if guarded is None:
         return error_response(
             "CONTENT_BLOCKED", "作答内容包含敏感词，请修改后重试", 422
         )
-    payload.answer, payload.follow_up_answer, payload.follow_up2_answer = guarded
+    payload.answer, payload.code, payload.follow_up_answer, payload.follow_up2_answer = guarded
 
     answer_first_props: dict | None = None
     with db_session() as conn:
@@ -2372,6 +2512,7 @@ def submit_answer(
         ).fetchone()
         if not interview:
             return error_response("NOT_FOUND", "面试会话不存在", 404)
+        language = _language_of(interview)
         if interview["status"] == "finished":
             return error_response("INTERVIEW_FINISHED", "面试已结束，无法继续作答", 409)
         if interview["status"] == "expired":
@@ -2410,18 +2551,26 @@ def submit_answer(
                 result = {
                     "score": 0,
                     "strengths": [],
-                    "improvements": ["作答超时，本轮追问按 0 分计入"],
+                    "improvements": [
+                        "Answer timed out; this follow-up is scored 0."
+                        if language != "zh"
+                        else "作答超时，本轮追问按 0 分计入"
+                    ],
                     "engine": "timeout",
                 }
             else:
                 if len(re.sub(r"\s+", "", follow_up2_answer)) < 20:
                     return error_response(
-                        "ANSWER_TOO_SHORT", "回答太简短，请补充更多细节（至少 20 字）", 422
+                        "ANSWER_TOO_SHORT",
+                        "Answer is too short. Please add more detail (at least 20 characters)."
+                        if language != "zh"
+                        else "回答太简短，请补充更多细节（至少 20 字）",
+                        422,
                     )
                 follow_up2_question = dict(pending2)
                 follow_up2_question["text"] = pending2["follow_up2_text"]
                 result = interviewer.evaluate_answer(
-                    follow_up2_question, follow_up2_answer, interview["mode"]
+                    follow_up2_question, follow_up2_answer, interview["mode"], language
                 )
             conn.execute(
                 "UPDATE questions SET follow_up2_answer = ?, follow_up2_score = ?, "
@@ -2433,7 +2582,7 @@ def submit_answer(
                 "strengths": result["strengths"],
                 "improvements": result["improvements"],
                 "follow_up": None,
-                "next_question": _public_question(current) if current else None,
+                "next_question": _public_question(current, language) if current else None,
                 "engine": result["engine"],
                 "follow_up2_score": result["score"],
                 "mode": "follow_up2",
@@ -2447,18 +2596,26 @@ def submit_answer(
                 result = {
                     "score": 0,
                     "strengths": [],
-                    "improvements": ["作答超时，本轮追问按 0 分计入"],
+                    "improvements": [
+                        "Answer timed out; this follow-up is scored 0."
+                        if language != "zh"
+                        else "作答超时，本轮追问按 0 分计入"
+                    ],
                     "engine": "timeout",
                 }
             else:
                 if len(re.sub(r"\s+", "", follow_up_answer)) < 20:
                     return error_response(
-                        "ANSWER_TOO_SHORT", "回答太简短，请补充更多细节（至少 20 字）", 422
+                        "ANSWER_TOO_SHORT",
+                        "Answer is too short. Please add more detail (at least 20 characters)."
+                        if language != "zh"
+                        else "回答太简短，请补充更多细节（至少 20 字）",
+                        422,
                     )
                 follow_up_question = dict(pending)
                 follow_up_question["text"] = pending["follow_up_text"]
                 result = interviewer.evaluate_answer(
-                    follow_up_question, follow_up_answer, interview["mode"]
+                    follow_up_question, follow_up_answer, interview["mode"], language
                 )
             # 动态追问开启时，第一轮追问仍偏弱则追加第二轮（极速模式只做一轮）。
             follow_up2 = None
@@ -2470,7 +2627,7 @@ def submit_answer(
                 and not pending["follow_up2_text"]
             ):
                 follow_up2 = interviewer.build_second_follow_up(
-                    dict(pending), follow_up_answer, interview["mode"]
+                    dict(pending), follow_up_answer, interview["mode"], language
                 )
             conn.execute(
                 "UPDATE questions SET follow_up_answer = ?, follow_up_score = ?, "
@@ -2514,7 +2671,7 @@ def submit_answer(
                 "improvements": result["improvements"],
                 "follow_up": None,
                 "follow_up2": follow_up2,
-                "next_question": _public_question(current) if current else None,
+                "next_question": _public_question(current, language) if current else None,
                 "engine": result["engine"],
                 "follow_up_score": result["score"],
                 "mode": "follow_up",
@@ -2535,18 +2692,50 @@ def submit_answer(
             result = {
                 "score": 0,
                 "strengths": [],
-                "improvements": ["作答超时，本题按 0 分计入"],
+                "improvements": [
+                    "Answer timed out; this question is scored 0."
+                    if language != "zh"
+                    else "作答超时，本题按 0 分计入"
+                ],
                 "follow_up": None,
                 "engine": "timeout",
             }
         else:
             if len(re.sub(r"\s+", "", answer)) < 20:
                 return error_response(
-                    "ANSWER_TOO_SHORT", "回答太简短，请补充更多细节（至少 20 字）", 422
+                    "ANSWER_TOO_SHORT",
+                    "Answer is too short. Please add more detail (at least 20 characters)."
+                    if language != "zh"
+                    else "回答太简短，请补充更多细节（至少 20 字）",
+                    422,
                 )
             question = dict(current)
             question["skill_tags"] = loads(current["skill_tags"], []) or []
-            result = interviewer.evaluate_answer(question, answer, interview["mode"])
+            result = interviewer.evaluate_answer(
+                question, answer, interview["mode"], language
+            )
+            # 技术岗双考核：技术 / 设计题额外评估代码文本，思路 60% + 代码 40%。
+            if (
+                _settings_of(interview).get("dual_assessment")
+                and current["category"] in {"technical", "design"}
+            ):
+                code_result = interviewer.evaluate_code(
+                    question, payload.code, language
+                )
+                oral_score = int(result["score"])
+                code_score = int(code_result["score"])
+                result["oral_score"] = oral_score
+                result["code_score"] = code_score
+                result["code"] = code_result
+                result["score"] = int(oral_score * 0.6 + code_score * 0.4 + 0.5)
+                if not code_result["has_code"]:
+                    result["score"] = int(oral_score * 0.7 + 0.5)
+                result["strengths"] = (
+                    result["strengths"] + code_result["strengths"]
+                )[:3]
+                result["improvements"] = (
+                    result["improvements"] + code_result["improvements"]
+                )[:3]
 
         # 关闭「动态追问」后不再生成新追问，已生成的旧追问仍可作答。
         if not _settings_of(interview).get("dynamic_followup", True):
@@ -2565,7 +2754,7 @@ def submit_answer(
                 )
                 if len(re.sub(r"\s+", "", answer)) < 50 or short_speech:
                     result["follow_up"] = interviewer.build_short_follow_up(
-                        dict(current), answer
+                        dict(current), answer, language
                     )
             if result.get("follow_up"):
                 used_followups = sum(
@@ -2624,6 +2813,9 @@ def submit_answer(
             "strengths": result["strengths"],
             "improvements": result["improvements"],
         }
+        if result.get("code"):
+            feedback["code"] = result["code"]
+            feedback["oral_score"] = result.get("oral_score")
         delivery = _sanitize_delivery(payload.delivery)
         if delivery:
             feedback["delivery"] = delivery
@@ -2631,10 +2823,12 @@ def submit_answer(
             item["answer_score"] is not None for item in question_rows
         )
         conn.execute(
-            "UPDATE questions SET answer_text = ?, answer_score = ?, feedback_json = ?, "
-            "follow_up_text = ?, follow_up_gap = ?, engine = ? WHERE id = ?",
+            "UPDATE questions SET answer_text = ?, code_text = ?, answer_score = ?, "
+            "feedback_json = ?, follow_up_text = ?, follow_up_gap = ?, engine = ? "
+            "WHERE id = ?",
             (
                 answer,
+                (payload.code or "").strip() or None,
                 result["score"],
                 dumps(feedback),
                 result["follow_up"]["text"] if result["follow_up"] else None,
@@ -2704,8 +2898,11 @@ def submit_answer(
         "strengths": result["strengths"],
         "improvements": result["improvements"],
         "follow_up": result["follow_up"],
-        "next_question": _public_question(next_question) if next_question else None,
+        "next_question": _public_question(next_question, language) if next_question else None,
         "difficulty_changes": difficulty_changes,
+        "code": result.get("code"),
+        "oral_score": result.get("oral_score"),
+        "code_score": result.get("code_score"),
         "engine": result["engine"],
     }
 
@@ -2729,7 +2926,11 @@ def _sanitize_env_events(events) -> list[dict]:
 
 
 def _ensure_training_plans(
-    conn, interview_id: int, extra: dict, user_id: int | None
+    conn,
+    interview_id: int,
+    extra: dict,
+    user_id: int | None,
+    language: str = "zh",
 ) -> None:
     """按薄弱知识点 Top3 生成 7 天训练计划；该面试已有计划则跳过。"""
     existing = conn.execute(
@@ -2737,6 +2938,11 @@ def _ensure_training_plans(
     ).fetchone()
     if existing:
         return
+    templates = (
+        EN_TRAINING_TASK_TEMPLATES
+        if interviewer._language_is_en(language)
+        else TRAINING_TASK_TEMPLATES
+    )
     points = [
         item for item in (extra.get("knowledge_points") or [])
         if int(item.get("count") or 0) > 0 and (item.get("name") or "").strip()
@@ -2757,7 +2963,7 @@ def _ensure_training_plans(
                     interview_id,
                     name,
                     day,
-                    TRAINING_TASK_TEMPLATES[day - 1].format(day=day, kp=name),
+                    templates[day - 1].format(day=day, kp=name),
                     created_at,
                 ),
             )
@@ -2906,7 +3112,7 @@ def get_report_pdf(interview_id: int, user: dict = Depends(current_user)):
         )
 
     report_data["created_at"] = report["created_at"]
-    questions = [_question_dict(item) for item in question_rows]
+    questions = [_question_dict(item, _language_of(interview)) for item in question_rows]
     pdf_bytes = build_report_pdf(dict(interview), report_data, questions)
     analytics_service.record_event(
         user["id"],
@@ -2989,8 +3195,12 @@ def regenerate_report(interview_id: int, user: dict = Depends(current_user)):
         question_rows = conn.execute(
             "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (interview_id,)
         ).fetchall()
-        questions = [_question_dict(item) for item in question_rows]
-        report = interviewer.build_report(dict(interview), questions)
+        questions = [
+            _question_dict(item, _language_of(interview)) for item in question_rows
+        ]
+        report = interviewer.build_report(
+            dict(interview), questions, language=_language_of(interview)
+        )
         extra = _report_extra(conn, interview, questions, report["dimension_scores"])
         report["extra"].update(extra)
         wrong_book.upsert_from_questions(
