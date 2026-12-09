@@ -45,11 +45,15 @@ function goReport() {
 
 // 面试官播报状态：first=首次念题（不允许打断），replay=重听/试听（允许打断）。
 const narration = ref("");
+// 本场语言：决定语音识别语种与题目播报音色。
+const interviewLanguage = ref("zh");
+const asrLang = computed(() => (interviewLanguage.value === "zh" ? "zh-CN" : "en-US"));
 
 const media = useInterviewMedia({
   onNotice: (message, tone, ttl) => show(message, tone || "warning"),
   onFaceMissing: () => {},
   elapsedSeconds: () => elapsedState.seconds,
+  asrLang: () => asrLang.value,
   // 播报时被用户开口打断：立即停播并顺手开始收音，减少一次点击。
   onBargeIn: () => {
     narration.value = "";
@@ -445,9 +449,18 @@ function pruneFollowUpDrafts(keepIndex) {
 }
 
 const answerText = ref("");
+const codeText = ref("");
 const answerDraftRestored = ref(false);
 const followUpText = ref("");
 const followUpDraftRestored = ref(false);
+const dualEnabled = computed(() => settings.value.dual_assessment === true);
+const codeRequired = computed(
+  () =>
+    dualEnabled.value &&
+    Boolean(currentQuestion.value) &&
+    ["technical", "design"].includes(String(currentQuestion.value.category || "")),
+);
+const codeCount = computed(() => codeText.value.replace(/\s+/g, "").length);
 watch(answerText, (value) => {
   if (currentQuestion.value) saveDraft("q", currentQuestion.value.idx, value);
   answerDraftRestored.value = false;
@@ -583,6 +596,7 @@ function connectRealtime(target) {
     mode: "ack",
     ttsVoice: settings.value.voice || "female_warm",
     ttsRate: Number(settings.value.rate) || 1,
+    language: interviewLanguage.value,
   }).then(() => {
     if (realtimeActive.value) {
       voiceHint.value = "实时语音已就绪：直接说话，点麦克风可打断面试官。";
@@ -601,6 +615,7 @@ function beginRealtimeListen() {
   realtimeBase = (pending.value ? followUpText.value : answerText.value).trim();
   media.markDeliveryStart();
   rtStartListening({
+    lang: asrLang.value,
     onSpeechStart: () => media.markDeliverySpeechStart(),
     onSpeechEnd: () => media.markDeliverySpeechEnd(),
   });
@@ -739,6 +754,8 @@ async function load() {
 function applyInterview(interview, scrollToCurrent) {
   const firstLoad = !data.value || elapsedState.interviewId !== interview.id;
   data.value = interview;
+  interviewLanguage.value =
+    interview.language || (interview.settings && interview.settings.language) || "zh";
   // 每场面试独立的媒体与会话状态
   if (media.isSpeechOn !== undefined && firstLoad) {
     cameraFailed.value = false;
@@ -777,6 +794,10 @@ function applyInterview(interview, scrollToCurrent) {
     } else if (!draft) {
       answerText.value = "";
     }
+    // 技术双考核：恢复已提交的代码文本；重录后后端会清空。
+    codeText.value = String(currentQuestion.value.code_text || "");
+  } else {
+    codeText.value = "";
   }
   if (pending.value) {
     const draft = readDraft("fu", pending.value.idx);
@@ -926,7 +947,11 @@ function setupTimers() {
             timeoutHintVisible.value = true;
             return;
           }
-          submitWithTimeout({ answer: answerText.value.trim(), timeout: true });
+          submitWithTimeout({
+            answer: answerText.value.trim(),
+            code: codeRequired.value ? codeText.value.trim() : "",
+            timeout: true,
+          });
         }
       }, 1000);
     };
@@ -1039,6 +1064,7 @@ async function onSubmitAnswer() {
   startWait("正在提交回答…");
   try {
     const payload = { answer };
+    if (codeRequired.value) payload.code = codeText.value.trim();
     const delivery = media.takeDelivery(answer);
     if (delivery) payload.delivery = delivery;
     const result = await submitAnswer(id.value, payload);
@@ -1669,7 +1695,7 @@ function difficultyClass(difficulty) {
                 <span v-if="canUseVoiceInput()" class="q-kbd">按 空格 开始/结束录音</span>
               </p>
               <div class="q-tags">
-                <span class="q-chip">{{ nameOf(CATEGORY_NAMES, currentQuestion.category, "面试题") }}</span>
+                <span class="q-chip">{{ currentQuestion.category_label || nameOf(CATEGORY_NAMES, currentQuestion.category, "面试题") }}</span>
                 <span class="q-chip">{{ currentQuestion.dimension_label || nameOf(QUESTION_DIMENSION_NAMES, currentQuestion.dimension, "综合能力") }}</span>
                 <span class="q-chip" :class="difficultyClass(currentQuestion.difficulty)">{{ nameOf(DIFFICULTY_NAMES, currentQuestion.difficulty, "基础") }}</span>
               </div>
@@ -1722,6 +1748,21 @@ function difficultyClass(difficulty) {
               <span v-if="timeoutHintVisible" class="compose-note">作答时间已到，仍可继续作答，完成后请手动提交</span>
             </div>
             <textarea id="answer-input" v-model="answerText" rows="2" :disabled="paused" placeholder="请结合具体经历展开回答，建议覆盖背景、方案与结果" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitAnswer)"></textarea>
+            <div v-if="codeRequired" class="compose-code">
+              <div class="compose-head">
+                <label class="compose-label" for="code-input">代码文本（技术双考核）</label>
+                <span class="compose-count">{{ codeCount }} 字</span>
+                <span class="compose-warn">不会在线运行，只评估结构、边界与复杂度说明</span>
+              </div>
+              <textarea
+                id="code-input"
+                v-model="codeText"
+                rows="6"
+                spellcheck="false"
+                :disabled="paused"
+                placeholder="粘贴或编写代码，建议包含函数结构、异常/空值处理，并注明时间复杂度"
+              ></textarea>
+            </div>
             <div v-if="canUseVoiceInput()" class="live-transcript">
               <div class="lt-head">
                 <span class="lt-title">实时转写</span>
@@ -5535,5 +5576,17 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   border-color: var(--rm-accent);
   background: var(--rm-accent);
   color: var(--on-accent);
+}
+
+.compose-code {
+  margin-top: 10px;
+}
+
+.compose-code textarea {
+  width: 100%;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 2;
 }
 </style>

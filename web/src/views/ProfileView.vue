@@ -23,10 +23,12 @@ import { deleteAllRecordings } from "@/utils/recordings.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { formatDate } from "@/utils/format.js";
 import { useNotice } from "@/composables/ui.js";
+import { localeState } from "@/i18n/index.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 import LoadingBlock from "@/components/ui/LoadingBlock.vue";
 
 const SESSION_LIST_LIMIT = 10;
+const english = computed(() => localeState.locale === "en");
 
 const SERVER_CONSENT_COPY = {
   av_capture: {
@@ -47,11 +49,18 @@ function initialOf(user) {
 }
 function roleLabel(user) {
   if (!user) return "—";
-  if (user.is_guest) return "游客";
+  if (user.is_guest) return english.value ? "Guest" : "游客";
+  if (english.value) return user.role === "admin" ? "Administrator" : "Standard user";
   return user.role === "admin" ? "管理员" : "普通用户";
 }
 function resumeJob(item) {
-  return item.job_title || (item.parsed && item.parsed.job_title) || "未标注岗位";
+  return item.job_title || (item.parsed && item.parsed.job_title) || (english.value ? "Role not specified" : "未标注岗位");
+}
+/** 设备名由后端登录时写入，老数据里的「未知设备」在英文模式下也显示英文。 */
+function deviceLabel(value) {
+  const text = String(value || "").trim();
+  if (!text) return english.value ? "Unknown device" : "未知设备";
+  return english.value ? text.split("未知设备").join("Unknown device") : text;
 }
 function deleteDateText(value) {
   const date = new Date(value);
@@ -59,13 +68,13 @@ function deleteDateText(value) {
     const pad = (n) => String(n).padStart(2, "0");
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
-  return String(value || "").replace("T", " ").slice(0, 10) || "未知日期";
+  return String(value || "").replace("T", " ").slice(0, 10) || (english.value ? "Unknown date" : "未知日期");
 }
 function deleteRemainingDays(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const days = Math.max(0, Math.ceil((date.getTime() - Date.now()) / 86400000));
-  return `（剩余 ${days} 天）`;
+  return english.value ? ` (${days} days left)` : `（剩余 ${days} 天）`;
 }
 
 const router = useRouter();
@@ -108,11 +117,12 @@ const authMeta = ref({});
 const nicknameInput = ref((auth.user && auth.user.nickname) || "");
 const profileRevision = ref(0);
 
-const usageText = computed(() =>
-  auth.user && auth.user.is_guest
-    ? `已体验 ${authMeta.value && authMeta.value.guest_used != null ? authMeta.value.guest_used : 0} / ${authMeta.value && authMeta.value.guest_limit != null ? authMeta.value.guest_limit : 1} 次`
-    : "正式账号",
-);
+const usageText = computed(() => {
+  if (!auth.user || !auth.user.is_guest) return english.value ? "Full account" : "正式账号";
+  const used = authMeta.value && authMeta.value.guest_used != null ? authMeta.value.guest_used : 0;
+  const limit = authMeta.value && authMeta.value.guest_limit != null ? authMeta.value.guest_limit : 1;
+  return english.value ? `Trial ${used} / ${limit} used` : `已体验 ${used} / ${limit} 次`;
+});
 
 async function saveNickname() {
   const nickname = nicknameInput.value.trim();
@@ -357,7 +367,11 @@ async function clearInterviewData() {
 
 /* ---------------- 意见反馈 ---------------- */
 const feedback = ref({ category: "其他", contact: "", content: "" });
-const feedbackCount = computed(() => `${feedback.value.content.length} / 2000 字`);
+const feedbackCount = computed(() =>
+  english.value
+    ? `${feedback.value.content.length} / 2000 characters`
+    : `${feedback.value.content.length} / 2000 字`,
+);
 
 async function submitFeedbackForm() {
   const content = feedback.value.content.trim();
@@ -494,7 +508,7 @@ function scrollToProfileSection(id) {
         <div>
           <h2 class="profile-name">
             {{ (auth.user && (auth.user.nickname || auth.user.username)) || "未登录" }}
-            <span v-if="auth.user && auth.user.is_guest" class="badge badge-ongoing profile-guest-badge">游客</span>
+            <span v-if="auth.user && auth.user.is_guest" class="badge badge-ongoing profile-guest-badge">{{ english ? "Guest" : "游客" }}</span>
           </h2>
           <p class="muted">{{ (auth.user && auth.user.username) || "—" }} · {{ roleLabel(auth.user) }}</p>
         </div>
@@ -546,7 +560,7 @@ function scrollToProfileSection(id) {
               <div class="list-title">{{ item.filename || "未命名简历" }}</div>
               <div class="list-meta">
                 <span class="badge badge-neutral">{{ String(item.file_type || "").toUpperCase() || "未知格式" }}</span>
-                <span>岗位：{{ resumeJob(item) }}</span>
+                <span>{{ english ? "Role: " : "岗位：" }}{{ resumeJob(item) }}</span>
                 <span>{{ formatDate(item.created_at) }}</span>
               </div>
             </div>
@@ -576,13 +590,13 @@ function scrollToProfileSection(id) {
           <div v-for="item in visibleSessions" :key="item.id" class="list-item">
             <div class="list-main">
               <div class="list-title">
-                {{ item.device_label || "未知设备" }}
-                <span v-if="item.current" class="badge badge-ongoing">本设备</span>
+                {{ deviceLabel(item.device_label) }}
+                <span v-if="item.current" class="badge badge-ongoing">{{ english ? "This device" : "本设备" }}</span>
               </div>
               <div class="list-meta">
-                <span>登录：{{ formatDate(item.created_at) }}</span>
-                <span>最近活跃：{{ formatDate(item.last_seen_at) }}</span>
-                <span>会话过期：{{ formatDate(item.expires_at) }}</span>
+                <span>{{ english ? "Signed in: " : "登录：" }}{{ formatDate(item.created_at) }}</span>
+                <span>{{ english ? "Last active: " : "最近活跃：" }}{{ formatDate(item.last_seen_at) }}</span>
+                <span>{{ english ? "Session expires: " : "会话过期：" }}{{ formatDate(item.expires_at) }}</span>
               </div>
             </div>
             <div v-if="!item.current" class="item-actions">
@@ -590,7 +604,9 @@ function scrollToProfileSection(id) {
             </div>
           </div>
         </div>
-        <p v-if="hiddenSessions" class="muted">另有 {{ hiddenSessions }} 台设备未显示，按最近活跃排序；可用「退出全部设备」一次清理。</p>
+        <p v-if="hiddenSessions" class="muted">
+          {{ english ? `${hiddenSessions} more device(s) hidden, sorted by recent activity; use “Sign out all devices” to clear them at once.` : `另有 ${hiddenSessions} 台设备未显示，按最近活跃排序；可用「退出全部设备」一次清理。` }}
+        </p>
       </template>
       <p v-else class="muted">暂无有效登录设备。</p>
       <div class="actions profile-session-actions">
@@ -606,8 +622,9 @@ function scrollToProfileSection(id) {
         <div>
           <h2 class="card-title">授权管理</h2>
           <p class="muted">
-            法律协议为使用产品的前提，不可单独撤回；音视频采集与 AI 评估可随时撤回或重新授权。
-            撤回音视频采集会同时删除已保存的作答录像，面试改为纯文本作答。
+            {{ english
+              ? "Legal agreements are a prerequisite for using the product and cannot be withdrawn separately. Audio/video capture and AI assessment can be withdrawn or re-authorized at any time. Withdrawing audio/video capture also deletes saved answer recordings and switches interviews to text answers."
+              : "法律协议为使用产品的前提，不可单独撤回；音视频采集与 AI 评估可随时撤回或重新授权。撤回音视频采集会同时删除已保存的作答录像，面试改为纯文本作答。" }}
           </p>
         </div>
       </div>
@@ -619,16 +636,17 @@ function scrollToProfileSection(id) {
           <div class="consent-main">
             <strong>法律协议</strong>
             <p class="field-hint consent-desc">
-              使用本产品需同意
+              {{ english ? "Using this product requires accepting " : "使用本产品需同意" }}
               <template v-if="legalDocs.length">
                 <router-link v-for="(d, idx) in legalDocs" :key="d.key" :to="`/legal/${d.key}`" target="_blank" rel="noopener">《{{ d.title }}》</router-link>
               </template>
-              <span v-else>相关协议</span>
-              ；{{ legalAccepted ? "你已同意当前版本，可在下方查看。" : "请先同意后再使用相关功能。" }}
+              <span v-else>{{ english ? "the related agreements" : "相关协议" }}</span>
+              <span>{{ english ? " " : "；" }}{{ legalAccepted
+                ? (english ? "You have accepted the current version; see below." : "你已同意当前版本，可在下方查看。")
+                : (english ? "Please accept the agreements before using related features." : "请先同意后再使用相关功能。") }}</span>
             </p>
             <p class="field-hint muted">
-              版本 {{ (legal && legal.terms_version) || "" }}{{ legal && legal.updated_at ? ` · 更新于 ${legal.updated_at}` : "" }} ·
-              同意时间：{{ legal && legal.accepted_at ? formatDate(legal.accepted_at) : "—" }}
+              {{ english ? "Version " : "版本 " }}{{ (legal && legal.terms_version) || "" }}{{ legal && legal.updated_at ? (english ? ` · Updated ${legal.updated_at}` : ` · 更新于 ${legal.updated_at}`) : "" }}{{ english ? " · Accepted: " : " · 同意时间：" }}{{ legal && legal.accepted_at ? formatDate(legal.accepted_at) : "—" }}
             </p>
           </div>
           <div class="item-actions consent-actions">
@@ -641,7 +659,7 @@ function scrollToProfileSection(id) {
           <div class="consent-main">
             <strong>{{ copy.title }}</strong>
             <p class="field-hint consent-desc">{{ consentState(type).granted ? copy.desc : copy.off }}</p>
-            <p class="field-hint muted">授权时间：{{ consentRecord(type) && consentRecord(type).granted_at ? formatDate(consentRecord(type).granted_at) : "—" }}</p>
+            <p class="field-hint muted">{{ english ? "Granted: " : "授权时间：" }}{{ consentRecord(type) && consentRecord(type).granted_at ? formatDate(consentRecord(type).granted_at) : "—" }}</p>
           </div>
           <div class="item-actions consent-actions">
             <span class="badge" :class="consentState(type).granted ? 'badge-ongoing' : consentState(type).revoked ? 'badge-expired' : 'badge-neutral'">
@@ -729,7 +747,8 @@ function scrollToProfileSection(id) {
       </div>
       <template v-if="pendingDelete">
         <div class="alert alert-warning pending-delete-note" role="alert">
-          账号将于 {{ deleteDateText(auth.user && auth.user.delete_at) }} 注销{{ deleteRemainingDays(auth.user && auth.user.delete_at) }}，冷静期内登录后可随时撤销。
+          <template v-if="english">Your account will be deleted on {{ deleteDateText(auth.user && auth.user.delete_at) }}{{ deleteRemainingDays(auth.user && auth.user.delete_at) }}. You can cancel anytime by signing in during the cooling-off period.</template>
+          <template v-else>账号将于 {{ deleteDateText(auth.user && auth.user.delete_at) }} 注销{{ deleteRemainingDays(auth.user && auth.user.delete_at) }}，冷静期内登录后可随时撤销。</template>
         </div>
         <div class="actions">
           <button type="button" class="btn btn-primary" :disabled="isBusy" @click="cancelDelete">

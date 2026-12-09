@@ -170,8 +170,9 @@ export function diagnoseResume(resumeId, payload = null) {
   return request(`/api/resumes/${encodeURIComponent(resumeId)}/diagnose`, options);
 }
 
-export function getResumeAnalysis(resumeId) {
-  return request(`/api/resumes/${encodeURIComponent(resumeId)}/analysis`);
+export function getResumeAnalysis(resumeId, lang = "") {
+  const query = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+  return request(`/api/resumes/${encodeURIComponent(resumeId)}/analysis${query}`);
 }
 
 /* ---------------- 消息中心 ---------------- */
@@ -183,6 +184,9 @@ export function listNotifications(params = {}) {
   });
   if (params.unread_only) {
     search.set("unread_only", "true");
+  }
+  if (params.lang) {
+    search.set("lang", params.lang);
   }
   return request(`/api/notifications?${search.toString()}`);
 }

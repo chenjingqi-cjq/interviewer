@@ -2,16 +2,41 @@
 import { computed, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { getCoverage } from "@/api/index.js";
+import { localeState } from "@/i18n/index.js";
+
+// 行业名是题库原始数据，英文界面下按固定词表映射。
+const INDUSTRY_EN = {
+  "制造业": "Manufacturing",
+  "金融": "Finance",
+  "医疗健康": "Healthcare",
+  "IT互联网": "IT & Internet",
+  "农林牧渔": "Agriculture & fisheries",
+  "餐饮住宿": "Hospitality",
+  "文化传媒": "Media & culture",
+  "教育培训": "Education",
+  "零售": "Retail",
+  "体育健身": "Sports & fitness",
+  "建筑房产": "Construction & real estate",
+  "交通物流": "Transport & logistics",
+  "其他": "Other",
+};
+const english = computed(() => localeState.locale === "en");
+
+function industryLabel(value) {
+  const text = String(value || "").trim();
+  if (!text) return english.value ? "Uncategorized" : "未分类";
+  return english.value ? INDUSTRY_EN[text] || text : text;
+}
 
 // 7 种题型固定列顺序，避免后端字段顺序影响展示。
 const TYPE_DEFS = [
-  { key: "technical", label: "技术" },
-  { key: "design", label: "设计" },
-  { key: "problem_solving", label: "问题解决" },
-  { key: "collab", label: "协作" },
-  { key: "project", label: "项目" },
-  { key: "motivation", label: "动机" },
-  { key: "self_intro", label: "自我介绍" },
+  { key: "technical", label: "技术", labelEn: "Technical" },
+  { key: "design", label: "设计", labelEn: "Design" },
+  { key: "problem_solving", label: "问题解决", labelEn: "Problem solving" },
+  { key: "collab", label: "协作", labelEn: "Collaboration" },
+  { key: "project", label: "项目", labelEn: "Project" },
+  { key: "motivation", label: "动机", labelEn: "Motivation" },
+  { key: "self_intro", label: "自我介绍", labelEn: "Self-introduction" },
 ];
 
 const loading = ref(false);
@@ -82,7 +107,12 @@ function cellText(row, key) {
 }
 
 function cellTitle(row, def) {
-  return `${row.domain || "未知行业"}（${row.industry || "未分类"}） · ${def.label}：${countOf(row, def.key)} 题`;
+  const domain = row.domain || (english.value ? "Unknown industry" : "未知行业");
+  const industry = industryLabel(row.industry);
+  const type = english.value ? def.labelEn : def.label;
+  return english.value
+    ? `${domain} (${industry}) · ${type}: ${countOf(row, def.key)} questions`
+    : `${domain}（${industry}） · ${type}：${countOf(row, def.key)} 题`;
 }
 </script>
 
@@ -129,13 +159,13 @@ function cellTitle(row, def) {
           <div class="coverage-grid">
             <div class="coverage-corner">行业 / 题型</div>
             <div v-for="def in TYPE_DEFS" :key="def.key" class="coverage-head-cell">
-              {{ def.label }}
+              {{ english ? def.labelEn : def.label }}
             </div>
 
             <template v-for="row in domains" :key="row.domain">
-              <div class="coverage-label" :title="`${row.domain || '未知行业'} · ${row.industry || '未分类'}`">
-                <span class="coverage-domain">{{ row.domain || "未知行业" }}</span>
-                <span class="coverage-industry">{{ row.industry || "未分类" }}</span>
+              <div class="coverage-label" :title="`${row.domain || (english ? 'Unknown industry' : '未知行业')} · ${industryLabel(row.industry)}`">
+                <span class="coverage-domain">{{ row.domain || (english ? "Unknown industry" : "未知行业") }}</span>
+                <span class="coverage-industry">{{ industryLabel(row.industry) }}</span>
               </div>
               <div
                 v-for="def in TYPE_DEFS"

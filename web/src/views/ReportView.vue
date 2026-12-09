@@ -24,6 +24,8 @@ import { DIMENSION_NAMES, HIRE_VERDICTS } from "@/utils/labels.js";
 import { clamp, formatDate } from "@/utils/format.js";
 import ProductLogo from "@/components/ProductLogo.vue";
 import { SAMPLE_REPORT } from "@/fixtures/sampleReport.js";
+import { SAMPLE_REPORT_EN } from "@/fixtures/sampleReportEn.js";
+import { localeState } from "@/i18n/index.js";
 import { track } from "@/utils/track.js";
 import { toSvg } from "@/vendor/qrcode.js";
 import { useUiStore } from "@/stores/ui.js";
@@ -180,7 +182,9 @@ async function load() {
 
   // 示例报告为只读样例：直接使用内置数据，不触发任何 /api/interviews/* 请求。
   if (isSample.value) {
-    const sample = JSON.parse(JSON.stringify(SAMPLE_REPORT));
+    const sample = JSON.parse(
+      JSON.stringify(localeState.locale === "en" ? SAMPLE_REPORT_EN : SAMPLE_REPORT),
+    );
     report.value = sample;
     planGroups.value = JSON.parse(JSON.stringify(sample.training_plan || []));
     feedbackItems.value = [];
@@ -281,6 +285,13 @@ async function load() {
 }
 
 watch(id, () => load());
+// 示例报告是本地固定数据，切换语言时直接换一份样例。
+watch(
+  () => localeState.locale,
+  () => {
+    if (isSample.value) load();
+  },
+);
 onMounted(() => {
   if (isSample.value) track("sample_report_view", { page: "report_sample" });
   if (isQuick.value) dwellStart = Date.now();
@@ -338,9 +349,29 @@ function onWeeklyClick() {
 }
 
 /* ---------------- 派生数据 ---------------- */
-const verdict = computed(
-  () => HIRE_VERDICTS[report.value && report.value.hire_verdict] || { label: (report.value && report.value.hire_verdict) || "未知", tone: "hold" },
+const EN_VERDICTS = { strong_hire: "Strong hire", hire: "Hire", hold: "Hold", no_hire: "No hire" };
+const isEnglishReport = computed(() =>
+  ["en", "bilingual"].includes(
+    String(
+      (report.value && report.value.language) ||
+        (interview.value && interview.value.language) ||
+        "zh",
+    ),
+  ),
 );
+/** 报告维度名：优先用后端下发的语言化标签，老数据回退本地词表。 */
+function dimensionName(key) {
+  const labels = (report.value && report.value.dimension_labels) || {};
+  return labels[key] || DIMENSION_NAMES[key] || key;
+}
+const verdict = computed(() => {
+  const key = (report.value && report.value.hire_verdict) || "";
+  const item = HIRE_VERDICTS[key] || { label: key || "未知", tone: "hold" };
+  if (isEnglishReport.value) {
+    return { ...item, label: EN_VERDICTS[key] || item.label };
+  }
+  return item;
+});
 const totalScore = computed(() => Math.round(Number(report.value && report.value.total_score) || 0));
 const total = computed(() => Number(report.value && report.value.question_total) || 0);
 const answered = computed(() => Number(report.value && report.value.answered_count) || 0);
@@ -369,13 +400,17 @@ const coverageOk = computed(() => !report.value || report.value.coverage_ok !== 
 const regen = computed(() => (report.value && report.value.regenerate) || {});
 
 function engineLabel(engine) {
-  return engine === "llm" ? "LLM 生成" : "规则引擎";
+  if (engine === "llm") {
+    return isEnglishReport.value ? "LLM generated" : "LLM 生成";
+  }
+  return isEnglishReport.value ? "Rules engine" : "规则引擎";
 }
 
 const engineDetail = computed(() => {
   const label = engineLabel(report.value && report.value.engine);
   const model = (report.value && report.value.engine_model) || "";
-  return model && model !== label ? `${label}（${model}）` : label;
+  if (!model || model === label) return label;
+  return isEnglishReport.value ? model : `${label}（${model}）`;
 });
 
 const DIMENSION_EN = {
@@ -401,7 +436,7 @@ const dimensionCards = computed(() => {
     const value = Math.round(Number(raw) || 0);
     return {
       key,
-      label: DIMENSION_NAMES[key] || key,
+      label: dimensionName(key),
       en: DIMENSION_EN[key] || String(key).replace(/_/g, " ").toUpperCase(),
       value,
       width: clamp(value, 0, 100),
@@ -411,7 +446,7 @@ const dimensionCards = computed(() => {
 const radarDimensions = computed(() =>
   scoreEntries().map(([key, raw]) => ({
     key,
-    label: DIMENSION_NAMES[key] || key,
+    label: dimensionName(key),
     value: Math.round(Number(raw) || 0),
   })),
 );
@@ -483,6 +518,12 @@ const overallFeedback = computed(() => {
   const strengths = listOf(rep.strengths);
   const weaknesses = listOf(rep.weaknesses);
   const suggestions = suggestionList(rep.suggestions);
+  if (isEnglishReport.value) {
+    if (strengths.length) parts.push(`What went well: ${strengths.join("; ")}.`);
+    if (weaknesses.length) parts.push(`What to improve: ${weaknesses.join("; ")}.`);
+    if (suggestions.length) parts.push(`Next priority: ${suggestions[0]}.`);
+    return parts.join(" ");
+  }
   if (strengths.length) parts.push(`做得好的地方：${strengths.join("；")}。`);
   if (weaknesses.length) parts.push(`需要补的地方：${weaknesses.join("；")}。`);
   if (suggestions.length) parts.push(`下一场优先改：${suggestions[0]}。`);
@@ -583,6 +624,11 @@ const knowledgeRows = computed(() => {
 const delivery = computed(() => {
   const value = report.value && report.value.delivery;
   return value && typeof value === "object" ? value : null;
+});
+
+const dualAssessment = computed(() => {
+  const value = report.value && report.value.dual_assessment;
+  return value && value.enabled ? value : null;
 });
 
 const deliveryPace = computed(() => {
@@ -1271,6 +1317,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
               <div class="qa-detail-body">
                 <div class="qa-meta-row">
                   <span class="tag tag-neutral">{{ question.category_label || question.category || "" }}</span>
+                  <span v-if="question.code_score !== null && question.code_score !== undefined" class="tag tag-neutral">代码 {{ question.code_score }}</span>
                   <span v-if="question.dimension_label" class="tag tag-neutral">{{ question.dimension_label }}</span>
                   <span v-if="question.difficulty" class="tag tag-neutral">{{ question.difficulty }}</span>
                 </div>
@@ -1510,6 +1557,37 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
             <p class="field-hint">作答 {{ item.count }} 次</p>
           </div>
         </div>
+      </div>
+
+      <div v-if="(!isQuick || quickExpanded) && dualAssessment" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">技术双考核 <AigcBadge title="思路与代码文本均由规则引擎按结构、边界与复杂度评估，不联网运行代码。" /></h2>
+            <p class="muted">按思路 60% + 代码 40% 综合评定；代码只做结构与边界评估。</p>
+          </div>
+        </div>
+        <div class="delivery-grid">
+          <div class="delivery-item">
+            <span class="mono-label">思路均分</span>
+            <strong>{{ dualAssessment.oral_avg ?? "-" }}</strong>
+            <p class="field-hint">口述 / 文字思路</p>
+          </div>
+          <div class="delivery-item">
+            <span class="mono-label">代码均分</span>
+            <strong>{{ dualAssessment.code_avg ?? "-" }}</strong>
+            <p class="field-hint">结构、异常与可读性</p>
+          </div>
+          <div class="delivery-item">
+            <span class="mono-label">边界覆盖</span>
+            <strong>{{ dualAssessment.boundary_hits }} / {{ dualAssessment.items.length }} 题</strong>
+            <p class="field-hint">空值、越界与异常分支</p>
+          </div>
+        </div>
+        <ul class="delivery-tips">
+          <li v-for="item in dualAssessment.items" :key="item.idx">
+            第 {{ item.idx }} 题：思路 {{ item.oral_score ?? "-" }} · 代码 {{ item.code_score ?? "-" }}{{ item.has_code ? "" : "（未提交代码）" }}
+          </li>
+        </ul>
       </div>
 
       <div v-if="(!isQuick || quickExpanded) && delivery" class="card">

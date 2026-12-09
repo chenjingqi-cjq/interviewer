@@ -19,6 +19,62 @@ CATEGORY_LABELS = {
     "motivation": "动机与规划",
 }
 
+EN_CATEGORY_LABELS = {
+    "self_intro": "Introduction",
+    "project": "Project experience",
+    "technical": "Technical fundamentals",
+    "design": "Scenario design",
+    "collab": "Collaboration",
+    "problem_solving": "Problem solving",
+    "motivation": "Motivation & planning",
+}
+
+# 英文面试的通用参考答案：不绑定具体行业，保证报告整段为英文。
+_EN_REFERENCE_POINTS = {
+    "self_intro": [
+        "Open with a one-line positioning statement, e.g. “3 years in backend development, focused on high-concurrency read/write paths.”",
+        "Pick the most relevant experience and state your scope and measurable results.",
+        "Explain why this role matters to you and connect your goals to its responsibilities.",
+    ],
+    "project": [
+        "Tell the project as background—goal—approach—result, and lead with the outcome.",
+        "Make your personal actions explicit; distinguish your contribution from the team's.",
+        "Add quantified metrics (latency, QPS, cost, defect rate) and what you learned.",
+    ],
+    "technical": [
+        "Define the concept and when it applies, then explain the core principle and key parameters.",
+        "Add a real example with your selection rationale and boundary conditions.",
+        "Describe pitfalls and optimizations to show depth rather than memorization.",
+    ],
+    "design": [
+        "Confirm scope first: data volume, concurrency, consistency requirements and cost constraints.",
+        "Present a layered design (access, service, storage, cache) and explain the trade-offs.",
+        "Add capacity estimates, degradation fallbacks and monitoring.",
+    ],
+    "collab": [
+        "Use STAR to describe a real disagreement: facts and the goal first, then your communication actions.",
+        "Explain how you aligned priorities and risks without blaming others.",
+        "End with the agreed outcome and verifiable results.",
+    ],
+    "problem_solving": [
+        "Structure the answer as symptom—hypothesis—validation—fix—retrospective.",
+        "Explain how you narrowed the scope and ruled out hypotheses using metrics or logs.",
+        "Add mitigation steps and the mechanism you improved afterward.",
+    ],
+    "motivation": [
+        "Focus on the role and team rather than salary or complaints about a previous employer.",
+        "Give 2–3 concrete reasons for fit and a verifiable preparation action.",
+        "Describe your three-year growth path and how it aligns with the role.",
+    ],
+}
+
+_EN_STAR_TEMPLATES = {
+    "situation": "In a project related to “{topic}”, the team was in a {scene} phase and had to deliver under time pressure.",
+    "task": "I owned {task}, with the goal of keeping {metric} within an acceptable range while maintaining stability.",
+    "action": "I located the bottleneck first, compared {option_a} and {option_b}, chose a solution that could be validated gradually, added monitoring and rollback plans, and rolled it out in phases.",
+    "result": "Ultimately {metric} improved from {baseline} to {target}, and the approach became a team standard after the retrospective.",
+}
+
 # 行业族：把各 domain 收敛到 6 个族，参考答案按族复用（未知 domain 回退 it）。
 _DOMAIN_FAMILY = {
     # IT / 互联网
@@ -360,7 +416,19 @@ _METRICS = {
 }
 
 
-def score_level(score: int) -> str:
+def _is_en(language: str | None) -> bool:
+    return str(language or "zh").lower() in {"en", "en-us", "bilingual", "en_zh"}
+
+
+def score_level(score: int, language: str = "zh") -> str:
+    if _is_en(language):
+        if score >= 85:
+            return "Proficient"
+        if score >= 70:
+            return "Solid"
+        if score >= 60:
+            return "Basic"
+        return "Needs work"
     if score >= 85:
         return "熟练"
     if score >= 70:
@@ -476,8 +544,14 @@ def compute_growth_level(
     }
 
 
-def build_job_match(parsed: dict, jd_text: str, dimension_scores: dict | None = None) -> dict:
+def build_job_match(
+    parsed: dict,
+    jd_text: str,
+    dimension_scores: dict | None = None,
+    language: str = "zh",
+) -> dict:
     """岗位匹配度与能力差距：以 JD 技能覆盖为主，说明计算口径。"""
+    english = _is_en(language)
     resume_skills = list(parsed.get("skills") or [])
     jd_skills = match_skills(jd_text or "")
     resume_set = {item.lower() for item in resume_skills}
@@ -485,12 +559,20 @@ def build_job_match(parsed: dict, jd_text: str, dimension_scores: dict | None = 
         matched = [item for item in jd_skills if item.lower() in resume_set]
         missing = [item for item in jd_skills if item.lower() not in resume_set]
         score = round(100 * len(matched) / len(jd_skills))
-        basis = "按 JD 中识别的技能项与简历技能标签的覆盖率计算"
+        basis = (
+            "Calculated from the coverage of JD skills against resume skill tags"
+            if english
+            else "按 JD 中识别的技能项与简历技能标签的覆盖率计算"
+        )
     else:
         matched = resume_skills[:6]
         missing = []
         score = 70 if resume_skills else 55
-        basis = "未填写 JD 技能项，按简历技能完整度估算"
+        basis = (
+            "No JD skills found; estimated from resume skill completeness"
+            if english
+            else "未填写 JD 技能项，按简历技能完整度估算"
+        )
 
     coverage = [
         {"skill": item, "status": "matched"} for item in matched
@@ -501,7 +583,11 @@ def build_job_match(parsed: dict, jd_text: str, dimension_scores: dict | None = 
         gaps.append(
             {
                 "skill": item,
-                "suggestion": f"补充「{item}」相关的项目案例或专项练习，先覆盖高频基础题。",
+                "suggestion": (
+                    f"Add a project or focused practice covering “{item}”, starting with high-frequency fundamentals."
+                    if english
+                    else f"补充「{item}」相关的项目案例或专项练习，先覆盖高频基础题。"
+                ),
             }
         )
     weak_dimensions = []
@@ -512,7 +598,11 @@ def build_job_match(parsed: dict, jd_text: str, dimension_scores: dict | None = 
                 {
                     "skill": None,
                     "dimension": key,
-                    "suggestion": f"该维度得分 {value}，建议先在专项练习中补齐 2–3 道同类题。",
+                    "suggestion": (
+                        f"This dimension scored {value}; practice 2–3 similar questions in focused practice first."
+                        if english
+                        else f"该维度得分 {value}，建议先在专项练习中补齐 2–3 道同类题。"
+                    ),
                 }
             )
 
@@ -529,8 +619,9 @@ def build_job_match(parsed: dict, jd_text: str, dimension_scores: dict | None = 
     }
 
 
-def build_knowledge_points(questions: list[dict]) -> list[dict]:
+def build_knowledge_points(questions: list[dict], language: str = "zh") -> list[dict]:
     """按题目技能标签聚合掌握度；无标签时回退到题目类别。"""
+    english = _is_en(language)
     buckets: dict[str, list[int]] = {}
     for question in questions:
         if question.get("answer_score") is None:
@@ -542,7 +633,11 @@ def build_knowledge_points(questions: list[dict]) -> list[dict]:
             scores.append(int(question["follow_up2_score"]))
         tags = list(question.get("skill_tags") or [])
         if not tags:
-            tags = [CATEGORY_LABELS.get(question.get("category"), "综合能力")]
+            tags = [
+                (EN_CATEGORY_LABELS if english else CATEGORY_LABELS).get(
+                    question.get("category"), "Overall ability" if english else "综合能力"
+                )
+            ]
         for tag in tags:
             buckets.setdefault(tag, []).extend(scores)
 
@@ -554,7 +649,7 @@ def build_knowledge_points(questions: list[dict]) -> list[dict]:
                 "name": name,
                 "score": average,
                 "count": len(scores),
-                "level": score_level(average),
+                "level": score_level(average, language),
             }
         )
     points.sort(key=lambda item: (item["score"], -item["count"], item["name"]))
@@ -566,14 +661,42 @@ def resolve_family(domain: str) -> str:
     return _DOMAIN_FAMILY.get(str(domain or "").strip().lower(), "it")
 
 
-def build_reference(question: dict, domain: str = "it") -> dict:
+def build_reference(question: dict, domain: str = "it", language: str = "zh") -> dict:
     """参考答案 + STAR 示例，明确标注 AI 生成仅供参考。"""
     family = resolve_family(domain)
     category = question.get("category") or "project"
+    english = _is_en(language)
+    tags = [str(item) for item in (question.get("skill_tags") or []) if str(item).strip()]
+    if english:
+        points = list(_EN_REFERENCE_POINTS.get(category, _EN_REFERENCE_POINTS["project"]))
+        topic = ", ".join(tags[:4]) if tags else EN_CATEGORY_LABELS.get(category, "the role")
+        if tags:
+            points.append(
+                f"Name the key concepts explicitly: {', '.join(tags)}, and connect them to the role and your experience."
+            )
+        star = {
+            key: template.format(
+                topic=topic,
+                scene="rapid iteration",
+                task=f"the key part of “{topic}”",
+                metric="quality and delivery efficiency",
+                baseline="the current baseline",
+                target="the target",
+                option_a="option A",
+                option_b="option B",
+            )
+            for key, template in _EN_STAR_TEMPLATES.items()
+        }
+        star["topic"] = topic
+        return {
+            "points": points,
+            "star": star,
+            "disclaimer": "AI generated for practice only; rewrite with your real experience.",
+        }
+
     points = list(_REFERENCE_POINTS[family].get(
         category, _REFERENCE_POINTS[family]["project"]
     ))
-    tags = [str(item) for item in (question.get("skill_tags") or []) if str(item).strip()]
     topic = "、".join(tags[:4]) if tags else CATEGORY_LABELS.get(category, "岗位能力")
     if tags:
         # 参考答案必须回扣题目考察的技能，而不是只给通用 STAR 骨架。
@@ -608,9 +731,10 @@ def build_extra(
     jd_text: str,
     questions: list[dict],
     dimension_scores: dict | None = None,
+    language: str = "zh",
 ) -> dict:
-    job_match = build_job_match(parsed, jd_text, dimension_scores)
-    knowledge = build_knowledge_points(questions)
+    job_match = build_job_match(parsed, jd_text, dimension_scores, language)
+    knowledge = build_knowledge_points(questions, language)
     return {"job_match": job_match, "knowledge_points": knowledge}
 
 

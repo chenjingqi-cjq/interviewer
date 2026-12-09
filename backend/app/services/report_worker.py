@@ -54,8 +54,11 @@ def _build_report_content(conn, interview, question_rows) -> dict:
     """
     from ..api import interviews as interviews_api
 
-    questions = [interviews_api._question_dict(item) for item in question_rows]
-    report = interviewer.build_report(dict(interview), questions)
+    language = interviews_api._language_of(interview)
+    questions = [
+        interviews_api._question_dict(item, language) for item in question_rows
+    ]
+    report = interviewer.build_report(dict(interview), questions, language=language)
     extra = interviews_api._report_extra(
         conn, interview, questions, report["dimension_scores"]
     )
@@ -65,6 +68,7 @@ def _build_report_content(conn, interview, question_rows) -> dict:
         interview["id"],
         report["extra"],
         interview["user_id"] if "user_id" in interview.keys() else None,
+        language,
     )
     wrong_book.upsert_from_questions(
         conn,

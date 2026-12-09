@@ -1,17 +1,40 @@
 <script setup>
 import { computed } from "vue";
+import { localeState, t } from "@/i18n/index.js";
 
 const props = defineProps({
   level: { type: Object, default: null },
 });
 
+const english = computed(() => localeState.locale === "en");
+
 const LEVELS = [
-  { code: "L1", name: "起步", min: 0 },
-  { code: "L2", name: "基础", min: 60 },
-  { code: "L3", name: "进阶", min: 70 },
-  { code: "L4", name: "熟练", min: 80 },
-  { code: "L5", name: "精通", min: 90 },
+  { code: "L1", name: "起步", nameEn: "Starting", min: 0 },
+  { code: "L2", name: "基础", nameEn: "Foundation", min: 60 },
+  { code: "L3", name: "进阶", nameEn: "Advanced", min: 70 },
+  { code: "L4", name: "熟练", nameEn: "Proficient", min: 80 },
+  { code: "L5", name: "精通", nameEn: "Expert", min: 90 },
 ];
+
+// 后端返回中文维度名与等级名，英文模式下在这里本地化。
+const DIMENSION_EN = {
+  "专业能力": "Professional skills",
+  "逻辑思维": "Logical thinking",
+  "表达沟通": "Communication",
+  "岗位匹配": "Role fit",
+  "应变追问": "Follow-ups",
+  "职业素养": "Professionalism",
+};
+const BASIS_EN = {
+  "最近3场加权平均": "Weighted average of the last 3 sessions",
+  "场次不足，按已有场次加权": "Not enough sessions; weighted by available sessions",
+};
+
+function levelName(code, fallback) {
+  if (!english.value) return fallback || "";
+  const hit = LEVELS.find((item) => item.code === code);
+  return (hit && hit.nameEn) || fallback || "";
+}
 
 const currentIndex = computed(() => {
   const code = props.level && props.level.code;
@@ -23,24 +46,59 @@ const progress = computed(() => {
   const next = props.level && props.level.next;
   return next ? Math.max(0, Math.min(100, Number(next.progress) || 0)) : 100;
 });
+
+const basisText = computed(() => {
+  const level = props.level;
+  if (!level) return "";
+  if (!english.value) return `${level.score} 分 · ${level.basis}`;
+  const basis = BASIS_EN[level.basis] || level.basis;
+  return `${level.score} pts · ${basis}`;
+});
+
+const nextText = computed(() => {
+  const next = props.level && props.level.next;
+  if (!next) return "";
+  const name = levelName(next.code, next.name);
+  return english.value
+    ? `${next.gap} pts to ${next.code} ${name}`
+    : `距 ${next.code} ${name} 还差 ${next.gap} 分`;
+});
+
+const gateText = computed(() => {
+  const gates = (props.level && props.level.dimension_gates) || [];
+  if (!gates.length) return "";
+  if (!english.value) {
+    const parts = gates.map((item) => `${item.label} ${item.score} 分`);
+    return `短板提醒：${parts.join("、")}，补齐后可更快晋级。`;
+  }
+  const parts = gates.map((item) => {
+    const label = DIMENSION_EN[item.label] || item.label;
+    return `${label} ${item.score} pts`;
+  });
+  return `Weak-spot alert: ${parts.join(", ")}. Fixing these will help you level up faster.`;
+});
 </script>
 
 <template>
-  <section class="growth-ladder" aria-label="成长阶梯">
+  <section class="growth-ladder" :aria-label="t('成长阶梯', 'Growth ladder')">
     <header class="ladder-head">
       <div>
-        <h2>同岗位成长阶梯</h2>
+        <h2>{{ t("同岗位成长阶梯", "Same-role growth ladder") }}</h2>
       </div>
-      <p v-if="level && level.provisional" class="ladder-provisional">定级中 · 再完成几场后转为正式等级</p>
+      <p v-if="level && level.provisional" class="ladder-provisional">
+        {{ t("定级中 · 再完成几场后转为正式等级", "Provisional level · complete a few more sessions to lock it in") }}
+      </p>
     </header>
 
-    <div v-if="!level" class="ladder-empty">完成一场面试后，这里会显示当前等级。</div>
+    <div v-if="!level" class="ladder-empty">
+      {{ t("完成一场面试后，这里会显示当前等级。", "Finish one interview to see your current level here.") }}
+    </div>
     <template v-else>
       <div class="ladder-badge">
         <strong>{{ level.code }}</strong>
         <div>
-          <b>{{ level.name }}</b>
-          <span>{{ level.score }} 分 · {{ level.basis }}</span>
+          <b>{{ levelName(level.code, level.name) }}</b>
+          <span>{{ basisText }}</span>
         </div>
       </div>
 
@@ -52,23 +110,23 @@ const progress = computed(() => {
           :class="{ done: index < currentIndex, current: index === currentIndex }"
         >
           <span class="ladder-dot">{{ item.code }}</span>
-          <span class="ladder-name">{{ item.name }}</span>
+          <span class="ladder-name">{{ english ? item.nameEn : item.name }}</span>
           <span class="ladder-min">{{ item.min }}+</span>
         </li>
       </ol>
 
       <div v-if="level.next" class="ladder-next">
         <div class="ladder-next-head">
-          <span>距 {{ level.next.code }} {{ level.next.name }} 还差 {{ level.next.gap }} 分</span>
+          <span>{{ nextText }}</span>
           <span>{{ progress }}%</span>
         </div>
         <div class="ladder-track"><span :style="{ width: progress + '%' }"></span></div>
       </div>
-      <p v-else class="ladder-top">已达到最高等级，继续保持稳定输出。</p>
-
-      <p v-if="level.dimension_gates && level.dimension_gates.length" class="ladder-gate">
-        短板提醒：{{ level.dimension_gates.map((item) => `${item.label} ${item.score} 分`).join("、") }}，补齐后可更快晋级。
+      <p v-else class="ladder-top">
+        {{ t("已达到最高等级，继续保持稳定输出。", "You've reached the top level — keep up the consistent output.") }}
       </p>
+
+      <p v-if="gateText" class="ladder-gate">{{ gateText }}</p>
     </template>
   </section>
 </template>

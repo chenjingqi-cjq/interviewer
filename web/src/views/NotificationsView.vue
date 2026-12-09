@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   listNotifications,
@@ -7,6 +7,7 @@ import {
   readNotification,
 } from "@/api/index.js";
 import { formatDate } from "@/utils/format.js";
+import { localeState } from "@/i18n/index.js";
 import { useUiStore } from "@/stores/ui.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
@@ -32,6 +33,7 @@ const unread = ref(0);
 const page = ref(1);
 const loading = ref(true);
 const loadError = ref("");
+const language = computed(() => (localeState.locale === "en" ? "en" : "zh"));
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 const summary = computed(() =>
@@ -44,7 +46,11 @@ async function load(targetPage = 1) {
   loadError.value = "";
   loading.value = true;
   try {
-    const data = await listNotifications({ page: targetPage, page_size: PAGE_SIZE });
+    const data = await listNotifications({
+      page: targetPage,
+      page_size: PAGE_SIZE,
+      lang: language.value,
+    });
     items.value = Array.isArray(data.items) ? data.items : [];
     total.value = Number(data.total) || 0;
     unread.value = Number(data.unread_count) || 0;
@@ -97,6 +103,8 @@ function goPage(target) {
 }
 
 onMounted(() => load(1));
+// 通知标题/正文由服务端按语言返回，切换语言后重新拉取。
+watch(language, () => load(1));
 </script>
 
 <template>
