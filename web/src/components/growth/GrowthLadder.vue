@@ -1,0 +1,242 @@
+<script setup>
+import { computed } from "vue";
+
+const props = defineProps({
+  level: { type: Object, default: null },
+});
+
+const LEVELS = [
+  { code: "L1", name: "起步", min: 0 },
+  { code: "L2", name: "基础", min: 60 },
+  { code: "L3", name: "进阶", min: 70 },
+  { code: "L4", name: "熟练", min: 80 },
+  { code: "L5", name: "精通", min: 90 },
+];
+
+const currentIndex = computed(() => {
+  const code = props.level && props.level.code;
+  const index = LEVELS.findIndex((item) => item.code === code);
+  return index < 0 ? 0 : index;
+});
+
+const progress = computed(() => {
+  const next = props.level && props.level.next;
+  return next ? Math.max(0, Math.min(100, Number(next.progress) || 0)) : 100;
+});
+</script>
+
+<template>
+  <section class="growth-ladder" aria-label="成长阶梯">
+    <header class="ladder-head">
+      <div>
+        <p class="mono-label">GROWTH LADDER</p>
+        <h2>同岗位成长阶梯</h2>
+      </div>
+      <p v-if="level && level.provisional" class="ladder-provisional">定级中 · 再完成几场后转为正式等级</p>
+    </header>
+
+    <div v-if="!level" class="ladder-empty">完成一场面试后，这里会显示当前等级。</div>
+    <template v-else>
+      <div class="ladder-badge">
+        <strong>{{ level.code }}</strong>
+        <div>
+          <b>{{ level.name }}</b>
+          <span>{{ level.score }} 分 · {{ level.basis }}</span>
+        </div>
+      </div>
+
+      <ol class="ladder-steps">
+        <li
+          v-for="(item, index) in LEVELS"
+          :key="item.code"
+          class="ladder-step"
+          :class="{ done: index < currentIndex, current: index === currentIndex }"
+        >
+          <span class="ladder-dot">{{ item.code }}</span>
+          <span class="ladder-name">{{ item.name }}</span>
+          <span class="ladder-min">{{ item.min }}+</span>
+        </li>
+      </ol>
+
+      <div v-if="level.next" class="ladder-next">
+        <div class="ladder-next-head">
+          <span>距 {{ level.next.code }} {{ level.next.name }} 还差 {{ level.next.gap }} 分</span>
+          <span>{{ progress }}%</span>
+        </div>
+        <div class="ladder-track"><span :style="{ width: progress + '%' }"></span></div>
+      </div>
+      <p v-else class="ladder-top">已达到最高等级，继续保持稳定输出。</p>
+
+      <p v-if="level.dimension_gates && level.dimension_gates.length" class="ladder-gate">
+        短板提醒：{{ level.dimension_gates.map((item) => `${item.label} ${item.score} 分`).join("、") }}，补齐后可更快晋级。
+      </p>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.growth-ladder {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.ladder-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ladder-head h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+
+.ladder-provisional {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.ladder-empty {
+  margin-top: 16px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.ladder-badge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.ladder-badge strong {
+  display: inline-flex;
+  width: 52px;
+  height: 52px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--signal);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 15px;
+}
+
+.ladder-badge div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ladder-badge b {
+  font-size: 20px;
+}
+
+.ladder-badge span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.ladder-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ladder-step {
+  display: flex;
+  padding: 10px 6px;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink-2);
+  opacity: 0.55;
+}
+
+.ladder-step.done {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--signal) 30%, var(--line));
+}
+
+.ladder-step.current {
+  opacity: 1;
+  border-color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 8%, var(--surface));
+}
+
+.ladder-dot {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ladder-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ladder-min {
+  font-size: 10px;
+}
+
+.ladder-next {
+  margin-top: 16px;
+}
+
+.ladder-next-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.ladder-track {
+  margin-top: 6px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.ladder-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--signal);
+}
+
+.ladder-top,
+.ladder-gate {
+  margin: 14px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+  .growth-ladder {
+    padding: 16px;
+  }
+
+  .ladder-steps {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .ladder-step {
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 10px 12px;
+  }
+}
+</style>

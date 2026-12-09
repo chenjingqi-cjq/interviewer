@@ -42,7 +42,10 @@ function fillWidth(rate) {
   return Math.max(2, Math.min(100, r));
 }
 function countOf(step) {
-  return Number(step.count) || 0;
+  return Number(step.event_count != null ? step.event_count : step.count) || 0;
+}
+function userCountOf(step) {
+  return Number(step.user_count) || 0;
 }
 function rateOf(step) {
   return step.rate == null ? 0 : Number(step.rate);
@@ -54,7 +57,7 @@ function rateOf(step) {
     <div class="card-head">
       <div>
         <h2 class="card-title">转化漏斗</h2>
-        <p class="muted">从首页访问到再次练习的各环节转化（百分比相对首步）</p>
+        <p class="muted">从首页访问到再次练习的各环节转化（人数与次数双口径，百分比相对首步人数）</p>
       </div>
       <div class="admin-filter-group">
         <button
@@ -78,7 +81,7 @@ function rateOf(step) {
           <div class="admin-funnel-track">
             <div class="admin-funnel-fill" :style="{ width: fillWidth(step.rate) + '%', background: stepColor(index) }"></div>
           </div>
-          <div class="admin-funnel-value">{{ countOf(step) }} 次 · {{ rateOf(step) }}%</div>
+          <div class="admin-funnel-value">{{ userCountOf(step) }} 人 · {{ countOf(step) }} 次 · {{ rateOf(step) }}%</div>
         </div>
       </div>
     </div>

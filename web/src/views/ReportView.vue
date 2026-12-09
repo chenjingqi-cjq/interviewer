@@ -9,7 +9,9 @@ import {
   getInterview,
   getReport,
   getReportStatus,
+  getWeeklyReport,
   listServerRecordings,
+  listWrongQuestions,
   markTrainingDone,
   regenerateReport,
   revokeShare,
@@ -39,7 +41,8 @@ const { notice, show, clear, showError } = useNotice();
 const id = computed(() => route.params.id || "");
 const isSample = computed(() => route.meta.sample === true || id.value === "sample");
 const isQuick = computed(() => route.query.mode === "quick");
-const quickExpanded = ref(false);
+const quickExpanded = ref(true);
+const advancedOpen = ref(false);
 let feedbackTracked = false;
 
 /* 页面阶段：loading / generating / failed / notready / ready / error / missing */
@@ -279,9 +282,53 @@ async function load() {
 
 watch(id, () => load());
 onMounted(() => {
+  if (isSample.value) track("sample_report_view", { page: "report_sample" });
   if (isQuick.value) dwellStart = Date.now();
   load();
+  loadNextEntries();
 });
+
+/* ---------------- 下一步：分数段分流与快捷入口 ---------------- */
+const scoreBand = computed(() => {
+  const score = totalScore.value;
+  if (score >= 80) return "high";
+  if (score >= 60) return "mid";
+  return "low";
+});
+const wrongOpen = ref(null);
+const weeklyCount = ref(null);
+
+async function loadNextEntries() {
+  if (isSample.value || !auth.isLoggedIn) return;
+  try {
+    const data = await listWrongQuestions({ status: "open", page_size: 1 });
+    wrongOpen.value = Number(data && data.total) || 0;
+  } catch (_error) {
+    wrongOpen.value = null;
+  }
+  try {
+    const data = await getWeeklyReport();
+    weeklyCount.value = Number(data && data.current && data.current.interviews) || 0;
+  } catch (_error) {
+    weeklyCount.value = null;
+  }
+}
+
+function onNextAction(action) {
+  track("next_action_click", { source: `${scoreBand.value}_${action}`, job: jobTitle.value });
+}
+function onLowPrimary() {
+  scrollToTraining();
+  onNextAction("training");
+}
+function onWrongClick() {
+  onNextAction("wrong");
+  track("entry_click", { source: "report_wrong" });
+}
+function onWeeklyClick() {
+  onNextAction("weekly");
+  track("entry_click", { source: "report_weekly" });
+}
 
 /* ---------------- 派生数据 ---------------- */
 const verdict = computed(
@@ -291,6 +338,14 @@ const totalScore = computed(() => Math.round(Number(report.value && report.value
 const total = computed(() => Number(report.value && report.value.question_total) || 0);
 const answered = computed(() => Number(report.value && report.value.answered_count) || 0);
 const jobTitle = computed(() => (interview.value && interview.value.job_title) || "面试报告");
+const retryHref = computed(() => ({ path: "/prepare", query: { quick: "1", job: jobTitle.value } }));
+const fullSetupHref = computed(() => ({ path: "/start", query: { job: jobTitle.value } }));
+
+/** 报告复练：新开一场极速面试，与单题重答 interview_retry 语义区分。 */
+function onRetryFromReport() {
+  const nid = Number(id.value);
+  track("retry_from_report", { job: jobTitle.value }, Number.isFinite(nid) && nid ? { interviewId: nid } : {});
+}
 const questions = computed(() => (interview.value && Array.isArray(interview.value.questions)) ? interview.value.questions : []);
 const durationText = computed(() => {
   const startedAt = interview.value && interview.value.created_at ? new Date(interview.value.created_at) : null;
@@ -997,8 +1052,8 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </div>
 
       <div v-if="auth.isGuest && !isSample" class="guest-save-bar">
-        <span>这场排练还没保存。登录后可以继续练、看历史。</span>
-        <router-link class="guest-save-link" :to="{ path: '/login', query: { next: route.fullPath } }">保存这场排练</router-link>
+        <span>这场排练还没保存。登录或注册后可继续练、看历史，游客记录会迁移到新账号。</span>
+        <router-link class="guest-save-link" :to="{ path: '/login', query: { next: route.fullPath } }">登录 / 注册保存</router-link>
       </div>
 
       <div v-if="shareOpen" class="card share-card">
@@ -1130,7 +1185,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <p v-else class="muted">暂无总评文案</p>
       </section>
 
-      <section v-if="agentTrace.length" class="card agent-trace-card">
+      <section v-if="agentTrace.length && (!isQuick || advancedOpen)" class="card agent-trace-card">
         <p class="mono-label">AGENT TRACE</p>
         <h2>本场 Agent 决策轨迹</h2>
         <p class="sec-note">从简历画像到报告生成，每个角色的工具调用与引擎来源都可追溯。</p>
@@ -1337,7 +1392,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <div class="card-head">
           <div>
             <h2 class="card-title">优先看这 3 条改进建议 <AigcBadge /></h2>
-            <p class="muted">5 题体验先给你最值得改的地方，完整报告里有逐题依据。</p>
+            <p class="muted">先看最值得改的地方，逐题依据已在下方展开。</p>
           </div>
         </div>
         <p v-if="!quickSuggestions.length" class="muted">暂无改进建议</p>
@@ -1346,7 +1401,9 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </ol>
         <div class="actions">
           <router-link class="btn btn-primary" to="/upload">去完整面试</router-link>
-          <button v-if="!quickExpanded" type="button" class="btn btn-secondary" @click="quickExpanded = true">展开完整报告内容</button>
+          <button v-if="isQuick" type="button" class="btn btn-secondary" @click="advancedOpen = !advancedOpen">
+            {{ advancedOpen ? "收起更多分析" : "查看更多分析" }}
+          </button>
         </div>
         <p class="field-hint">完整面试会包含岗位匹配、7 天训练计划与逐题参考答案。</p>
       </div>
@@ -1379,7 +1436,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </template>
       </div>
 
-      <div v-if="(!isQuick || quickExpanded) && envEventRows.length" class="card" id="env-events-card">
+      <div v-if="(!isQuick || quickExpanded) && envEventRows.length && (!isQuick || advancedOpen)" class="card" id="env-events-card">
         <div class="card-head">
           <div>
             <h2 class="card-title">环境提示</h2>
@@ -1392,7 +1449,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <p class="field-hint">环境事件由浏览器行为与本地摄像头检测推断，仅供参考。</p>
       </div>
 
-      <div v-if="(!isQuick || quickExpanded) && difficultyChangeItems.length" class="card" id="difficulty-changes-card">
+      <div v-if="(!isQuick || quickExpanded) && difficultyChangeItems.length && (!isQuick || advancedOpen)" class="card" id="difficulty-changes-card">
         <div class="card-head">
           <div>
             <h2 class="card-title">难度调整</h2>
@@ -1528,7 +1585,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </div>
       </div>
 
-      <div v-if="!isSample && (!isQuick || quickExpanded)" class="card" id="report-feedback">
+      <div v-if="!isSample && (!isQuick || quickExpanded) && (!isQuick || advancedOpen)" class="card" id="report-feedback">
         <div class="card-head">
           <div>
             <h2 class="card-title">报告反馈</h2>
@@ -1591,6 +1648,9 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <p class="gen-note">
           本报告由{{ engineDetail }}于 {{ formatDate(report.created_at) }} 生成，版本第 {{ report.version || 1 }} 版。AI 总评、改进建议、追问、参考答案与训练计划均由算法或 AI 生成，仅用于练习参考，不构成录用结论；请结合真实经历修改后再使用。
         </p>
+        <p v-if="report.engine !== 'llm'" class="muted">
+          评分来源：规则引擎按关键词、结构与证据规则估算，用于练习参考，不等同于模型精度。
+        </p>
       </section>
 
       <section id="report-next" class="next-step">
@@ -1602,14 +1662,23 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         </div>
         <p v-else class="muted">完成更多题目后，会自动生成训练重点。</p>
         <div class="cta-row">
-          <router-link class="btn btn-signal btn-large" to="/prepare">再练一次</router-link>
-          <router-link
-            v-if="!isSample"
-            class="btn btn-secondary"
-            :to="{ path: '/growth', query: { job: jobTitle } }"
-          >同岗位成长</router-link>
-          <button v-if="!isSample && !isQuick" type="button" class="btn btn-secondary" @click="exportPdf">导出 PDF</button>
-          <button v-if="!isSample && !isQuick" type="button" class="btn btn-secondary" :disabled="reportBusy" @click="toggleShare">{{ shareBusy ? "生成中…" : "分享" }}</button>
+          <button v-if="scoreBand === 'low'" type="button" class="btn btn-signal btn-large" @click="onLowPrimary">先补最弱的 3 个点</button>
+          <router-link v-else-if="scoreBand === 'mid'" class="btn btn-signal btn-large" :to="retryHref" @click="onRetryFromReport">同岗位再练一次</router-link>
+          <router-link v-else class="btn btn-signal btn-large" :to="{ path: '/growth', query: { job: jobTitle } }" @click="onNextAction('growth')">看同岗位成长</router-link>
+
+          <router-link v-if="scoreBand === 'low'" class="btn btn-secondary" :to="retryHref" @click="onRetryFromReport">同岗位基础复练</router-link>
+          <router-link v-else-if="scoreBand === 'mid'" class="btn btn-secondary" :to="{ path: '/growth', query: { job: jobTitle } }" @click="onNextAction('growth')">同岗位成长</router-link>
+          <router-link v-else class="btn btn-secondary" :to="retryHref" @click="onRetryFromReport">同岗位再练一次</router-link>
+
+          <router-link class="btn btn-secondary" :to="fullSetupHref" @click="onNextAction('full_setup')">
+            {{ scoreBand === "high" ? "挑战更高难度" : "完整设置" }}
+          </router-link>
+        </div>
+        <div class="cta-row">
+          <router-link class="btn btn-ghost" to="/weekly" @click="onWeeklyClick">本周训练{{ weeklyCount != null ? `（${weeklyCount} 场）` : "" }}</router-link>
+          <router-link class="btn btn-ghost" to="/wrong-book" @click="onWrongClick">错题本{{ wrongOpen != null ? `（${wrongOpen} 题）` : "" }}</router-link>
+          <button v-if="!isSample && !isQuick" type="button" class="btn btn-ghost" @click="exportPdf">导出 PDF</button>
+          <button v-if="!isSample && !isQuick" type="button" class="btn btn-ghost" :disabled="reportBusy" @click="toggleShare">{{ shareBusy ? "生成中…" : "分享" }}</button>
           <button type="button" class="btn btn-ghost" @click="printReport">打印</button>
           <button v-if="!isSample && !isQuick" type="button" class="btn btn-ghost btn-small" :disabled="reportBusy || !regen.allowed" :title="regen.reason || ''" @click="onRegenerate">{{ regenBusy ? "生成中…" : "重新生成报告" }}</button>
           <router-link class="btn btn-ghost" to="/history">返回历史记录</router-link>
@@ -1671,6 +1740,11 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 @media (max-width: 640px) {
   .report-jump {
     top: 64px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .qa-detail summary {
+    min-height: 44px;
   }
 
   /* 移动端岗位名已足够说明，隐藏后缀避免「·」单独折到行尾。 */

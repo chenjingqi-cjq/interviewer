@@ -1,12 +1,17 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { getGrowth, listInterviewJobTitles } from "@/api/index.js";
+import { getGrowth, getWeeklyReport, listInterviewJobTitles, listWrongQuestions } from "@/api/index.js";
 import { useQuickStart } from "@/composables/useQuickStart.js";
+import { recognitionSupported } from "@/composables/useInterviewMedia.js";
+import { detectServerAsr } from "@/composables/useServerAsr.js";
+import { useConsentModalStore } from "@/stores/consentModal.js";
 import { useLatestOnly } from "@/composables/ui.js";
 import { INTERVIEW_PRESET_KEY } from "@/stores/ui.js";
 import { formatDate } from "@/utils/format.js";
+import { track } from "@/utils/track.js";
 import ScoreTrendChart from "@/components/growth/ScoreTrendChart.vue";
+import GrowthLadder from "@/components/growth/GrowthLadder.vue";
 
 const MODE_LABELS = {
   quick: "快速",
@@ -33,6 +38,55 @@ const selectedJob = ref("");
 const growth = ref(null);
 const loading = ref(true);
 const error = ref("");
+const activeTab = ref("ladder");
+// 周报与错题入口：数量懒加载一次，失败只隐藏数量。
+const wrongOpen = ref(null);
+const weeklyCount = ref(null);
+async function loadQuickEntries() {
+  try {
+    const data = await listWrongQuestions({ status: "open", page_size: 1 });
+    wrongOpen.value = Number(data && data.total) || 0;
+  } catch (_error) {
+    wrongOpen.value = null;
+  }
+  try {
+    const data = await getWeeklyReport();
+    weeklyCount.value = Number(data && data.current && data.current.interviews) || 0;
+  } catch (_error) {
+    weeklyCount.value = null;
+  }
+}
+// 语音作答能力与当前选择：任一识别可用即可选语音，发起前可切换一次。
+const serverAsrReady = ref(false);
+const voiceSupported = computed(() => recognitionSupported || serverAsrReady.value);
+const answerMode = ref(recognitionSupported ? "voice" : "text");
+
+function chooseAnswerMode(mode) {
+  if (mode === "voice" && !voiceSupported.value) return;
+  answerMode.value = mode;
+  useConsentModalStore().preferMedia = mode === "voice";
+  track("voice_mode_selected", { source: "growth", mode });
+}
+
+const growthLevel = computed(() =>
+  growth.value && growth.value.growth_level ? growth.value.growth_level : null,
+);
+const levelHistoryMap = computed(() => {
+  const map = new Map();
+  const history = (growthLevel.value && growthLevel.value.history) || [];
+  history.forEach((item) => map.set(item.interview_id, item));
+  return map;
+});
+const timelineWithLevels = computed(() =>
+  timeline.value.map((item) => {
+    const level = levelHistoryMap.value.get(item.interview_id);
+    return {
+      ...item,
+      level: level ? level.code : "",
+      promoted: level ? level.promoted : false,
+    };
+  }),
+);
 
 const sessions = computed(() => Number(growth.value && growth.value.sessions) || 0);
 const summary = computed(() => (growth.value && growth.value.summary) || null);
@@ -113,9 +167,11 @@ function onJobChange() {
 
 async function startGrowth() {
   if (!selectedJob.value || quickBusy.value) return;
+  const useVoice = answerMode.value === "voice" && voiceSupported.value;
+  useConsentModalStore().preferMedia = useVoice;
   const created = await startQuick(selectedJob.value, {
     source: "growth",
-    speechInput: true,
+    speechInput: useVoice,
   });
   if (created && created.interview_id) {
     router.push(`/interview/${created.interview_id}?mode=quick&source=growth`);
@@ -143,9 +199,16 @@ async function init() {
     selectedJob.value = jobOptions.value[0].job_title;
   }
   await loadGrowth(selectedJob.value);
+  loadQuickEntries();
 }
 
-onMounted(init);
+onMounted(() => {
+  detectServerAsr().then((ok) => {
+    serverAsrReady.value = ok;
+    if (ok && !recognitionSupported) answerMode.value = "voice";
+  });
+  init();
+});
 </script>
 
 <template>
@@ -175,15 +238,38 @@ onMounted(init);
               </option>
             </select>
           </div>
+          <div class="answer-mode">
+            <span class="label">作答方式</span>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              :disabled="!voiceSupported"
+              @click="chooseAnswerMode(answerMode === 'voice' ? 'text' : 'voice')"
+            >
+              {{ answerMode === "voice" ? "语音（切换为文字）" : "文字（切换为语音）" }}
+            </button>
+            <span v-if="!voiceSupported" class="muted">当前环境不支持语音，将使用文字作答</span>
+          </div>
         </div>
       </header>
 
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="quickError" class="error" role="alert">{{ quickError }}</p>
 
+      <div class="actions quick-entry-row">
+        <router-link class="btn btn-ghost btn-small" to="/weekly" @click="track('entry_click', { source: 'growth_weekly' })">
+          本周训练{{ weeklyCount != null ? `（${weeklyCount} 场）` : "" }}
+        </router-link>
+        <router-link class="btn btn-ghost btn-small" to="/wrong-book" @click="track('entry_click', { source: 'growth_wrong' })">
+          错题本{{ wrongOpen != null ? `（${wrongOpen} 题）` : "" }}
+        </router-link>
+      </div>
+
       <div v-if="loading" class="empty">正在汇总成长数据…</div>
 
       <template v-else-if="!error && growth">
+        <GrowthLadder :level="growthLevel" />
+
         <div v-if="sessions === 0" class="empty-card">
           <p class="empty-title">
             {{ selectedJob ? `「${selectedJob}」还没有已完成的面试` : "还没有可复盘的面试" }}
@@ -239,19 +325,26 @@ onMounted(init);
             </div>
           </div>
 
+          <nav class="growth-tabs" aria-label="成长数据分段">
+            <button type="button" :class="{ on: activeTab === 'ladder' }" @click="activeTab = 'ladder'">阶梯</button>
+            <button type="button" :class="{ on: activeTab === 'trend' }" @click="activeTab = 'trend'">趋势</button>
+            <button type="button" :class="{ on: activeTab === 'weak' }" @click="activeTab = 'weak'">薄弱</button>
+            <button type="button" :class="{ on: activeTab === 'sessions' }" @click="activeTab = 'sessions'">场次</button>
+          </nav>
+
           <p v-if="sessions === 1" class="hint-line">
             再完成 1 场「{{ selectedJob || "同岗位" }}」面试，就能看到成长曲线。
           </p>
 
-          <section class="panel">
+          <section v-show="activeTab === 'trend'" class="panel">
             <div class="panel-head">
               <h2>得分曲线</h2>
               <span class="mono muted">最近 {{ sessions }} 场</span>
             </div>
-            <ScoreTrendChart :items="timeline" />
+            <ScoreTrendChart :items="timelineWithLevels" />
           </section>
 
-          <div class="two-col">
+          <div v-show="['trend', 'weak'].includes(activeTab)" class="two-col">
             <section class="panel">
               <div class="panel-head">
                 <h2>六维变化</h2>
@@ -303,7 +396,7 @@ onMounted(init);
             </section>
           </div>
 
-          <section class="panel">
+          <section v-show="activeTab === 'weak'" class="panel">
             <div class="panel-head">
               <h2>下一步练什么</h2>
             </div>
@@ -331,7 +424,7 @@ onMounted(init);
             </div>
           </section>
 
-          <section class="panel">
+          <section v-show="activeTab === 'sessions'" class="panel">
             <div class="panel-head">
               <h2>场次时间线</h2>
               <span class="mono muted">最近 {{ sessions }} 场</span>
@@ -345,6 +438,10 @@ onMounted(init);
               >
                 <span class="time-date">{{ formatDate(item.created_at) }}</span>
                 <span class="time-mode">{{ modeLabel(item.mode) }}</span>
+                <span v-if="levelHistoryMap.get(item.interview_id)" class="time-level">
+                  {{ levelHistoryMap.get(item.interview_id).code }} {{ levelHistoryMap.get(item.interview_id).name }}
+                  <b v-if="levelHistoryMap.get(item.interview_id).promoted">晋级</b>
+                </span>
                 <span class="time-score">{{ item.total_score }} 分</span>
                 <span class="time-delta" :class="deltaClass(item.delta)">
                   {{ deltaText(item.delta) }}
@@ -418,6 +515,21 @@ onMounted(init);
 .job-picker select {
   width: 100%;
   padding: 8px 10px;
+}
+
+.answer-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.answer-mode .btn {
+  white-space: nowrap;
+}
+
+.quick-entry-row {
+  margin: 12px 0 4px;
 }
 
 .stats {
@@ -724,5 +836,43 @@ onMounted(init);
     width: 100%;
     min-height: 44px;
   }
+}
+
+.growth-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 18px 0 4px;
+  overflow-x: auto;
+}
+
+.growth-tabs button {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.growth-tabs button.on {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: #fff;
+}
+
+.time-level {
+  color: var(--signal);
+  font-size: 11px;
+}
+
+.time-level b {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+  font-weight: 600;
 }
 </style>

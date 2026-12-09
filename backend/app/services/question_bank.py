@@ -831,6 +831,8 @@ def _choose(
     available_skills: set[str] | None = None,
     covered_skills: set[str] | None = None,
     priority_skills: set[str] | None = None,
+    job_family: str = "",
+    industry: str = "",
 ) -> dict | None:
     candidates = [
         question for question in pool
@@ -871,6 +873,12 @@ def _choose(
 
     candidates.sort(
         key=lambda q: (
+            0
+            if job_family and str(q.get("job_family") or "") == job_family
+            else (1 if job_family else 0),
+            0
+            if industry and str(q.get("industry") or "") == industry
+            else (1 if industry else 0),
             skill_tier(q),
             tier(q),
             -hits.get(q["id"], 0),
@@ -953,6 +961,30 @@ def _plan_for(count: int) -> list[str]:
     return _PLANS.get(count) or _PLANS[12][:count]
 
 
+# 岗位族：按岗位标题自动归类，供题库优先匹配与后台校正。
+JOB_FAMILY_KEYWORDS = (
+    ("backend", ("后端", "服务端", "java", "go", "golang", "python", "架构")),
+    ("frontend", ("前端", "web", "vue", "react", "小程序", "客户端")),
+    ("product", ("产品", "pm", "需求")),
+    ("data", ("数据", "算法", "机器学习", "bi", "分析")),
+    ("testing", ("测试", "qa", "质量")),
+    ("ops", ("运营", "市场", "增长", "用户运营")),
+    ("hr", ("人力", "招聘", "hr", "人事")),
+    ("design", ("设计", "ui", "ux", "交互")),
+)
+
+
+def job_family_of(job_title: str) -> str:
+    """把岗位标题归入基础岗位族；识别不了返回空串。"""
+    text = (job_title or "").strip().lower()
+    if not text:
+        return ""
+    for family, keywords in JOB_FAMILY_KEYWORDS:
+        if any(keyword in text for keyword in keywords):
+            return family
+    return ""
+
+
 def _bank_questions(domain: str) -> list[dict]:
     """从题库读取已审核通过的题目，映射为原有题目结构。"""
     try:
@@ -989,6 +1021,8 @@ def _bank_questions(domain: str) -> list[dict]:
                 "hint": row["hint"] or "",
                 "skill_tags": loads(row["skill_tags_json"], []) or [],
                 "domain": row["domain"] or domain,
+                "industry": (row["industry"] if "industry" in row.keys() else "") or "",
+                "job_family": (row["job_family"] if "job_family" in row.keys() else "") or "",
             }
         )
     return questions
@@ -1094,6 +1128,8 @@ def pick_questions(
     focus_knowledge: str = "",
     user_id: int | None = None,
     target_skills: list[str] | None = None,
+    job_family: str = "",
+    industry: str = "",
 ) -> list[dict]:
     # 快速体验允许 3 题；正式模式仍保持至少 5 题。
     minimum = 3 if mode == "quick" else 5
@@ -1183,16 +1219,19 @@ def pick_questions(
             question = _choose(
                 category, desired, used_ids, last_category, hits, db_pool,
                 recent_ids, order, available_folded, covered_skills, priority_folded,
+                job_family, industry,
             )
         if question is None:
             question = _choose(
                 category, desired, used_ids, last_category, hits, static_pool,
                 recent_ids, order, available_folded, covered_skills, priority_folded,
+                job_family, industry,
             )
         if question is None:
             question = _choose(
                 category, desired, used_ids, last_category, hits, fallback_pool,
                 recent_ids, order, available_folded, covered_skills, priority_folded,
+                job_family, industry,
             )
         if question is None:
             break

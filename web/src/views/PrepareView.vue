@@ -6,6 +6,7 @@ import { track } from "@/utils/track.js";
 import { ensureConsents } from "@/composables/useConsents.js";
 import { useQuickStart } from "@/composables/useQuickStart.js";
 import { useInterviewMedia, describeMediaError, recognitionSupported } from "@/composables/useInterviewMedia.js";
+import { detectServerAsr } from "@/composables/useServerAsr.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
 import { useNotice } from "@/composables/ui.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
@@ -24,10 +25,24 @@ const errorMessage = ref("");
 let interviewStarted = false;
 
 /* ---------------- 极速体验（无需面试 id） ---------------- */
-const { jobs: QUICK_JOBS, busy: quickBusy, error: quickError, startQuick } = useQuickStart();
-const quickJob = ref(QUICK_JOBS[0]);
-const quickAnswerMode = ref("text"); // text | voice
-const quickVoiceSupported = recognitionSupported;
+const { jobs: QUICK_JOBS, busy: quickBusy, error: quickError, needRegister: quickNeedRegister, startQuick } = useQuickStart();
+// 报告页复练会带 job 参数：优先预选，不在内置岗位里时临时加入可选列表。
+const jobParam = String(route.query.job || "").trim().slice(0, 20);
+const quickJobs = ref(
+  jobParam && !QUICK_JOBS.includes(jobParam) ? [jobParam, ...QUICK_JOBS] : [...QUICK_JOBS],
+);
+const quickJob = ref(jobParam || QUICK_JOBS[0]);
+const quickAnswerMode = ref(recognitionSupported ? "voice" : "text"); // text | voice
+const serverAsrReady = ref(false);
+const quickVoiceSupported = computed(() => recognitionSupported || serverAsrReady.value);
+
+/** 作答方式切换：同步采集偏好，并记录选择位置。 */
+function chooseQuickAnswerMode(mode) {
+  if (mode === "voice" && !quickVoiceSupported.value) return;
+  quickAnswerMode.value = mode;
+  useConsentModalStore().preferMedia = mode === "voice";
+  track("voice_mode_selected", { source: "prepare", mode });
+}
 
 async function startSelectedQuick() {
   clear();
@@ -142,6 +157,10 @@ watch(id, () => {
   load();
 });
 onMounted(() => {
+  detectServerAsr().then((ok) => {
+    serverAsrReady.value = ok;
+    if (ok && !recognitionSupported) quickAnswerMode.value = "voice";
+  });
   if (isQuick.value) {
     phase.value = "quick";
     return;
@@ -448,12 +467,12 @@ function skipToInterview() {
         <div class="card-head">
           <div>
             <h2 class="card-title">极速体验</h2>
-            <p class="muted">5 道核心题 · 约 5 分钟 · 可选文字或语音作答 · 无需上传文件</p>
+            <p class="muted">5 道核心题 · 约 5 分钟 · 默认语音作答 · 无需上传文件</p>
           </div>
         </div>
         <div class="quick-jobs">
           <button
-            v-for="job in QUICK_JOBS"
+            v-for="job in quickJobs"
             :key="job"
             type="button"
             class="quick-job"
@@ -469,20 +488,20 @@ function skipToInterview() {
           <button
             type="button"
             class="quick-job"
-            :class="{ active: quickAnswerMode === 'text' }"
-            :disabled="quickBusy"
-            @click="quickAnswerMode = 'text'"
+            :class="{ active: quickAnswerMode === 'voice' }"
+            :disabled="quickBusy || !quickVoiceSupported"
+            @click="chooseQuickAnswerMode('voice')"
           >
-            文字作答
+            语音作答{{ quickVoiceSupported ? "（推荐）" : "（当前浏览器不支持）" }}
           </button>
           <button
             type="button"
             class="quick-job"
-            :class="{ active: quickAnswerMode === 'voice' }"
-            :disabled="quickBusy || !quickVoiceSupported"
-            @click="quickAnswerMode = 'voice'"
+            :class="{ active: quickAnswerMode === 'text' }"
+            :disabled="quickBusy"
+            @click="chooseQuickAnswerMode('text')"
           >
-            语音问答{{ quickVoiceSupported ? "" : "（当前浏览器不支持）" }}
+            文字作答
           </button>
         </div>
         <div class="actions">
@@ -491,7 +510,10 @@ function skipToInterview() {
           </button>
           <router-link class="btn btn-ghost" to="/report/sample">先看看示例报告</router-link>
         </div>
-        <p class="field-hint">游客可直接体验 1 次；登录后可解锁完整面试与报告。</p>
+        <p v-if="quickNeedRegister" class="field-hint">
+          游客体验次数已用完，<router-link to="/login">注册</router-link>后可继续练习并保留记录。
+        </p>
+        <p class="field-hint">游客可直接体验 2 场；登录后可解锁完整面试与报告。</p>
       </div>
     </template>
 

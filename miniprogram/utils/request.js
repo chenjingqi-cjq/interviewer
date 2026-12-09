@@ -130,10 +130,53 @@ function post(url, data, options) {
   return request(Object.assign({}, options || {}, { url: url, method: 'POST', data: data || {} }));
 }
 
+/** 上传本地文件（简历、答题录音）；返回后端 JSON。 */
+function upload(url, filePath, formData, options) {
+  const opts = options || {};
+  return new Promise(function (resolve, reject) {
+    const header = {};
+    const token = getToken();
+    if (token) {
+      header.Authorization = 'Bearer ' + token;
+    }
+    wx.uploadFile({
+      url: joinUrl(url),
+      filePath: filePath,
+      name: opts.name || 'file',
+      formData: formData || {},
+      header: header,
+      timeout: 30000,
+      success: function (res) {
+        let body = res.data;
+        try {
+          body = typeof body === 'string' ? JSON.parse(body || '{}') : body;
+        } catch (error) {
+          body = {};
+        }
+        const info = errorOf(body);
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve(body || {});
+          return;
+        }
+        const failed = new Error(info.message || '上传失败（' + res.statusCode + '）');
+        failed.code = info.code || 'HTTP_' + res.statusCode;
+        failed.status = res.statusCode;
+        reject(failed);
+      },
+      fail: function () {
+        const networkError = new Error('上传失败，请检查网络');
+        networkError.code = 'NETWORK_ERROR';
+        reject(networkError);
+      }
+    });
+  });
+}
+
 module.exports = {
   request: request,
   get: get,
   post: post,
+  upload: upload,
   getToken: getToken,
   clearAuth: clearAuth
 };

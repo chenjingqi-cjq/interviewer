@@ -27,7 +27,7 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
 from ..db import db_session
-from ..services import ai_log, asr, llm, tts
+from ..services import ai_log, analytics, asr, llm, tts
 from ..services.auth import resolve_session
 
 router = APIRouter(tags=["voice"])
@@ -57,6 +57,7 @@ class VoiceSession:
     tts_voice: str = "female_warm"
     tts_rate: float = 1.0
     tts_enabled: bool = False
+    user_id: int | None = None
 
 
 def _int(value: Any, default: int) -> int:
@@ -126,6 +127,7 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
                 tts_voice=tts_voice,
                 tts_rate=tts_rate,
                 tts_enabled=tts_enabled,
+                user_id=user["id"],
             )
 
     topic = str(payload.get("topic") or "通用岗位").strip()[:80]
@@ -142,6 +144,7 @@ def _load_session(user: dict, payload: dict) -> VoiceSession:
         tts_voice=tts_voice,
         tts_rate=tts_rate,
         tts_enabled=tts_enabled,
+        user_id=user["id"],
     )
 
 
@@ -295,38 +298,52 @@ async def _stream_turn(
     tts_buffer = ""
     tts_seq = 0
     tts_started = False
+    first_audio_ms: int | None = None
     await _send(websocket, lock, {"type": "turn.start", "turn_id": turn_id})
 
-    async def emit_tts(sentence: str) -> None:
-        nonlocal tts_seq, tts_started
-        text = sentence.strip()
-        if not session.tts_enabled or not text:
-            return
-        try:
-            audio, mime, _cached = await run_in_threadpool(
-                tts.synthesize_cached, text, session.tts_voice, session.tts_rate
-            )
-        except Exception:
-            return
-        if not audio:
-            return
-        if not tts_started:
-            tts_started = True
+    # TTS 独立队列：文本 delta 先发，音频按句异步合成，避免阻塞主文本流。
+    tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def tts_worker() -> None:
+        nonlocal tts_seq, tts_started, first_audio_ms
+        while True:
+            sentence = await tts_queue.get()
+            if sentence is None:
+                break
+            text = sentence.strip()
+            if not text:
+                continue
+            try:
+                audio, mime, _cached = await run_in_threadpool(
+                    tts.synthesize_cached, text, session.tts_voice, session.tts_rate
+                )
+            except Exception:
+                continue
+            if not audio:
+                continue
+            if not tts_started:
+                tts_started = True
+                await _send(
+                    websocket, lock,
+                    {"type": "tts.start", "turn_id": turn_id, "mime": mime},
+                )
+            tts_seq += 1
             await _send(
                 websocket, lock,
-                {"type": "tts.start", "turn_id": turn_id, "mime": mime},
+                {
+                    "type": "tts.delta",
+                    "turn_id": turn_id,
+                    "seq": tts_seq,
+                    "mime": mime,
+                    "audio": base64.b64encode(audio).decode("ascii"),
+                },
             )
-        tts_seq += 1
-        await _send(
-            websocket, lock,
-            {
-                "type": "tts.delta",
-                "turn_id": turn_id,
-                "seq": tts_seq,
-                "mime": mime,
-                "audio": base64.b64encode(audio).decode("ascii"),
-            },
-        )
+            if first_audio_ms is None:
+                first_audio_ms = int((time.perf_counter() - started) * 1000)
+        if tts_started:
+            await _send(websocket, lock, {"type": "tts.end", "turn_id": turn_id})
+
+    tts_task = asyncio.create_task(tts_worker()) if session.tts_enabled else None
 
     async def push_delta(chunk: str) -> None:
         nonlocal tts_buffer
@@ -339,7 +356,7 @@ async def _stream_turn(
             tts_buffer += chunk
             sentences, tts_buffer = _take_sentences(tts_buffer)
             for sentence in sentences:
-                await emit_tts(sentence)
+                tts_queue.put_nowait(sentence)
 
     try:
         try:
@@ -362,13 +379,30 @@ async def _stream_turn(
                     await push_delta(chunk)
                     await asyncio.sleep(0.03)
     except asyncio.CancelledError:
+        if tts_task is not None and not tts_task.done():
+            tts_task.cancel()
         raise
 
-    if session.tts_enabled and tts_buffer.strip():
-        await emit_tts(tts_buffer)
-        tts_buffer = ""
-    if tts_started:
-        await _send(websocket, lock, {"type": "tts.end", "turn_id": turn_id})
+    if tts_task is not None:
+        if tts_buffer.strip():
+            tts_queue.put_nowait(tts_buffer)
+            tts_buffer = ""
+        tts_queue.put_nowait(None)
+        try:
+            await tts_task
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+    if first_audio_ms is not None and session.user_id:
+        await run_in_threadpool(
+            analytics.record_event,
+            session.user_id,
+            "voice_turn",
+            {"first_audio_ms": first_audio_ms, "latency_ms": first_audio_ms},
+            session.interview_id,
+        )
 
     full = "".join(parts).strip()
     latency_ms = int((time.perf_counter() - started) * 1000)

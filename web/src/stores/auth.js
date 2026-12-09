@@ -76,6 +76,8 @@ export const useAuthStore = defineStore("auth", {
     async register(payload) {
       const data = await registerRequest(payload);
       this.setSession(data && data.token, (data && data.user) || null);
+      // 与登录路径一致：注册后认领当前浏览器游客令牌下的记录。
+      await this.claimGuestRecords();
       return data;
     },
 

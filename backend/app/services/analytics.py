@@ -1,4 +1,4 @@
-"""核心埋点事件记录：19 个白名单事件，统一写入 analytics_events。"""
+"""核心埋点事件记录：白名单事件统一写入 analytics_events。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,18 @@ EVENT_NAMES = (
     "report_dwell",
     "feedback_open",
     "share_click",
+    # 报告页复练：与单题重答 interview_retry 区分，用于漏斗最后一步。
+    "retry_from_report",
+    # 语音作答选择与降级、极速模式轻量追问。
+    "voice_mode_selected",
+    "voice_fallback",
+    "followup_triggered",
+    "followup_answered",
+    "followup_skip",
+    # 实时语音回合耗时：first_audio_ms / latency_ms 供后台健康页读取。
+    "voice_turn",
+    # 报告后下一步分流点击：source 记录分数段与动作。
+    "next_action_click",
 )
 
 EVENT_LABELS = {
@@ -56,6 +68,14 @@ EVENT_LABELS = {
     "report_dwell": "报告页停留",
     "feedback_open": "打开反馈",
     "share_click": "点击分享",
+    "retry_from_report": "报告复练",
+    "voice_mode_selected": "选择作答方式",
+    "voice_fallback": "语音降级文字",
+    "followup_triggered": "触发追问",
+    "followup_answered": "回答追问",
+    "followup_skip": "跳过追问",
+    "voice_turn": "语音回合耗时",
+    "next_action_click": "报告下一步点击",
 }
 
 

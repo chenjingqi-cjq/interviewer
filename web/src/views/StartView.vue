@@ -5,6 +5,7 @@ import { listWeakPoints } from "@/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useQuickStart } from "@/composables/useQuickStart.js";
 import { recognitionSupported } from "@/composables/useInterviewMedia.js";
+import { detectServerAsr } from "@/composables/useServerAsr.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
 import { formatDate } from "@/utils/format.js";
 import { track } from "@/utils/track.js";
@@ -15,12 +16,17 @@ const auth = useAuthStore();
 const { jobs, busy, error, startQuick } = useQuickStart();
 
 const step = ref(1);
-const initialJob = typeof route.query.job === "string" && jobs.includes(route.query.job)
-  ? route.query.job
-  : jobs[0];
+const jobParam = typeof route.query.job === "string" ? route.query.job.trim().slice(0, 20) : "";
+const initialJob = jobParam || jobs[0];
 const job = ref(initialJob);
-const answerMode = ref("text"); // text | voice
-const voiceSupported = recognitionSupported;
+const jobChoices = computed(() => {
+  const list = [...jobs];
+  if (initialJob && !list.includes(initialJob)) list.unshift(initialJob);
+  return list;
+});
+const answerMode = ref(recognitionSupported ? "voice" : "text"); // text | voice
+const serverAsrReady = ref(false);
+const voiceSupported = computed(() => recognitionSupported || serverAsrReady.value);
 const agreed = ref(false);
 const localError = ref("");
 const deviceOpen = ref(false);
@@ -32,6 +38,10 @@ const isLast = computed(() => step.value === 3);
 
 onMounted(async () => {
   track("start_view", { job: job.value, logged_in: auth.isLoggedIn });
+  detectServerAsr().then((ok) => {
+    serverAsrReady.value = ok;
+    if (ok && !recognitionSupported) answerMode.value = "voice";
+  });
   if (!auth.isLoggedIn || auth.isGuest) return;
   try {
     const res = await listWeakPoints(3);
@@ -49,6 +59,14 @@ function goStep(next) {
 
 function chooseJob(value) {
   job.value = value;
+}
+
+/** 作答方式切换：同步采集偏好，并记录选择位置。 */
+function chooseAnswerMode(mode) {
+  if (mode === "voice" && !voiceSupported.value) return;
+  answerMode.value = mode;
+  useConsentModalStore().preferMedia = mode === "voice";
+  track("voice_mode_selected", { source: "start", mode });
 }
 
 async function begin() {
@@ -116,7 +134,7 @@ async function begin() {
           </aside>
           <div class="job-grid">
             <button
-              v-for="item in jobs"
+              v-for="item in jobChoices"
               :key="item"
               type="button"
               class="job-option"
@@ -132,19 +150,8 @@ async function begin() {
 
         <div v-else-if="step === 2" class="panel-body">
           <h2>选一种作答方式</h2>
-          <p class="panel-note">文字作答不需要麦克风；语音问答会调用浏览器语音识别，边说边转成文字。</p>
+          <p class="panel-note">推荐语音作答：题目会语音播报，你直接说话，系统自动转写用于评分；不方便说话时可切换文字。</p>
           <div class="answer-mode-grid" role="radiogroup" aria-label="作答方式">
-            <button
-              type="button"
-              class="job-option"
-              role="radio"
-              :aria-checked="answerMode === 'text'"
-              :class="{ on: answerMode === 'text' }"
-              @click="answerMode = 'text'"
-            >
-              <span class="job-option-main">文字作答</span>
-              <span class="job-option-sub">键盘输入，不需要麦克风</span>
-            </button>
             <button
               type="button"
               class="job-option"
@@ -152,10 +159,21 @@ async function begin() {
               :aria-checked="answerMode === 'voice'"
               :class="{ on: answerMode === 'voice' }"
               :disabled="!voiceSupported"
-              @click="answerMode = 'voice'"
+              @click="chooseAnswerMode('voice')"
             >
-              <span class="job-option-main">语音问答</span>
-              <span class="job-option-sub">{{ voiceSupported ? "麦克风作答，自动转成文字" : "当前浏览器不支持语音识别" }}</span>
+              <span class="job-option-main">语音作答（推荐）</span>
+              <span class="job-option-sub">{{ voiceSupported ? "麦克风作答，主屏不显示回答文本" : "当前浏览器不支持语音识别" }}</span>
+            </button>
+            <button
+              type="button"
+              class="job-option"
+              role="radio"
+              :aria-checked="answerMode === 'text'"
+              :class="{ on: answerMode === 'text' }"
+              @click="chooseAnswerMode('text')"
+            >
+              <span class="job-option-main">文字作答</span>
+              <span class="job-option-sub">不方便说话时使用，键盘输入</span>
             </button>
           </div>
           <div class="env-list">
@@ -167,7 +185,7 @@ async function begin() {
             {{ deviceOpen ? "收起设备说明" : "看看设备要求" }}
           </button>
           <div v-if="deviceOpen" class="device-note">
-            文字作答只需要键盘；选择语音问答时请允许浏览器使用麦克风，识别结果会自动填入回答框。这一场不会调用摄像头。
+            语音作答需要允许浏览器使用麦克风，识别结果仅用于评分，答题主屏不显示文本；也可以随时切回文字作答。这一场不会调用摄像头。
           </div>
         </div>
 

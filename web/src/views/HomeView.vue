@@ -16,8 +16,12 @@ import { INTERVIEW_PRESET_KEY } from "@/stores/ui.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useNotice } from "@/composables/ui.js";
 import { useQuickStart } from "@/composables/useQuickStart.js";
+import { recognitionSupported } from "@/composables/useInterviewMedia.js";
+import { detectServerAsr } from "@/composables/useServerAsr.js";
+import { useConsentModalStore } from "@/stores/consentModal.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 import OnboardingTour from "@/components/OnboardingTour.vue";
+import BottomSheet from "@/components/ui/BottomSheet.vue";
 
 const router = useRouter();
 const route = useRoute();
@@ -77,11 +81,35 @@ async function loadAnnouncements() {
 }
 
 /* ---------------- 首屏直接开练（5 题极速体验） ---------------- */
-const { jobs: quickJobs, busy: quickBusy, error: quickError, startQuick } = useQuickStart();
+const { jobs: quickJobs, busy: quickBusy, error: quickError, needRegister: quickNeedRegister, startQuick } = useQuickStart();
 const quickJob = ref(quickJobs[0]);
 const agreed = ref(false);
 const consentHint = ref("");
 const startHint = computed(() => consentHint.value || quickError.value);
+const serverAsrReady = ref(false);
+const voiceSupported = computed(() => recognitionSupported || serverAsrReady.value);
+const answerMode = ref("voice"); // voice | text
+
+/** 作答方式切换：同步采集偏好，并记录选择位置。 */
+function chooseAnswerMode(mode) {
+  if (mode === "voice" && !voiceSupported.value) return;
+  answerMode.value = mode;
+  useConsentModalStore().preferMedia = mode === "voice";
+  track("voice_mode_selected", { source: "home", mode });
+}
+const pickerOpen = ref(false);
+const showMore = ref(false);
+
+function openStartPicker() {
+  consentHint.value = "";
+  track("entry_click", { source: "hero_primary", job: quickJob.value });
+  pickerOpen.value = true;
+}
+
+/** 岗位切换只更新本地选择，确认开始（startFromHero）时再上报，避免反复点击挤占事件配额。 */
+function selectQuickJob(job) {
+  quickJob.value = job;
+}
 
 const latestFinished = computed(() => (finished.value.items || [])[0] || null);
 const proof = computed(() => {
@@ -125,9 +153,17 @@ async function startFromHero() {
     consentHint.value = "请先勾选同意《用户协议》与《隐私政策》";
     return;
   }
-  const created = await startQuick(quickJob.value, { source: "home_hero" });
+  // 语音优先：支持的浏览器默认麦克风作答，不支持时自动降级文字。
+  const useVoice = answerMode.value === "voice" && voiceSupported.value;
+  useConsentModalStore().preferMedia = useVoice;
+  track("entry_click", { source: "hero_job", job: quickJob.value });
+  const created = await startQuick(quickJob.value, {
+    source: "hero",
+    speechInput: useVoice,
+  });
   if (created && created.interview_id) {
-    router.push(`/interview/${created.interview_id}?mode=quick`);
+    pickerOpen.value = false;
+    router.push(`/interview/${created.interview_id}?mode=quick&source=home`);
   }
 }
 
@@ -282,6 +318,10 @@ function setupReveal() {
 }
 
 onMounted(() => {
+  track("home_view", { logged_in: auth.isLoggedIn });
+  detectServerAsr().then((ok) => {
+    serverAsrReady.value = ok;
+  });
   onMountedLoad();
   loadAnnouncements();
   animateCounts();
@@ -382,7 +422,7 @@ async function markDone(planId) {
 </script>
 
 <template>
-  <div class="landing">
+  <div class="landing" :class="{ 'show-more': showMore }">
     <!-- 站内公告 -->
     <div v-if="visibleAnnouncements.length" class="wrap announce-stack" aria-label="站内公告">
       <div
@@ -435,25 +475,33 @@ async function markDone(planId) {
                 class="start-job"
                 :class="{ active: quickJob === job }"
                 :aria-pressed="quickJob === job ? 'true' : 'false'"
-                @click="quickJob = job"
+                @click="selectQuickJob(job)"
               >{{ job }}</button>
             </div>
             <div class="start-actions">
-              <router-link
+              <button
+                type="button"
                 class="btn btn-signal btn-large"
-                :to="{ path: '/start', query: { job: quickJob } }"
-                @click="track('entry_click', { source: 'hero_start' })"
+                :disabled="quickBusy"
+                @click="openStartPicker"
               >
-                先练 5 题
+                {{ quickBusy ? "正在准备…" : "进入模拟面试" }}
                 <span class="btn-arrow" aria-hidden="true">→</span>
-              </router-link>
+              </button>
+              <router-link
+                class="start-sample"
+                :to="{ path: '/start', query: { job: quickJob } }"
+                @click="track('entry_click', { source: 'hero_more' })"
+              >更多设置</router-link>
               <a
                 class="start-sample"
                 href="#/report/sample"
                 @click="track('entry_click', { source: 'hero_sample' })"
               >先看示例报告</a>
             </div>
-            <p class="start-meta">约 5 分钟，不用上传简历</p>
+            <p class="start-meta">
+              {{ voiceSupported ? "语音作答 · 约 5 分钟 · 不用上传简历" : "文字作答 · 约 5 分钟 · 不用上传简历" }}
+            </p>
           </div>
           <ul class="trust">
             <li v-for="item in ['不用注册', '5 道题', '文字 / 语音作答']" :key="item">
@@ -508,7 +556,7 @@ async function markDone(planId) {
     </section>
 
     <!-- 2. 指标条 -->
-    <div class="metrics">
+    <div class="metrics home-marketing">
       <div class="wrap metrics-inner">
         <span><b class="mono">{{ shown.industries }}</b> 个行业</span>
         <span><b class="mono">{{ shown.positions }}</b> 个岗位</span>
@@ -521,6 +569,12 @@ async function markDone(planId) {
     <!-- 4. 新手 3 步清单（Hero 之后） -->
     <div class="tour-slot wrap reveal">
       <OnboardingTour />
+    </div>
+
+    <div class="wrap home-more-row">
+      <button type="button" class="btn btn-ghost btn-small home-more-toggle" @click="showMore = !showMore">
+        {{ showMore ? "收起产品介绍" : "了解产品与报告样例" }}
+      </button>
     </div>
 
     <!-- 3. 我的练习（仅登录后） -->
@@ -650,7 +704,7 @@ async function markDone(planId) {
     </section>
 
     <!-- 5. 报告预览 -->
-    <section class="section report-preview reveal">
+    <section class="section report-preview reveal home-marketing">
       <div class="wrap report-grid">
         <div class="report-stage">
           <span class="sample-tag mono">示例报告 · SAMPLE</span>
@@ -701,7 +755,7 @@ async function markDone(planId) {
       </div>
     </section>
     <!-- 7. 岗位 -->
-    <section class="section jobs reveal">
+    <section class="section jobs reveal home-marketing">
       <div class="wrap">
         <div class="sec-head">
           <div>
@@ -727,7 +781,7 @@ async function markDone(planId) {
     </section>
 
     <!-- 8. FAQ -->
-    <section id="faq" class="section faq reveal">
+    <section id="faq" class="section faq reveal home-marketing">
       <div class="wrap">
         <div class="sec-head">
           <div>
@@ -753,7 +807,7 @@ async function markDone(planId) {
     </section>
 
     <!-- 12. 深色 CTA -->
-    <section class="section cta-section reveal">
+    <section class="section cta-section reveal home-marketing">
       <div class="wrap">
         <div class="cta">
           <div class="cta-body">
@@ -767,6 +821,61 @@ async function markDone(planId) {
         </div>
       </div>
     </section>
+
+    <BottomSheet :open="pickerOpen" title="选岗位，直接开始" @close="pickerOpen = false">
+      <p class="sheet-lead">
+        {{ voiceSupported ? "默认语音作答：题目会语音播报，你直接说话即可。" : "当前浏览器不支持语音识别，将使用文字作答。" }}
+      </p>
+      <div class="sheet-jobs">
+        <button
+          v-for="job in quickJobs"
+          :key="job"
+          type="button"
+          class="sheet-job"
+          :class="{ on: quickJob === job }"
+          @click="selectQuickJob(job)"
+        >
+          <span>{{ job }}</span>
+          <small>5 道核心题</small>
+        </button>
+      </div>
+      <div class="sheet-jobs">
+        <button
+          type="button"
+          class="sheet-job"
+          :class="{ on: answerMode === 'voice' }"
+          :disabled="!voiceSupported"
+          @click="chooseAnswerMode('voice')"
+        >
+          <span>语音作答</span>
+          <small>{{ voiceSupported ? "推荐" : "当前不支持" }}</small>
+        </button>
+        <button
+          type="button"
+          class="sheet-job"
+          :class="{ on: answerMode === 'text' }"
+          @click="chooseAnswerMode('text')"
+        >
+          <span>文字作答</span>
+          <small>键盘输入</small>
+        </button>
+      </div>
+      <label v-if="!auth.isLoggedIn" class="sheet-consent">
+        <input v-model="agreed" type="checkbox" />
+        <span>我已阅读并同意《用户协议》与《隐私政策》</span>
+      </label>
+      <p v-if="startHint" class="sheet-error" role="alert">{{ startHint }}</p>
+      <router-link
+        v-if="quickNeedRegister"
+        class="btn btn-secondary sheet-start"
+        :to="{ path: '/login', query: { next: route.fullPath } }"
+      >注册并继续练习</router-link>
+      <template #footer>
+        <button type="button" class="btn btn-primary btn-large sheet-start" :disabled="quickBusy" @click="startFromHero">
+          {{ quickBusy ? "正在准备…" : "进入模拟面试" }}
+        </button>
+      </template>
+    </BottomSheet>
   </div>
 </template>
 
@@ -3434,6 +3543,105 @@ a.report-card:hover .report-go {
   /* 顶部主 CTA 已吸底，移动端不再重复展示页尾 CTA 区块。 */
   .landing .cta-section {
     display: none;
+  }
+}
+
+/* P0：首页 App 化入口与移动端降堆叠 */
+.home-more-row {
+  display: none;
+}
+
+.home-more-toggle {
+  min-height: 44px;
+}
+
+.sheet-lead {
+  margin: 0 0 14px;
+  color: var(--text-soft, #5d574d);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.sheet-jobs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sheet-job {
+  display: flex;
+  min-height: 58px;
+  padding: 10px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  border: 1px solid var(--border, #e3ddd2);
+  border-radius: 14px;
+  background: var(--surface, #fbf7ee);
+  color: var(--text, #1d1d1f);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sheet-job small {
+  color: var(--text-soft, #8a8378);
+  font-size: 11px;
+}
+
+.sheet-job.on {
+  border-color: var(--signal, #c4552f);
+  box-shadow: 0 0 0 2px rgba(196, 85, 47, 0.12);
+}
+
+.sheet-consent {
+  display: flex;
+  min-height: 44px;
+  margin-top: 14px;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-soft, #5d574d);
+  font-size: 12px;
+}
+
+.sheet-error {
+  margin: 10px 0 0;
+  color: var(--danger, #b42318);
+  font-size: 12px;
+}
+
+.sheet-start {
+  width: 100%;
+  justify-content: center;
+}
+
+@media (max-width: 760px) {
+  .home-more-row {
+    display: flex;
+    justify-content: center;
+    margin: 18px 0 4px;
+  }
+
+  .landing .home-marketing {
+    display: none;
+  }
+
+  .landing.show-more .home-marketing {
+    display: block;
+  }
+
+  .landing .proof-quote,
+  .landing .proof-foot,
+  .landing .sim-note {
+    display: none;
+  }
+
+  .landing .proof-card {
+    padding: 16px 18px;
+  }
+
+  .landing .proof-score-row {
+    margin-bottom: 0;
   }
 }
 </style>

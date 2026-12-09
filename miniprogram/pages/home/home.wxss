@@ -169,3 +169,16 @@
 .nav-btn + .nav-btn {
   margin-left: 20rpx;
 }
+
+.start-bar {
+  display: flex;
+  gap: 16rpx;
+  margin: 8rpx 0 24rpx;
+}
+
+.start-btn {
+  flex: 1;
+  height: 84rpx;
+  line-height: 84rpx;
+  font-size: 28rpx;
+}

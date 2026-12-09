@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import threading
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -22,6 +23,7 @@ from ..services import (
     question_bank,
     report_worker,
     wrong_book,
+    tts,
 )
 from ..services.cascade import purge_interviews, purge_recordings
 from ..services.audit import write_audit
@@ -72,7 +74,7 @@ class FinishRequest(BaseModel):
 
 # 面试模式预设：题量与预计时长，题目内部仍按 30s 准备 / 180s 作答 / 90s 追问计时。
 MODE_PRESETS = {
-    "quick": {"label": "快速", "question_count": 5, "duration_minutes": 10},
+    "quick": {"label": "快速", "question_count": 5, "duration_minutes": 11},
     "standard": {"label": "标准", "question_count": 8, "duration_minutes": 20},
     "deep": {"label": "深度", "question_count": 12, "duration_minutes": 35},
     "practice": {"label": "专项练习", "question_count": 6, "duration_minutes": 10},
@@ -155,6 +157,16 @@ TRAINING_TASK_TEMPLATES = [
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _prewarm_tts(text: str, voice: str, rate: float) -> None:
+    """创建面试后异步预合成首题，写入现有磁盘缓存；失败静默。"""
+    try:
+        if not text or not tts.is_configured():
+            return
+        tts.synthesize_cached(text, voice, rate)
+    except Exception:
+        pass
 
 
 def _sanitize_fields(*values: str) -> list[str] | None:
@@ -324,6 +336,7 @@ def _plan_questions(
             focus_knowledge=focus_knowledge,
             user_id=user_id,
             company_pack=pack,
+            job_title=payload.job_title,
         )
     else:
         questions, engine = interviewer.preview_questions(
@@ -336,6 +349,7 @@ def _plan_questions(
             focus_knowledge=focus_knowledge,
             user_id=user_id,
             company_pack=pack,
+            job_title=payload.job_title,
         )
     return questions, engine, domain
 
@@ -1144,12 +1158,15 @@ def create_interview(
 
     with db_session() as conn:
         if user.get("is_guest"):
+            guest_limit = as_int(get_setting(conn, "guest_interview_limit"), 2)
             existing_count = conn.execute(
                 "SELECT COUNT(*) FROM interviews WHERE user_id = ?", (user["id"],)
             ).fetchone()[0]
-            if existing_count >= 1:
+            if guest_limit > 0 and existing_count >= guest_limit:
                 return error_response(
-                    "GUEST_LIMIT_REACHED", "游客仅可体验 1 次面试，请登录后继续练习", 409
+                    "GUEST_REGISTER_REQUIRED",
+                    f"游客可体验 {guest_limit} 场面试，注册后可继续练习并保留记录",
+                    409,
                 )
 
         # 每日面试上限：由运营后台「系统参数」配置，0 表示不限制。
@@ -1412,6 +1429,18 @@ def create_interview(
         {"job_title": payload.job_title, "mode": config["mode"]},
         interview_id=interview_id,
     )
+
+    # 首题预合成走后台线程，不阻塞创建响应；音色与语速沿用本场设置。
+    if tts.is_configured() and questions:
+        threading.Thread(
+            target=_prewarm_tts,
+            args=(
+                questions[0]["text"],
+                str(settings.get("voice") or "female_warm"),
+                float(settings.get("rate") or 1.0),
+            ),
+            daemon=True,
+        ).start()
 
     return {
         "interview_id": interview_id,
@@ -1764,7 +1793,7 @@ def growth_insights(
     user: dict = Depends(current_user),
 ):
     """同岗位成长：最近 N 场总分、六维、薄弱知识点与下一步建议。"""
-    keyword = job_title.strip()
+    keyword = " ".join(job_title.split())
     where = ["status IN ('finished', 'expired')", "user_id = ?"]
     params: list[object] = [user["id"]]
     if keyword:
@@ -1827,6 +1856,7 @@ def growth_insights(
             "weak_points": [],
             "milestones": [],
             "next_focus": [],
+            "growth_level": None,
         }
 
     for index in range(1, len(timeline)):
@@ -1949,6 +1979,7 @@ def growth_insights(
         "weak_points": weak_points,
         "milestones": milestones,
         "next_focus": next_focus,
+        "growth_level": coach.compute_growth_level(timeline, dict(DIMENSIONS)),
     }
 
 
@@ -2429,10 +2460,11 @@ def submit_answer(
                 result = interviewer.evaluate_answer(
                     follow_up_question, follow_up_answer, interview["mode"]
                 )
-            # 动态追问开启时，第一轮追问仍偏弱则追加第二轮（标准 / 压力模式均支持）。
+            # 动态追问开启时，第一轮追问仍偏弱则追加第二轮（极速模式只做一轮）。
             follow_up2 = None
             if (
-                not timed_out
+                interview["mode"] != "quick"
+                and not timed_out
                 and _settings_of(interview).get("dynamic_followup", True)
                 and result["score"] < 75
                 and not pending["follow_up2_text"]
@@ -2470,6 +2502,12 @@ def submit_answer(
                     tool_query=(follow_up2["text"] or "")[:120],
                     hits=1,
                 )
+            analytics_service.record_event(
+                user["id"],
+                "followup_skip" if timed_out else "followup_answered",
+                {"index": int(pending["idx"])},
+                interview_id=interview_id,
+            )
             return {
                 "score": result["score"],
                 "strengths": result["strengths"],
@@ -2514,6 +2552,28 @@ def submit_answer(
         if not _settings_of(interview).get("dynamic_followup", True):
             result["follow_up"] = None
 
+        # 极速模式轻量追问：每题最多 1 次、每场最多 2 次；回答过短时补一次「具体做法」追问。
+        if interview["mode"] == "quick" and not timed_out:
+            if not result.get("follow_up"):
+                delivery_raw = payload.delivery if isinstance(payload.delivery, dict) else {}
+                speech_seconds = delivery_raw.get("speech_seconds")
+                short_speech = (
+                    str(delivery_raw.get("source") or "") == "speech"
+                    and isinstance(speech_seconds, (int, float))
+                    and not isinstance(speech_seconds, bool)
+                    and float(speech_seconds) < 20
+                )
+                if len(re.sub(r"\s+", "", answer)) < 50 or short_speech:
+                    result["follow_up"] = interviewer.build_short_follow_up(
+                        dict(current), answer
+                    )
+            if result.get("follow_up"):
+                used_followups = sum(
+                    1 for item in question_rows if item.get("follow_up_text")
+                )
+                if used_followups >= 2:
+                    result["follow_up"] = None
+
         engine_name, model_name = agent_trace.engine_meta(result.get("engine"))
         dimension_label = QUESTION_DIMENSION_LABELS.get(
             current["dimension"], "综合能力"
@@ -2552,6 +2612,13 @@ def submit_answer(
             hits=1 if follow_up else 0,
             fallback_reason=((follow_up or {}).get("reason") or ""),
         )
+        if follow_up:
+            analytics_service.record_event(
+                user["id"],
+                "followup_triggered",
+                {"index": int(current["idx"])},
+                interview_id=interview_id,
+            )
 
         feedback = {
             "strengths": result["strengths"],

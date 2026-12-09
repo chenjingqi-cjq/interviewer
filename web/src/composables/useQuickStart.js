@@ -5,7 +5,7 @@
  * 再用内置示例简历发起面试，不需要上传文件；选择语音作答时会调用浏览器语音识别。
  */
 import { ref } from "vue";
-import { createInterview, uploadResume } from "@/api/index.js";
+import { createInterview, getMe, uploadResume } from "@/api/index.js";
 import { track } from "@/utils/track.js";
 import { useAuthStore } from "@/stores/auth.js";
 
@@ -37,6 +37,8 @@ export function useQuickStart() {
   const auth = useAuthStore();
   const busy = ref(false);
   const error = ref("");
+  // 游客体验次数用完：由页面据此展示注册引导，而不是抛出裸 409 文案。
+  const needRegister = ref(false);
 
   function newClientToken() {
     if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
@@ -55,11 +57,27 @@ export function useQuickStart() {
     if (busy.value) return null;
     busy.value = true;
     error.value = "";
+    needRegister.value = false;
     try {
       if (!auth.isLoggedIn) {
         // 走 store 的 loginAsGuest，才能同时写入游客令牌，登录后 claim 才不会丢记录。
         const guest = await auth.loginAsGuest({ agree_terms: true });
         if (!guest || !guest.token) throw new Error("游客会话创建失败，请稍后重试");
+      }
+      // 创建前读取游客用量，避免把裸 409 抛给用户。
+      if (auth.isGuest) {
+        try {
+          const me = await getMe();
+          const limit = Number(me && me.auth && me.auth.guest_limit) || 2;
+          const used = Number(me && me.auth && me.auth.guest_used) || 0;
+          if (limit > 0 && used >= limit) {
+            needRegister.value = true;
+            error.value = "游客体验次数已用完，注册后可继续练习并保留记录";
+            return null;
+          }
+        } catch (_error) {
+          // 用量读取失败时交给后端 409 兜底，不阻断启动。
+        }
       }
       const file = new File([quickResumeText(jobTitle)], "quick-start.txt", { type: "text/plain" });
       const form = new FormData();
@@ -80,7 +98,7 @@ export function useQuickStart() {
           voice: "female_warm",
           rate: 1,
           subtitles: true,
-          dynamic_followup: false,
+          dynamic_followup: true,
           video_recording: false,
           strict_timing: false,
           speech_input: Boolean(speechInput),
@@ -93,12 +111,17 @@ export function useQuickStart() {
       track("quick_start", { source });
       return created;
     } catch (err) {
-      error.value = (err && err.message) || "启动失败，请稍后重试";
+      if (err && (err.code === "GUEST_REGISTER_REQUIRED" || err.code === "GUEST_LIMIT_REACHED")) {
+        needRegister.value = true;
+        error.value = "游客体验次数已用完，注册后可继续练习并保留记录";
+      } else {
+        error.value = (err && err.message) || "启动失败，请稍后重试";
+      }
       return null;
     } finally {
       busy.value = false;
     }
   }
 
-  return { jobs: QUICK_JOBS, busy, error, startQuick };
+  return { jobs: QUICK_JOBS, busy, error, needRegister, startQuick };
 }

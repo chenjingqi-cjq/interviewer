@@ -187,6 +187,33 @@
   color: #55627a;
 }
 
+.question-toggle {
+  margin-top: 12rpx;
+  color: #4f46e5;
+  font-size: 24rpx;
+}
+
+.question-body {
+  margin-top: 16rpx;
+  padding: 18rpx;
+  border-radius: 16rpx;
+  background: #f7f8fc;
+}
+
+.analysis-label {
+  margin: 12rpx 0 6rpx;
+  color: #8a94a8;
+  font-size: 22rpx;
+}
+
+.question-answer,
+.question-line {
+  color: #55627a;
+  font-size: 24rpx;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
 .back-btn {
   margin-top: 12rpx;
 }

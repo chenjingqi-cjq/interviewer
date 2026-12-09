@@ -7,7 +7,7 @@ import re
 
 from ..db import db_session, loads
 from ..services import llm
-from ..services.question_bank import pick_questions
+from ..services.question_bank import job_family_of, pick_questions
 from ..services.resume_parser import match_skills
 
 # 报告六维评分：专业能力、逻辑思维、表达沟通、岗位匹配、应变追问、职业素养。
@@ -193,24 +193,26 @@ def _score_rule(question: dict, answer: str) -> dict:
     keywords = _question_keywords(question)
     hits = sum(1 for keyword in keywords if keyword.lower() in lowered)
     if length < 20:
-        relevance = 0
+        relevance = 15
     elif keywords:
         if hits >= 3:
             relevance = 30
         elif hits == 2:
-            relevance = 24
+            relevance = 26
         elif hits == 1:
-            relevance = 15
+            relevance = 20
         else:
-            relevance = 8
+            relevance = 12
     else:
-        relevance = 30 if length >= 120 else (24 if length >= 60 else 15)
+        relevance = 30 if length >= 80 else (28 if length >= 50 else 20)
 
     if length < 20:
-        depth = 0
-    elif length >= 120:
+        depth = 8
+    elif length >= 110:
         depth = 30 if any(word in text for word in _SOLUTION_KEYWORDS) else 24
-    elif length >= 60:
+    elif length >= 70:
+        depth = 20
+    elif length >= 40:
         depth = 16
     else:
         depth = 8
@@ -220,16 +222,22 @@ def _score_rule(question: dict, answer: str) -> dict:
         re.findall(r"^(?:[-•*]|\d{1,2}[.、)]|①|②|③)", answer, re.M)
     )
     nonempty_lines = len([line for line in answer.splitlines() if line.strip()])
+    sentence_count = len(re.findall(r"[。！？!?；;]", answer))
+    clause_count = len([part for part in re.split(r"[，,。！？!?；;]", answer) if part.strip()])
     if has_sequence or bullet_count >= 3:
         structure = 20
     elif bullet_count >= 1 or nonempty_lines >= 2:
+        structure = 14
+    elif sentence_count >= 3 or clause_count >= 4:
         structure = 12
+    elif sentence_count >= 2 or clause_count >= 2:
+        structure = 8
     else:
         structure = 5
 
     has_quant = bool(_QUANT_RE.search(text))
     has_role = any(word in text for word in _ROLE_KEYWORDS)
-    evidence = 20 if (has_quant and has_role) else (10 if (has_quant or has_role) else 0)
+    evidence = 20 if (has_quant and has_role) else (14 if (has_quant or has_role) else 0)
 
     score = max(0, min(100, relevance + depth + structure + evidence))
 
@@ -388,6 +396,19 @@ def _build_follow_up(
     }
 
 
+SHORT_FOLLOW_UP_TEXT = "能具体讲讲你刚才提到的做法吗？比如当时的背景、你的具体动作和结果。"
+
+
+def build_short_follow_up(question: dict, answer: str = "") -> dict:
+    """极速模式：回答过短但没有可追问术语时，用类别模板追问具体做法。"""
+    gap = classify_gap(question, answer)
+    return {
+        "text": SHORT_FOLLOW_UP_TEXT,
+        "dimension": question.get("dimension"),
+        **gap_detail(gap),
+    }
+
+
 def build_second_follow_up(
     question: dict, follow_up_answer: str, mode: str = "normal"
 ) -> dict | None:
@@ -500,11 +521,14 @@ def generate_questions(
     focus_knowledge: str = "",
     user_id: int | None = None,
     company_pack: dict | None = None,
+    job_title: str = "",
 ) -> tuple[list[dict], str]:
     questions = pick_questions(
         parsed, jd_text, count, domain=domain, mode=mode, difficulty=difficulty,
         focus_knowledge=focus_knowledge, user_id=user_id,
         target_skills=(company_pack or {}).get("skills"),
+        job_family=job_family_of(job_title),
+        industry=str((company_pack or {}).get("industry") or ""),
     )
     if not questions:
         return questions, "fallback"
@@ -558,12 +582,15 @@ def preview_questions(
     focus_knowledge: str = "",
     user_id: int | None = None,
     company_pack: dict | None = None,
+    job_title: str = "",
 ) -> tuple[list[dict], str]:
     """预览专用：只做本地抽题，不调用改写，便于快速展示蓝图。"""
     questions = pick_questions(
         parsed, jd_text, count, domain=domain, mode=mode, difficulty=difficulty,
         focus_knowledge=focus_knowledge, user_id=user_id,
         target_skills=(company_pack or {}).get("skills"),
+        job_family=job_family_of(job_title),
+        industry=str((company_pack or {}).get("industry") or ""),
     )
     return questions, "fallback"
 

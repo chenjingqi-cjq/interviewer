@@ -370,6 +370,112 @@ def score_level(score: int) -> str:
     return "待加强"
 
 
+# 成长五级阶梯：等级分 = 最近 3 场加权平均，越近权重越高。
+GROWTH_LEVELS = [
+    {"code": "L1", "name": "起步", "min": 0},
+    {"code": "L2", "name": "基础", "min": 60},
+    {"code": "L3", "name": "进阶", "min": 70},
+    {"code": "L4", "name": "熟练", "min": 80},
+    {"code": "L5", "name": "精通", "min": 90},
+]
+GROWTH_WEIGHTS = (0.5, 0.3, 0.2)
+GROWTH_GATE_THRESHOLD = 60
+
+
+def _growth_level_of(score: int) -> dict:
+    current = GROWTH_LEVELS[0]
+    for item in GROWTH_LEVELS:
+        if score >= item["min"]:
+            current = item
+        else:
+            break
+    return current
+
+
+def compute_growth_level(
+    timeline: list[dict], dimension_labels: dict | None = None
+) -> dict | None:
+    """按最近最多 3 场总分计算五级成长梯度，不写库、不改表。
+
+    timeline 按时间正序传入；返回当前等级、晋级进度、逐场等级历史与维度短板。
+    """
+    if not timeline:
+        return None
+
+    recent = list(reversed(timeline[-3:]))  # 最新在前
+    weights = GROWTH_WEIGHTS[: len(recent)]
+    weight_total = sum(weights) or 1
+    level_score = round(
+        sum(float(item.get("total_score") or 0) * weight for item, weight in zip(recent, weights))
+        / weight_total
+    )
+    level_score = max(0, min(100, int(level_score)))
+    current = _growth_level_of(level_score)
+    index = GROWTH_LEVELS.index(current)
+    next_level = GROWTH_LEVELS[index + 1] if index + 1 < len(GROWTH_LEVELS) else None
+    if next_level:
+        span = max(1, next_level["min"] - current["min"])
+        progress = round((level_score - current["min"]) / span * 100)
+        progress = max(0, min(100, progress))
+        next_payload = {
+            "code": next_level["code"],
+            "name": next_level["name"],
+            "target": next_level["min"],
+            "gap": max(0, next_level["min"] - level_score),
+            "progress": progress,
+        }
+    else:
+        next_payload = None
+
+    history = []
+    previous_code = None
+    for item in timeline:
+        score = int(item.get("total_score") or 0)
+        level = _growth_level_of(score)
+        history.append(
+            {
+                "interview_id": item.get("interview_id"),
+                "created_at": item.get("created_at"),
+                "total_score": score,
+                "code": level["code"],
+                "name": level["name"],
+                "promoted": bool(previous_code and previous_code != level["code"]),
+            }
+        )
+        previous_code = level["code"]
+
+    labels = dimension_labels or {}
+    latest_dimensions = (timeline[-1].get("dimension_scores") or {}) if timeline else {}
+    gates = []
+    for key, value in latest_dimensions.items():
+        try:
+            score = int(value)
+        except (TypeError, ValueError):
+            continue
+        if score < GROWTH_GATE_THRESHOLD:
+            gates.append(
+                {
+                    "key": key,
+                    "label": labels.get(key, key),
+                    "score": score,
+                    "threshold": GROWTH_GATE_THRESHOLD,
+                    "passed": False,
+                }
+            )
+    gates.sort(key=lambda item: item["score"])
+
+    return {
+        "code": current["code"],
+        "name": current["name"],
+        "score": level_score,
+        "provisional": len(timeline) < 3,
+        "basis": "最近3场加权平均" if len(timeline) >= 3 else "场次不足，按已有场次加权",
+        "next": next_payload,
+        "history": history,
+        "dimension_gates": gates,
+    }
+
+
 def build_job_match(parsed: dict, jd_text: str, dimension_scores: dict | None = None) -> dict:
     """岗位匹配度与能力差距：以 JD 技能覆盖为主，说明计算口径。"""
     resume_skills = list(parsed.get("skills") or [])

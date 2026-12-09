@@ -1,0 +1,103 @@
+<view class="container">
+  <view class="page-head">
+    <view>
+      <view class="kicker">GROWTH</view>
+      <view class="page-title">同岗位成长</view>
+    </view>
+    <picker mode="selector" range="{{jobs}}" value="{{jobIndex}}" bindchange="onJobChange">
+      <view class="job-picker">{{selectedJob || '选择岗位'}} ▾</view>
+    </picker>
+  </view>
+
+  <view class="loading" wx:if="{{loading}}">正在汇总成长数据…</view>
+  <view class="error-text" wx:elif="{{error}}">{{error}}</view>
+  <view class="empty" wx:elif="{{!growth || !growth.sessions}}">完成一场面试后，这里会显示成长阶梯与趋势。</view>
+
+  <block wx:else>
+    <view class="card ladder-card">
+      <view class="ladder-head">
+        <view>
+          <view class="card-title">成长阶梯</view>
+          <view class="muted" wx:if="{{level}}">{{level.basis}}</view>
+        </view>
+        <view class="level-badge" wx:if="{{level}}">
+          <text class="level-code">{{level.code}}</text>
+          <text class="level-name">{{level.name}}</text>
+        </view>
+      </view>
+
+      <view class="ladder-list">
+        <view class="ladder-item {{item.current ? 'current' : ''}} {{item.done ? 'done' : ''}}" wx:for="{{levels}}" wx:key="code">
+          <text class="ladder-code">{{item.code}}</text>
+          <text class="ladder-name">{{item.name}}</text>
+          <text class="ladder-min">{{item.min}}+</text>
+        </view>
+      </view>
+
+      <view class="next-line" wx:if="{{level && level.next}}">
+        <text>距 {{level.next.code}} {{level.next.name}} 还差 {{level.next.gap}} 分</text>
+        <text>{{level.next.progress}}%</text>
+      </view>
+      <view class="bar-track" wx:if="{{level && level.next}}">
+        <view class="bar-fill" style="width: {{level.next.progress}}%"></view>
+      </view>
+      <view class="muted gate-line" wx:if="{{level && level.dimension_gates.length}}">
+        短板提醒：{{level.dimension_gates[0].label}} {{level.dimension_gates[0].score}} 分，补齐后可更快晋级。
+      </view>
+    </view>
+
+    <view class="stats">
+      <view class="stat-card">
+        <text class="stat-value">{{summary.sessions || growth.sessions}}</text>
+        <text class="stat-label">场次</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-value">{{summary.latest_score}}</text>
+        <text class="stat-label">最近得分</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-value">{{summary.best_score}}</text>
+        <text class="stat-label">最佳得分</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-value">{{summary.total_delta}}</text>
+        <text class="stat-label">较首场</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">六维变化</view>
+      <view class="dim-row" wx:for="{{dimensions}}" wx:key="key">
+        <text class="dim-name">{{item.label}}</text>
+        <text class="dim-value">{{item.first == null ? '—' : item.first}} → {{item.latest == null ? '—' : item.latest}}</text>
+        <text class="dim-delta {{item.delta > 0 ? 'up' : item.delta < 0 ? 'down' : ''}}">{{item.delta > 0 ? '+' + item.delta : item.delta}}</text>
+      </view>
+      <view class="muted" wx:if="{{!dimensions.length}}">暂无维度数据。</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">薄弱点状态</view>
+      <view class="weak-row" wx:for="{{weakPoints}}" wx:key="name">
+        <text class="weak-name">{{item.name}}</text>
+        <text class="tag">{{item.status === 'improved' ? '改善' : item.status === 'new' ? '新出现' : '仍需练'}}</text>
+        <text class="weak-score">{{item.score}} 分</text>
+      </view>
+      <view class="muted" wx:if="{{!weakPoints.length}}">完成更多面试后会自动汇总薄弱知识点。</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">下一步练什么</view>
+      <view class="focus-item" wx:for="{{nextFocus}}" wx:key="*this">{{index + 1}}. {{item}}</view>
+      <view class="muted" wx:if="{{!nextFocus.length}}">暂无明确建议，先再练一场。</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">场次时间线</view>
+      <view class="timeline-row" wx:for="{{timeline}}" wx:key="id" data-id="{{item.id}}" bindtap="openReport">
+        <text class="time-date">{{item.date}}</text>
+        <text class="time-score">{{item.score}} 分</text>
+        <text class="time-delta">{{item.delta > 0 ? '+' + item.delta : item.delta}}</text>
+      </view>
+    </view>
+  </block>
+</view>

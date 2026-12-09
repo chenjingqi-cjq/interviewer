@@ -19,6 +19,8 @@ const points = computed(() => {
       y: 20 + ((100 - value) / 100) * (150 - 20 * 2),
       value,
       label: index + 1,
+      level: item && item.level ? String(item.level) : "",
+      promoted: Boolean(item && item.promoted),
     };
   });
 });
@@ -76,6 +78,16 @@ const svgStyle = computed(() => {
         <text class="trend-axis" :x="point.x" y="146" text-anchor="middle">
           {{ point.label }}
         </text>
+        <text
+          v-if="point.level"
+          class="trend-level"
+          :class="{ 'is-promoted': point.promoted }"
+          :x="point.x"
+          :y="point.y + 13"
+          text-anchor="middle"
+        >
+          {{ point.level }}{{ point.promoted ? "↑" : "" }}
+        </text>
       </g>
     </svg>
   </div>
@@ -101,6 +113,16 @@ const svgStyle = computed(() => {
 .trend-axis {
   font-size: 10px;
   fill: var(--muted);
+}
+
+.trend-level {
+  font-size: 8px;
+  fill: var(--ink-2);
+}
+
+.trend-level.is-promoted {
+  fill: var(--signal);
+  font-weight: 700;
 }
 
 .trend-value {

@@ -516,19 +516,69 @@ CREATE TABLE IF NOT EXISTS `question_bank_items` (
     `reference_answer` LONGTEXT NOT NULL DEFAULT (''),
     `skill_tags_json` LONGTEXT NOT NULL DEFAULT ('[]'),
     `domain` VARCHAR(255) NOT NULL DEFAULT 'it',
+    `industry` VARCHAR(255) NOT NULL DEFAULT '',
+    `job_family` VARCHAR(64) NOT NULL DEFAULT '',
     `status` VARCHAR(255) NOT NULL DEFAULT 'pending',
     `source` VARCHAR(255) NOT NULL DEFAULT 'manual',
     `version` BIGINT NOT NULL DEFAULT 1,
     `created_at` VARCHAR(32) NOT NULL,
     `updated_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`),
-    KEY `idx_question_bank_status` (`status`, `type`)
+    KEY `idx_question_bank_status` (`status`, `type`),
+    KEY `idx_question_bank_family` (`domain`, `job_family`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 兼容既有库：题库补充行业与岗位族字段（仅加列，不删旧字段）。
+SET @qb_industry_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `question_bank_items` ADD COLUMN `industry` VARCHAR(255) NOT NULL DEFAULT ''''',
+        'SET @qb_industry_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'question_bank_items'
+      AND COLUMN_NAME = 'industry'
+);
+PREPARE qb_industry_stmt FROM @qb_industry_ddl;
+EXECUTE qb_industry_stmt;
+DEALLOCATE PREPARE qb_industry_stmt;
+
+SET @qb_family_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `question_bank_items` ADD COLUMN `job_family` VARCHAR(64) NOT NULL DEFAULT ''''',
+        'SET @qb_family_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'question_bank_items'
+      AND COLUMN_NAME = 'job_family'
+);
+PREPARE qb_family_stmt FROM @qb_family_ddl;
+EXECUTE qb_family_stmt;
+DEALLOCATE PREPARE qb_family_stmt;
+
+SET @qb_family_index_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `question_bank_items` ADD INDEX `idx_question_bank_family` (`domain`, `job_family`)',
+        'SET @qb_family_index_noop = 1'
+    )
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'question_bank_items'
+      AND INDEX_NAME = 'idx_question_bank_family'
+);
+PREPARE qb_family_index_stmt FROM @qb_family_index_ddl;
+EXECUTE qb_family_index_stmt;
+DEALLOCATE PREPARE qb_family_index_stmt;
 
 CREATE TABLE IF NOT EXISTS `interview_templates` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
     `name` LONGTEXT NOT NULL,
     `domain` VARCHAR(255) NOT NULL DEFAULT 'it',
+    `job_family` VARCHAR(64) NOT NULL DEFAULT '',
     `question_count` BIGINT NOT NULL DEFAULT 6,
     `duration_minutes` BIGINT NOT NULL DEFAULT 20,
     `difficulty` VARCHAR(255) NOT NULL DEFAULT 'adaptive',
@@ -542,6 +592,22 @@ CREATE TABLE IF NOT EXISTS `interview_templates` (
     `updated_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 兼容既有库：面试模板补充岗位族字段。
+SET @tpl_family_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `interview_templates` ADD COLUMN `job_family` VARCHAR(64) NOT NULL DEFAULT ''''',
+        'SET @tpl_family_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'interview_templates'
+      AND COLUMN_NAME = 'job_family'
+);
+PREPARE tpl_family_stmt FROM @tpl_family_ddl;
+EXECUTE tpl_family_stmt;
+DEALLOCATE PREPARE tpl_family_stmt;
 
 CREATE TABLE IF NOT EXISTS `scoring_rules` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,

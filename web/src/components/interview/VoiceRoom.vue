@@ -43,10 +43,18 @@ const emit = defineEmits([
 ]);
 
 const textOpen = ref(false);
+const analysisOpen = ref(false);
+const analysisFeedback = ref(null);
 const textValue = computed({
   get: () => props.answer,
   set: (value) => emit("update:answer", value),
 });
+
+function openAnalysis() {
+  // 轻反馈 6 秒后会自动消失，打开解析时先快照，避免抽屉内容被清空。
+  analysisFeedback.value = props.feedback;
+  analysisOpen.value = true;
+}
 
 const modeLabel = computed(() =>
   props.mode === "followup" ? `追问 ${props.followUpRound || 1} / 2` : "模拟面试",
@@ -68,6 +76,7 @@ watch(
   () => props.question,
   () => {
     textOpen.value = false;
+    analysisOpen.value = false;
   },
 );
 </script>
@@ -115,7 +124,10 @@ watch(
       <div v-if="feedback" class="vr-feedback" :class="`is-${feedbackTone}`" role="status">
         <div class="vr-feedback-top">
           <strong>本题 {{ feedback.score }} 分</strong>
-          <button type="button" class="vr-feedback-close" aria-label="关闭反馈" @click="$emit('dismiss-feedback')">关闭</button>
+          <span class="vr-feedback-actions">
+            <button type="button" class="vr-feedback-close" @click="openAnalysis">本题解析</button>
+            <button type="button" class="vr-feedback-close" aria-label="关闭反馈" @click="$emit('dismiss-feedback')">关闭</button>
+          </span>
         </div>
         <p v-if="feedback.strengths && feedback.strengths.length" class="vr-feedback-line">
           亮点：{{ feedback.strengths[0] }}
@@ -236,6 +248,33 @@ watch(
           <button type="button" class="vr-btn vr-btn-ghost" @click="$emit('use-text')">改用文字作答</button>
           <button type="button" class="vr-btn vr-btn-primary" @click="textOpen = false">继续语音作答</button>
         </div>
+      </template>
+    </BottomSheet>
+
+    <BottomSheet :open="analysisOpen" title="本题解析" @close="analysisOpen = false">
+      <template v-if="analysisFeedback">
+        <div class="vr-analysis-score">
+          <strong>{{ analysisFeedback.score }}</strong>
+          <span>分</span>
+        </div>
+        <div class="vr-analysis-block">
+          <p class="vr-analysis-label">亮点</p>
+          <ul v-if="analysisFeedback.strengths && analysisFeedback.strengths.length" class="vr-analysis-list">
+            <li v-for="(item, index) in analysisFeedback.strengths" :key="`s-${index}`">{{ item }}</li>
+          </ul>
+          <p v-else class="vr-analysis-empty">暂无亮点记录。</p>
+        </div>
+        <div class="vr-analysis-block">
+          <p class="vr-analysis-label">改进</p>
+          <ul v-if="analysisFeedback.improvements && analysisFeedback.improvements.length" class="vr-analysis-list">
+            <li v-for="(item, index) in analysisFeedback.improvements" :key="`i-${index}`">{{ item }}</li>
+          </ul>
+          <p v-else class="vr-analysis-empty">暂无改进建议。</p>
+        </div>
+        <p class="vr-analysis-note">完整逐题分析会在面试结束后的报告中展示。</p>
+      </template>
+      <template #footer>
+        <button type="button" class="vr-btn vr-btn-primary" @click="analysisOpen = false">继续答题</button>
       </template>
     </BottomSheet>
   </div>
@@ -436,6 +475,61 @@ watch(
   color: rgba(247, 243, 234, 0.55);
   font-size: 11px;
   cursor: pointer;
+}
+
+.vr-feedback-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vr-feedback-actions .vr-feedback-close:first-child {
+  color: #f5b48a;
+}
+
+.vr-analysis-score {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 12px;
+  color: var(--text, #1d1d1f);
+}
+
+.vr-analysis-score strong {
+  font-family: var(--mono, monospace);
+  font-size: 40px;
+  line-height: 1;
+}
+
+.vr-analysis-block {
+  margin-top: 12px;
+}
+
+.vr-analysis-label {
+  margin: 0 0 6px;
+  color: var(--text-soft, #6b645a);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.vr-analysis-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text, #1d1d1f);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.vr-analysis-empty,
+.vr-analysis-note {
+  margin: 0;
+  color: var(--text-soft, #8a8378);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.vr-analysis-note {
+  margin-top: 14px;
 }
 
 .vr-feedback-line {
