@@ -215,7 +215,7 @@ onMounted(() => {
   <main class="growth-page">
     <section class="wrap">
       <header class="page-head growth-head">
-        <p class="kicker mono">同岗位成长 / GROWTH</p>
+        <p class="kicker mono">同岗位成长</p>
         <div class="head-row">
           <div>
             <h1>成长</h1>
@@ -860,7 +860,7 @@ onMounted(() => {
 .growth-tabs button.on {
   border-color: var(--signal);
   background: var(--signal);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .time-level {
@@ -874,5 +874,101 @@ onMounted(() => {
   border-radius: 999px;
   background: color-mix(in srgb, var(--signal) 12%, transparent);
   font-weight: 600;
+}
+</style>
+
+<style scoped>
+/* ==== STUDIO GRID：成长页最终视觉层 ==== */
+.growth-page {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.growth-page .wrap {
+  width: min(1240px, calc(100% - 48px));
+}
+
+.growth-head h1 {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  color: var(--text);
+}
+
+.kicker {
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+.sub {
+  color: var(--text-muted);
+}
+
+.stats {
+  border-color: var(--border);
+  background: var(--border);
+}
+
+.stat {
+  background: var(--surface);
+}
+
+.stat strong {
+  font-family: var(--sans);
+  font-weight: 800;
+  color: var(--text);
+}
+
+.stat-label,
+.stat-hint {
+  color: var(--text-muted);
+  font-family: var(--mono);
+}
+
+.panel {
+  border-color: var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.panel-head h2 {
+  font-family: var(--sans);
+  font-weight: 800;
+  color: var(--text);
+}
+
+.empty-card {
+  border-color: var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.empty-title {
+  font-family: var(--sans);
+  color: var(--text);
+}
+
+.dim-name,
+.focus-list,
+.timeline-row {
+  color: var(--text-soft);
+}
+
+.weak-name,
+.time-score {
+  color: var(--text);
+}
+
+.growth-tabs button {
+  border-radius: var(--r-sm);
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+}
+
+.growth-tabs button.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 </style>

@@ -84,7 +84,7 @@ onUnmounted(() => disconnect());
 <template>
   <section class="rt-page">
     <header class="rt-head">
-      <p class="rt-kicker">P1 · REAL-TIME VOICE</p>
+      <p class="rt-kicker">实时语音</p>
       <h1>实时语音链路预览</h1>
       <p class="rt-sub">
         WebSocket 网关 + 流式 LLM + 流式 TTS。主面试流程已接入 ack 模式；评分与落库仍走原面试流程。

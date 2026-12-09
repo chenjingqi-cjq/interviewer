@@ -1557,7 +1557,7 @@ function difficultyClass(difficulty) {
 
     <template v-if="phase === 'loading'">
       <div class="room-state">
-        <p class="room-state-kicker">CONNECTING</p>
+        <p class="room-state-kicker">正在连接</p>
         <p class="room-state-text">正在进入面试间…</p>
       </div>
     </template>
@@ -1574,7 +1574,7 @@ function difficultyClass(difficulty) {
 
     <template v-else-if="phase === 'expired'">
       <div class="room-state">
-        <p class="room-state-kicker">SESSION EXPIRED</p>
+        <p class="room-state-kicker">会话已结束</p>
         <h1 class="room-state-title">面试已过期</h1>
         <p class="room-state-text">本场面试超过 24 小时未活动，已自动结束，无法继续作答。</p>
         <div class="room-state-actions">
@@ -1706,7 +1706,7 @@ function difficultyClass(difficulty) {
             </div>
 
             <div v-if="!currentQuestion" class="completion-card" id="completion-card">
-              <p class="completion-kicker">ALL DONE</p>
+              <p class="completion-kicker">已完成</p>
               <h2 class="completion-title">所有题目已作答</h2>
               <p class="completion-text">点击下方按钮结束面试并生成总结报告。</p>
               <button type="button" class="room-btn room-btn-primary" :disabled="actionInFlight" @click="onFinish">结束并生成报告</button>
@@ -1955,7 +1955,7 @@ function difficultyClass(difficulty) {
 
       <div class="pause-overlay" :class="{ hidden: !paused }" role="dialog" aria-label="面试已暂停">
         <div class="pause-panel">
-          <p class="pause-kicker">PAUSED</p>
+          <p class="pause-kicker">已暂停</p>
           <p class="pause-title">面试已暂停</p>
           <p class="pause-text">倒计时已挂起，回答输入已禁用；点击下方按钮继续。</p>
           <button type="button" class="room-btn room-btn-primary" @click="setPaused(false)">继续面试</button>
@@ -5495,5 +5495,45 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
 .interview-page.is-immersive .room-stage,
 .interview-page.is-immersive :deep(.alert) {
   display: none;
+}
+</style>
+
+<style scoped>
+/* ==== STUDIO GRID：面试页局部视觉 ====
+   只调问题卡、按钮与字号；球体、光效、音色语速、首题打断与 WS 打断保持原样。 */
+.interview-page {
+  --rm-radius: var(--r-sm);
+  --rm-radius-lg: var(--r-lg);
+}
+
+.interview-page .q-text {
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+
+.interview-page .question-card {
+  padding: 22px 24px;
+  border: 1px solid var(--rm-hair);
+  border-radius: var(--r-lg);
+  background: var(--rm-panel);
+}
+
+.interview-page .q-chip,
+.interview-page .head-mode,
+.interview-page .head-quick,
+.interview-page .head-tag,
+.interview-page .pill-btn,
+.interview-page .room-btn {
+  border-radius: var(--r-sm);
+}
+
+.interview-page .pill-btn {
+  min-height: 34px;
+}
+
+.interview-page .room-btn-primary {
+  border-color: var(--rm-accent);
+  background: var(--rm-accent);
+  color: var(--on-accent);
 }
 </style>

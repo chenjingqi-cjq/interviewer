@@ -286,6 +286,13 @@ onMounted(() => {
   if (isQuick.value) dwellStart = Date.now();
   load();
   loadNextEntries();
+  window.addEventListener("scroll", onReportScroll, { passive: true });
+  syncActiveSection();
+});
+
+onUnmounted(() => {
+  window.removeEventListener("scroll", onReportScroll);
+  if (activeFrame) window.cancelAnimationFrame(activeFrame);
 });
 
 /* ---------------- 下一步：分数段分流与快捷入口 ---------------- */
@@ -496,6 +503,32 @@ function scrollToTraining() {
 function scrollToReportSection(id) {
   const target = document.getElementById(id);
   if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* 分段导航的当前项跟随滚动更新，避免 sticky 条像悬空悬浮物 */
+const reportSections = [
+  { id: "report-overview", label: "总览" },
+  { id: "report-questions", label: "逐题" },
+  { id: "training-plan-card", label: "训练" },
+  { id: "report-next", label: "成长" },
+];
+const activeSection = ref("report-overview");
+let activeFrame = 0;
+
+function syncActiveSection() {
+  activeFrame = 0;
+  const threshold = 72;
+  let current = reportSections[0].id;
+  reportSections.forEach((item) => {
+    const el = document.getElementById(item.id);
+    if (el && el.getBoundingClientRect().top <= threshold) current = item.id;
+  });
+  if (activeSection.value !== current) activeSection.value = current;
+}
+
+function onReportScroll() {
+  if (activeFrame) return;
+  activeFrame = window.requestAnimationFrame(syncActiveSection);
 }
 function rewriteText(question) {
   const reference = references.value[String(question.idx)];
@@ -1080,10 +1113,14 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </div>
 
       <nav class="report-jump" aria-label="报告分段">
-        <button type="button" @click="scrollToReportSection('report-overview')">总览</button>
-        <button type="button" @click="scrollToReportSection('report-questions')">逐题</button>
-        <button type="button" @click="scrollToReportSection('training-plan-card')">训练</button>
-        <button type="button" @click="scrollToReportSection('report-next')">成长</button>
+        <button
+          v-for="item in reportSections"
+          :key="item.id"
+          type="button"
+          :class="{ on: activeSection === item.id }"
+          :aria-current="activeSection === item.id ? 'true' : undefined"
+          @click="scrollToReportSection(item.id)"
+        >{{ item.label }}</button>
       </nav>
 
       <section id="report-overview" class="report-hero">
@@ -1096,7 +1133,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
           <p class="report-sub">{{ total }} 题 · {{ durationText }} · {{ modeText }}</p>
 
           <div class="score-block">
-            <ReportScoreRing :score="totalScore" label="OVERALL" />
+            <ReportScoreRing :score="totalScore" label="总分" />
             <div class="score-copy">
               <div class="score-verdict">
                 <span class="pill pill-signal">结论：{{ verdict.label }}</span>
@@ -1126,7 +1163,6 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
       <section class="evidence-top">
         <div class="sec-head">
-          <p class="mono-label">EVIDENCE</p>
           <h2>先看这三句</h2>
           <p class="sec-note">你的原话，和一句点评；点开回到那一题。</p>
         </div>
@@ -1145,13 +1181,12 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
       <section class="dim-block">
         <div class="sec-head">
-          <p class="mono-label">DIMENSIONS</p>
           <h2>能力维度</h2>
           <p class="sec-note">专业能力、逻辑思维、表达沟通、岗位匹配、应变追问、职业素养；追问单独计入应变维度。</p>
         </div>
         <div class="dim-grid">
-          <div v-for="row in dimensionCards" :key="row.key" class="dim-card" :aria-label="`${row.label} ${row.value} 分`">
-            <span class="dim-en">{{ row.en }}</span>
+          <div v-for="(row, rowIndex) in dimensionCards" :key="row.key" class="dim-card" :aria-label="`${row.label} ${row.value} 分`">
+            <span class="dim-en">{{ String(rowIndex + 1).padStart(2, "0") }}</span>
             <span class="dim-label">{{ row.label }}</span>
             <span class="dim-value" :class="{ 'is-low': isLowScore(row.value) }">{{ row.value }}</span>
             <div class="dim-track"><span class="dim-fill" :style="{ width: row.width + '%' }"></span></div>
@@ -1160,7 +1195,6 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </section>
 
       <section v-if="coverage.length" class="card coverage-card">
-        <p class="mono-label">COVERAGE</p>
         <h2>本场考察矩阵</h2>
         <p class="sec-note">按面试计划核对能力维度覆盖；应变追问由追问链路单独覆盖。</p>
         <div class="coverage-grid">
@@ -1179,14 +1213,12 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </section>
 
       <section class="card overall-card">
-        <p class="mono-label is-signal">OVERALL FEEDBACK</p>
         <h2>AI 总评 <AigcBadge /></h2>
         <p v-if="overallFeedback" class="overall-text">{{ overallFeedback }}</p>
         <p v-else class="muted">暂无总评文案</p>
       </section>
 
       <section v-if="agentTrace.length && (!isQuick || advancedOpen)" class="card agent-trace-card">
-        <p class="mono-label">AGENT TRACE</p>
         <h2>本场 Agent 决策轨迹</h2>
         <p class="sec-note">从简历画像到报告生成，每个角色的工具调用与引擎来源都可追溯。</p>
         <ol class="agent-trace-list">
@@ -1209,7 +1241,6 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       <section v-if="!isQuick || quickExpanded" id="report-questions" class="card qa-section">
         <div class="sec-head qa-head">
           <div>
-            <p class="mono-label">REVIEW</p>
             <h2>逐题复盘</h2>
             <p class="sec-note">点击题目展开：先看你当时的回答，再看证据、参考答案与可以直接照抄的改法。</p>
           </div>
@@ -1643,7 +1674,6 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </div>
 
       <section class="card gen-note-card">
-        <p class="mono-label">GENERATION NOTE</p>
         <h2>内容生成说明 <AigcBadge /></h2>
         <p class="gen-note">
           本报告由{{ engineDetail }}于 {{ formatDate(report.created_at) }} 生成，版本第 {{ report.version || 1 }} 版。AI 总评、改进建议、追问、参考答案与训练计划均由算法或 AI 生成，仅用于练习参考，不构成录用结论；请结合真实经历修改后再使用。
@@ -1654,7 +1684,6 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </section>
 
       <section id="report-next" class="next-step">
-        <p class="mono-label is-signal">NEXT MOVES</p>
         <h2>下一步</h2>
         <p v-if="focusItems.length" class="focus-hint">把这三个训练重点排进接下来的一周：</p>
         <div v-if="focusItems.length" class="focus-row">
@@ -2791,53 +2820,69 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   gap: var(--rp-gap);
 }
 
-/* 用户显式切到深色时，本页仍按「纸面诊断书」呈现：
-   只在 .report-page 作用域内把全套语义色映射回暖纸色板，
-   不改动 global.css，也不影响其他页面。 */
+/* 深色模式：报告页跟随深蓝主题，不再强制纸白。
+   只在 .report-page 作用域内映射语义色，保证纯深色。 */
 :root[data-theme="dark"] .report-page {
-  color-scheme: light;
-  --rp-copy: var(--ink-2);
-  --bg: var(--paper);
-  --surface: #FBF7EE;
-  --surface-soft: var(--paper-2);
-  --surface-strong: #E7DECF;
-  --border: var(--line);
-  --border-strong: var(--line-strong);
-  --text: var(--ink);
-  --text-soft: var(--ink-2);
-  --text-muted: var(--muted);
-  --primary: var(--ink);
-  --primary-strong: #000;
-  --primary-soft: rgba(17, 19, 22, 0.06);
-  --primary-ink: var(--ink);
-  --primary-soft-ink: var(--ink-2);
-  --on-primary: var(--cream);
-  --primary-line: rgba(17, 19, 22, 0.18);
-  --accent: #9A6A2C;
-  --accent-soft: rgba(154, 106, 44, 0.1);
-  --success: var(--ok);
-  --success-soft: rgba(31, 122, 77, 0.1);
-  --success-line: rgba(31, 122, 77, 0.4);
-  --warning: #A16207;
-  --warning-soft: rgba(161, 98, 7, 0.1);
-  --warning-line: rgba(161, 98, 7, 0.4);
-  --danger: #B4402C;
-  --danger-ink: #9A3524;
-  --danger-soft: rgba(180, 64, 44, 0.08);
-  --danger-soft-strong: rgba(180, 64, 44, 0.16);
-  --danger-line: rgba(180, 64, 44, 0.4);
-  --jade: #14795A;
-  --amber: #A16207;
-  --cobalt: #A16207;
-  --plum: #9A3554;
-  --glow: 0 0 0 1px rgba(244, 81, 44, 0.18);
+  color-scheme: dark;
+  --rp-copy: #C7CEDD;
+  --rp-hair: rgba(238, 242, 250, 0.14);
+  --bg: #0A1020;
+  --surface: #111A2E;
+  --surface-soft: #0C1424;
+  --surface-strong: #16213A;
+  --border: rgba(238, 242, 250, 0.14);
+  --border-strong: rgba(238, 242, 250, 0.28);
+  --text: #EEF2FA;
+  --text-soft: #C7CEDD;
+  --text-muted: #8A94A8;
+  --ink: #EEF2FA;
+  --ink-2: #C7CEDD;
+  --line: rgba(238, 242, 250, 0.14);
+  --line-strong: rgba(238, 242, 250, 0.28);
+  --muted: #8A94A8;
+  --primary: #EEF2FA;
+  --primary-strong: #FFFFFF;
+  --primary-soft: rgba(238, 242, 250, 0.08);
+  --primary-ink: #EEF2FA;
+  --primary-soft-ink: #C7CEDD;
+  --on-primary: #0A1020;
+  --primary-line: rgba(238, 242, 250, 0.22);
+  --accent: #E0965F;
+  --accent-soft: rgba(224, 150, 95, 0.18);
+  --signal: #E0965F;
+  --signal-deep: #EFB48C;
+  --on-accent: #0A1020;
+  --success: #7FD1A4;
+  --success-soft: rgba(127, 209, 164, 0.12);
+  --success-line: rgba(127, 209, 164, 0.32);
+  --warning: #E8C67A;
+  --warning-soft: rgba(232, 198, 122, 0.12);
+  --warning-line: rgba(232, 198, 122, 0.34);
+  --danger: #F08A70;
+  --danger-ink: #FBD3C7;
+  --danger-soft: rgba(240, 138, 112, 0.14);
+  --danger-soft-strong: rgba(240, 138, 112, 0.22);
+  --danger-line: rgba(240, 138, 112, 0.34);
+  --jade: #5BD3AE;
+  --amber: #F2B75E;
+  --cobalt: #7C9CFF;
+  --plum: #C09AF0;
+  --glow: 0 0 0 1px rgba(224, 150, 95, 0.18);
   --panel-grad: none;
   --shadow-card: none;
-  --shadow-md: 0 1px 0 var(--line);
+  --shadow-md: none;
   padding: 26px clamp(16px, 3vw, 40px) 44px;
   border-radius: var(--rp-radius);
-  background: var(--paper);
-  color: var(--ink);
+  background: transparent;
+  color: var(--text);
+}
+
+:root[data-theme="dark"] .report-page .btn-primary,
+:root[data-theme="dark"] .report-page .btn-primary:hover:not(:disabled),
+:root[data-theme="dark"] .report-page .brand-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* 页面入场动画交给排版节奏，避免逐块弹跳的仪表盘感 */
@@ -5021,5 +5066,188 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   .delivery-grid {
     grid-template-columns: 1fr;
   }
+}
+</style>
+
+<style scoped>
+/* ==== STUDIO GRID：报告页最终视觉层 ==== */
+.report-page {
+  --rp-copy: var(--text-soft);
+  --rp-hair: var(--border);
+}
+
+.report-page .report-title {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  color: var(--text);
+}
+
+.report-page .headline {
+  font-family: var(--sans);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.report-page .score-block :deep(.ring-number) {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.06em;
+}
+
+.report-page .score-block :deep(.ring-fill) {
+  stroke: var(--accent);
+}
+
+.report-page .report-card h3 {
+  font-family: var(--sans);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.report-page .btn,
+.report-page .btn-large,
+.report-page .btn-small {
+  border-radius: var(--r-sm);
+}
+
+.report-page .btn-primary,
+.report-page .btn-primary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.report-page .cta-row .btn-signal {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.report-page .pill,
+.report-page .badge,
+.report-page .tag,
+.report-page .focus-pill {
+  border-radius: var(--r-sm);
+}
+
+/* 分段导航：贴住页面顶部的通栏标签条，不再做成悬浮胶囊 */
+.report-page,
+:root[data-theme="dark"] .report-page {
+  /* 报告里的“玉绿”语义统一改为墨蓝辅色，去掉与焦糖冲突的绿 */
+  --jade: var(--accent-2);
+  --cue-jade: var(--accent-2);
+  --ok: var(--accent-2);
+}
+
+.report-page .report-jump {
+  top: 0;
+  gap: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.report-page .report-jump button {
+  min-height: 52px;
+  padding: 0;
+  margin-bottom: -1px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.report-page .report-jump button:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.report-page .report-jump button.on {
+  color: var(--text);
+  font-weight: 650;
+  border-bottom-color: var(--accent);
+}
+
+.report-page #report-overview,
+.report-page #report-questions,
+.report-page #training-plan-card,
+.report-page #report-next {
+  scroll-margin-top: 72px;
+}
+
+/* 证据卡高度交给内容，不再写死 190px 造成大片空白 */
+.report-page .evidence-top-card {
+  min-height: 0;
+}
+
+.report-page .sample-strip .pill {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+/* 文字链接：清掉浏览器默认按钮底/边（深色下会变成灰底白边），回到纸面 */
+.report-page .evidence-top-card .evidence-top-link {
+  align-self: flex-start;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+}
+
+.report-page .evidence-top-card .evidence-top-link:hover {
+  color: var(--signal-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.report-page .dim-fill,
+.report-page .bar-fill,
+.report-page .feedback-list.improvements li::before,
+.report-page .plain-list li::before {
+  background: var(--accent);
+}
+
+.report-page .training-day-list > li.done {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--rp-hair));
+  background: var(--accent-soft);
+}
+
+.report-page .training-day-list > li.done .tag,
+.report-page .training-day-list > li.done .badge,
+.report-page .training-day-list > li.done .training-task-text {
+  color: var(--signal-deep);
+}
+
+/* 训练清单里的小标签用墨色二档，避免 9–11px 灰字压在浅沙底上不够清晰 */
+.report-page .training-day-list .tag,
+.report-page .training-day-list .badge {
+  color: var(--ink-2);
+}
+
+/* 图表分工：六维用焦糖→赭金，能力条用墨蓝，改进项用赭金，避免整页单色 */
+.report-page .dim-fill {
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-3) 100%);
+}
+
+.report-page .bar-fill {
+  background: var(--accent-2);
+}
+
+.report-page .feedback-list.improvements li::before {
+  background: var(--accent-3);
 }
 </style>

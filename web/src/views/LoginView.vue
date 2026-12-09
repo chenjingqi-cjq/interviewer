@@ -443,7 +443,7 @@ onBeforeUnmount(() => {
           <ProductLogo :size="52" />
           <span class="login-brand-text">
             <strong>AI 求职面试官</strong>
-            <small>AI INTERVIEWER</small>
+            <small>语音模拟面试</small>
           </span>
         </div>
 
@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
       <div class="card login-card">
         <div class="login-card-head">
           <h2>{{ adminMode ? "管理员登录" : "登录 / 注册" }}</h2>
-          <p>{{ adminMode ? "使用具备后台权限的账号进入运营后台" : "账号数据多端同步，游客可先体验 1 次" }}</p>
+          <p>{{ adminMode ? "使用具备后台权限的账号进入运营后台" : "账号数据多端同步，游客可先体验 2 次" }}</p>
         </div>
         <AlertBox :tone="notice.tone" :message="notice.message" />
 
@@ -559,7 +559,7 @@ onBeforeUnmount(() => {
       <template v-if="!adminMode">
         <div class="login-divider"><span>或</span></div>
         <div class="actions login-alt-actions">
-          <button class="btn btn-secondary" type="button" :disabled="guestBusy.busy.value" @click="guestLogin">{{ guestBusy.busy.value ? '正在创建游客会话…' : '游客体验（限 1 次）' }}</button>
+          <button class="btn btn-secondary" type="button" :disabled="guestBusy.busy.value" @click="guestLogin">{{ guestBusy.busy.value ? '正在创建游客会话…' : '游客体验（限 2 次）' }}</button>
         </div>
         <p class="field-hint field-hint-center">
           <a class="link-btn" href="#/report/sample">先看一份示例报告（无需登录）</a>
@@ -1107,5 +1107,94 @@ onBeforeUnmount(() => {
     width: 100%;
     min-height: 44px;
   }
+}
+</style>
+
+<style scoped>
+/* ==== STUDIO GRID：登录页最终视觉层 ==== */
+.login-page {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.login-page .login-shell {
+  max-width: 1160px;
+}
+
+.login-page .login-headline {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  color: var(--text);
+}
+
+.login-page .login-hl {
+  color: var(--accent);
+}
+
+.login-page .login-hl::after {
+  display: none;
+}
+
+.login-page .login-lede {
+  color: var(--text-soft);
+}
+
+.login-page .login-points {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.login-page .login-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.login-page .login-card-head h2 {
+  font-family: var(--sans);
+  font-weight: 800;
+  color: var(--text);
+}
+
+.login-page .login-tabs {
+  border-bottom-color: var(--border);
+}
+
+.login-page .login-tabs .tab-btn {
+  color: var(--text-muted);
+}
+
+.login-page .login-tabs .tab-btn.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.login-page .login-card .btn-primary {
+  border-radius: var(--r-sm);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.login-page .login-card input,
+.login-page .login-card select {
+  border-radius: var(--r-sm);
+  border-color: var(--border);
+  background: var(--surface-soft);
+}
+
+.login-page .login-orbs {
+  display: none;
+}
+
+.login-page .dot-jade,
+.login-page .dot-signal,
+.login-page .dot-amber {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 </style>

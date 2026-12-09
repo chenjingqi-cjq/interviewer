@@ -133,18 +133,12 @@ const proof = computed(() => {
     title: "产品经理 · 二面",
     score: 78,
     delta: 6,
-    note: "上面那句是候选人原话",
+    note: "第 3 题 · 00:42 · 候选人原话",
     href: "/report/sample",
   };
 });
 
-/* 指针跟随高光：把光标位置写进卡片 CSS 变量，悬停时高光跟着鼠标走。 */
-function spotlight(event) {
-  const el = event.currentTarget;
-  const rect = el.getBoundingClientRect();
-  el.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-  el.style.setProperty("--my", `${event.clientY - rect.top}px`);
-}
+/* 指针跟随高光已移除：避免所有卡片统一的“鼠标光斑”模板效果。 */
 
 async function startFromHero() {
   if (quickBusy.value) return;
@@ -515,7 +509,7 @@ async function markDone(planId) {
           <div class="how">
             <div class="how-head">怎么练</div>
             <div class="how-row">
-              <div class="how-step"><b>01</b><span>选岗位</span><small>选一个目标岗位</small></div>
+              <div class="how-step"><b>01</b><span>选岗位</span><small>从题库挑</small></div>
               <div class="how-step"><b>02</b><span>答 5 题</span><small>AI 会追问</small></div>
               <div class="how-step"><b>03</b><span>看报告</span><small>标出没说清的句子</small></div>
             </div>
@@ -527,7 +521,7 @@ async function markDone(planId) {
           <a class="proof-card" :href="`#${proof.href}`" aria-label="查看排练笔记">
             <div class="proof-head">
               <span class="proof-live"><i aria-hidden="true"></i>{{ proof.title }}</span>
-              <span class="proof-meta mono">{{ proof.sample ? "READ ONLY" : "LATEST" }}</span>
+              <span class="proof-meta mono">{{ proof.sample ? "只读示例" : "最新一场" }}</span>
             </div>
             <div class="proof-title">本场得分</div>
             <div class="proof-score-row">
@@ -539,7 +533,7 @@ async function markDone(planId) {
             </div>
             <div class="proof-quote">
               <span class="proof-quote-mark">“</span>
-              <p>{{ proof.sample ? "我会先拆指标：先看转化漏斗哪一层掉了，再看新老用户结构和渠道来源，最后确认是不是埋点口径变了。" : "点开看逐题原话。" }}</p>
+              <p>{{ proof.sample ? "嗯……我一般先看漏斗，确认是哪一层掉的；然后……再拆新老用户和渠道，最后对一下埋点口径有没有变。" : "点开看逐题原话。" }}</p>
             </div>
             <div v-if="proof.sample" class="proof-advice">
               <span class="proof-advice-tag">下一场先改这里</span>
@@ -582,7 +576,7 @@ async function markDone(planId) {
       <div class="wrap">
         <div class="sec-head">
           <div>
-            <span class="eyebrow">MY PRACTICE</span>
+            <span class="eyebrow">训练档案</span>
             <h2 id="practice-title" class="sec-title">我的练习</h2>
           </div>
           <div class="sec-actions">
@@ -600,11 +594,10 @@ async function markDone(planId) {
         <AlertBox :tone="notice.tone" :message="notice.message" />
 
         <div class="practice-grid">
-          <article class="p-card" @pointermove="spotlight">
+          <article class="p-card">
             <a class="p-cover" href="#/history" aria-label="查看全部练习记录"></a>
             <div class="p-head">
               <h3 class="p-title">最近战绩</h3>
-              <span class="label">RECENT</span>
             </div>
             <div v-if="loading" class="p-muted">加载中…</div>
             <template v-else>
@@ -635,11 +628,10 @@ async function markDone(planId) {
             </template>
           </article>
 
-          <article class="p-card" @pointermove="spotlight">
+          <article class="p-card">
             <a class="p-cover" :href="practiceLink" aria-label="查看报告与训练计划"></a>
             <div class="p-head">
               <h3 class="p-title">今日训练</h3>
-              <span class="label">TODAY</span>
             </div>
             <div v-if="loading" class="p-muted">加载中…</div>
             <template v-else>
@@ -661,11 +653,10 @@ async function markDone(planId) {
             </template>
           </article>
 
-          <article class="p-card" @pointermove="spotlight">
+          <article class="p-card">
             <a class="p-cover" :href="practiceLink" aria-label="查看薄弱知识点对应的报告"></a>
             <div class="p-head">
               <h3 class="p-title">薄弱知识点</h3>
-              <span class="label">FOCUS</span>
             </div>
             <div v-if="loading" class="p-muted">加载中…</div>
             <template v-else>
@@ -707,11 +698,11 @@ async function markDone(planId) {
     <section class="section report-preview reveal home-marketing">
       <div class="wrap report-grid">
         <div class="report-stage">
-          <span class="sample-tag mono">示例报告 · SAMPLE</span>
-          <a class="report-card" href="#/report/sample" aria-label="查看示例报告" @pointermove="spotlight">
+          <span class="sample-tag mono">示例报告 · 只读</span>
+          <a class="report-card" href="#/report/sample" aria-label="查看示例报告">
             <div class="report-card-head">
               <div>
-                <span class="label">INTERVIEW REPORT</span>
+                <span class="label">面试报告</span>
                 <h3 class="report-card-title">产品经理 · 二面模拟</h3>
                 <p class="report-card-meta">8 题 · 18 分钟 · 语音模式</p>
               </div>
@@ -742,7 +733,7 @@ async function markDone(planId) {
 
         <div class="report-copy">
           <span class="eyebrow">报告样例</span>
-          <h3 class="report-h3">不是打分，是告诉你下一句怎么说。</h3>
+          <h3 class="report-h3">每题都标出原话、扣分点和改写版本。</h3>
           <ul class="check-list">
             <li>每题标注：哪一句是有效证据，哪一句是空话</li>
             <li>给出可以直接照读的改写版本</li>
@@ -759,8 +750,7 @@ async function markDone(planId) {
       <div class="wrap">
         <div class="sec-head">
           <div>
-            <span class="eyebrow">岗位题库</span>
-            <h2 class="sec-title">从你的目标岗位开始。</h2>
+            <h2 class="sec-title sec-title-sm">从你的目标岗位开始。</h2>
           </div>
           <a class="jobs-all mono" href="#/jobs">全部岗位 →</a>
         </div>
@@ -771,7 +761,6 @@ async function markDone(planId) {
             class="job-item"
             href="#/jobs"
             :style="{ '--i': index }"
-            @pointermove="spotlight"
           >
             <span class="job-name">{{ job }}</span>
             <span class="job-link mono">查看题库<i class="job-arrow" aria-hidden="true">→</i></span>
@@ -785,23 +774,19 @@ async function markDone(planId) {
       <div class="wrap">
         <div class="sec-head">
           <div>
-            <span class="eyebrow">常见问题</span>
-            <h2 class="sec-title">上手前，先搞清楚这三件事。</h2>
+            <h2 class="sec-title sec-title-sm">上手前，先搞清楚这三件事。</h2>
           </div>
         </div>
         <div class="faq-list">
-          <details
+          <div
             v-for="(item, index) in faqs"
             :key="item.q"
             class="faq-item"
             :style="{ '--i': index }"
           >
-            <summary class="faq-q">
-              <span>{{ item.q }}</span>
-              <i class="faq-plus" aria-hidden="true">+</i>
-            </summary>
+            <h3 class="faq-q">{{ item.q }}</h3>
             <p class="faq-a">{{ item.a }}</p>
-          </details>
+          </div>
         </div>
       </div>
     </section>
@@ -811,8 +796,8 @@ async function markDone(planId) {
       <div class="wrap">
         <div class="cta">
           <div class="cta-body">
-            <h2 class="cta-title">先在这里，被追问一次。</h2>
-            <p class="cta-sub">5 道题，约 5 分钟，不用注册。</p>
+            <h2 class="cta-title">5 道题，先把话说清楚。</h2>
+            <p class="cta-sub">选岗位后直接开始，答完生成报告；不用注册，也不用上传简历。</p>
           </div>
           <div class="cta-actions">
             <a class="btn btn-signal btn-large" href="#/start">先练 5 题<span class="btn-arrow" aria-hidden="true">→</span></a>
@@ -1216,7 +1201,7 @@ async function markDone(planId) {
   padding: 5px 10px;
   border-radius: var(--pill);
   background: var(--cue-red);
-  color: var(--ink);
+  color: var(--on-accent);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.12em;
@@ -1862,8 +1847,8 @@ async function markDone(planId) {
   top: 0.42em;
   width: 12px;
   height: 7px;
-  border-left: 1.5px solid var(--ok);
-  border-bottom: 1.5px solid var(--ok);
+  border-left: 1.5px solid var(--accent-2);
+  border-bottom: 1.5px solid var(--accent-2);
   transform: rotate(-45deg);
 }
 
@@ -2268,19 +2253,8 @@ a.report-card:hover .report-go {
 .report-card::after,
 .p-card::after,
 .job-item::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    240px circle at var(--mx, 50%) var(--my, 50%),
-    var(--accent-soft),
-    transparent 62%
-  );
-  transition: opacity 0.25s var(--ease);
+  content: none;
+  display: none;
 }
 
 .sim-card::after {
@@ -3021,7 +2995,7 @@ a.report-card:hover .report-go {
 .landing .hero-sub {
   max-width: 545px;
   margin: 0;
-  color: #4e574f;
+  color: var(--text-soft);
   font-size: 16px;
   line-height: 1.8;
 }
@@ -3103,7 +3077,7 @@ a.report-card:hover .report-go {
 }
 
 .landing .btn-signal:hover {
-  background: #252b26;
+  background: var(--signal-deep);
 }
 
 .landing .start-sample {
@@ -3144,7 +3118,7 @@ a.report-card:hover .report-go {
   max-width: 565px;
   margin-top: 26px;
   padding-top: 13px;
-  border-top: 1px solid rgba(22, 26, 24, 0.16);
+  border-top: 1px solid var(--border);
 }
 
 .landing .how-head {
@@ -3160,7 +3134,7 @@ a.report-card:hover .report-go {
 
 .landing .how-step {
   padding: 0 18px;
-  border-left: 1px solid rgba(22, 26, 24, 0.16);
+  border-left: 1px solid var(--border);
 }
 
 .landing .how-step:first-child {
@@ -3240,8 +3214,8 @@ a.report-card:hover .report-go {
   right: -11px;
   bottom: -11px;
   left: 12px;
-  border: 1px solid rgba(22, 26, 24, 0.1);
-  background: #dce2d8;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
 }
 
 .landing .proof-head {
@@ -3329,8 +3303,8 @@ a.report-card:hover .report-go {
 
 .landing .proof-quote p {
   margin: 0;
-  color: #4e574f;
-  font-family: var(--serif);
+  color: var(--text-soft);
+  font-family: var(--sans);
   font-size: 13px;
   line-height: 1.75;
 }
@@ -3386,8 +3360,8 @@ a.report-card:hover .report-go {
 }
 
 .landing .metrics {
-  border-top: 1px solid rgba(22, 26, 24, 0.16);
-  border-bottom: 1px solid rgba(22, 26, 24, 0.16);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   background: transparent;
 }
 
@@ -3643,5 +3617,580 @@ a.report-card:hover .report-go {
   .landing .proof-score-row {
     margin-bottom: 0;
   }
+}
+</style>
+
+<style scoped>
+/* ==== STUDIO GRID：首页最终视觉层 ====
+   深/浅主题只换语义变量，不在这里写死颜色。 */
+.landing {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.landing .hero {
+  padding: clamp(32px, 5vw, 64px) 0 clamp(28px, 4vw, 48px);
+}
+
+.landing .hero-grid {
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: clamp(32px, 5vw, 64px);
+}
+
+.landing .eyebrow {
+  color: var(--signal-deep);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.landing .eyebrow::after {
+  display: none;
+}
+
+.landing .hero-title {
+  max-width: 15em;
+  margin: 18px 0;
+  font-family: var(--sans);
+  font-size: clamp(46px, 5.6vw, 84px);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  line-height: 1.02;
+}
+
+.landing .hero-hl {
+  color: var(--accent);
+}
+
+.landing .hero-hl::after {
+  display: none;
+}
+
+.landing .hero-sub {
+  max-width: 36em;
+  color: var(--text-soft);
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.landing .start {
+  max-width: 600px;
+  margin-top: 28px;
+}
+
+.landing .start-label,
+.landing .start-meta {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.landing .start-more {
+  color: var(--signal-deep);
+}
+
+.landing .start-more:hover {
+  color: var(--accent);
+}
+
+.landing .start-job {
+  height: 36px;
+  border-radius: var(--r-sm);
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+.landing .start-job:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.landing .start-job.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.landing .btn-signal {
+  height: 52px;
+  padding: 0 22px;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.landing .btn-signal::before {
+  display: none;
+}
+
+.landing .btn-signal:hover {
+  background: var(--signal-deep);
+}
+
+.landing .start-sample {
+  padding-bottom: 2px;
+  border-bottom: 0;
+  color: var(--text-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 4px;
+}
+
+.landing .trust {
+  gap: 16px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.landing .trust svg {
+  color: var(--accent);
+}
+
+.landing .how {
+  border-top: 1px solid var(--border);
+}
+
+.landing .how-step {
+  border-left-color: var(--border);
+}
+
+.landing .how-step b {
+  color: var(--accent);
+}
+
+.landing .how-head,
+.landing .how-step small {
+  color: var(--text-muted);
+}
+
+.landing .hero-stage {
+  align-self: start;
+}
+
+.landing .live-badge {
+  top: 14px;
+  right: 14px;
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--signal-deep);
+  font-size: 9px;
+}
+
+.landing .proof-card {
+  min-height: 0;
+  padding: 24px 26px 20px;
+  border: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.landing .proof-card::before {
+  display: none;
+}
+
+.landing .proof-head {
+  padding-bottom: 12px;
+  border-bottom-color: var(--border);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+}
+
+.landing .proof-live {
+  gap: 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.landing .proof-live i {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.landing .proof-title {
+  margin-top: 18px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.landing .proof-score {
+  font-family: var(--sans);
+  font-size: 96px;
+  font-weight: 800;
+  letter-spacing: -0.06em;
+  line-height: 0.95;
+}
+
+.landing .proof-unit,
+.landing .proof-delta {
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.landing .proof-delta {
+  color: var(--signal-deep);
+}
+
+.landing .proof-quote {
+  border-top-color: var(--border);
+}
+
+.landing .proof-quote-mark {
+  color: var(--accent);
+  font-family: var(--sans);
+}
+
+.landing .proof-quote p {
+  color: var(--text-soft);
+  font-family: var(--sans);
+  font-size: 13.5px;
+}
+
+.landing .proof-advice {
+  border-left-color: var(--accent);
+}
+
+.landing .proof-advice-tag {
+  color: var(--signal-deep);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.landing .proof-advice p {
+  color: var(--text-muted);
+}
+
+.landing .proof-foot {
+  border-top-color: var(--border);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  margin-top: 18px;
+}
+
+.landing .proof-go {
+  color: var(--signal-deep);
+}
+
+.landing .sim-note {
+  border-left-color: var(--accent);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.landing .metrics {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+
+.landing .metrics-inner {
+  gap: 40px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.landing .metrics-inner b {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.landing .section {
+  padding-top: clamp(44px, 6vw, 80px);
+}
+
+.landing .sec-title {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+@media (max-width: 1080px) {
+  .landing .hero-grid {
+    grid-template-columns: 1fr;
+    gap: 36px;
+  }
+}
+
+@media (max-width: 760px) {
+  .landing .hero {
+    padding: 20px 0 30px;
+  }
+
+  .landing .hero-title {
+    font-size: clamp(36px, 10vw, 44px);
+    line-height: 1.06;
+    letter-spacing: -0.04em;
+  }
+
+  .landing .proof-card {
+    min-height: 0;
+    padding: 20px;
+  }
+
+  .landing .proof-score {
+    font-size: 76px;
+  }
+
+  .landing .btn-signal {
+    width: 100%;
+  }
+
+  .landing .start-actions {
+    gap: 14px;
+  }
+}
+
+/* ==== 去模板：三段式“怎么练”压成一行文字，指标条去掉装饰性圆点 ==== */
+.landing .how-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.landing .how-step + .how-step::before {
+  content: "·";
+  margin-right: 10px;
+  color: var(--text-muted);
+}
+
+.landing .how-step {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+}
+
+.landing .how-step b {
+  display: inline;
+  width: auto;
+  height: auto;
+  padding: 0;
+  background: none;
+  color: var(--signal-deep);
+  font-size: 10px;
+}
+
+.landing .how-step span {
+  display: inline;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.landing .how-step small {
+  display: inline;
+  margin: 0;
+  font-size: 11px;
+}
+
+.landing .report-preview .eyebrow {
+  color: var(--signal-deep);
+}
+
+/* 岗位与 FAQ 不再用“小标签 + 大标题”的模板头，标题降一级 */
+.landing .sec-title-sm {
+  font-size: clamp(21px, 2vw, 26px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+/* FAQ：左问题右答案的静态两栏，不再用折叠面板 */
+.landing .faq-list {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.landing .faq-item {
+  display: grid;
+  grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+  gap: 28px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+
+.landing .faq-q {
+  display: block;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.6;
+  cursor: default;
+}
+
+.landing .faq-a {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+
+/* 报告样例改成不等宽两栏，避免“左右各一半”的模板感 */
+@media (min-width: 1081px) {
+  .landing .report-grid {
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    gap: clamp(36px, 5vw, 68px);
+    align-items: start;
+  }
+}
+
+@media (max-width: 760px) {
+  .landing .faq-item {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 18px 0;
+  }
+}
+
+/* 移动端主 CTA 回到文档流，避免悬浮按钮压住正文 */
+@media (max-width: 640px) {
+  .landing .start-actions .btn-signal {
+    position: static;
+  }
+
+  .landing {
+    padding-bottom: calc(var(--bottom-nav-h, 64px) + 24px);
+  }
+}
+
+/* 报告预览：焦糖环 + 墨蓝维度条 + 赭金总评 */
+.landing .ring-draw {
+  stroke: var(--accent);
+}
+
+.landing .dim-track i {
+  background: var(--accent-2);
+}
+
+.landing .verdict .label {
+  color: var(--accent-3);
+}
+
+.landing .job-item .job-link {
+  color: var(--accent-2);
+}
+
+.landing .faq-plus {
+  color: var(--accent-3);
+}
+
+.practice-grid .p-card:nth-child(3n + 1) {
+  --p-accent: var(--accent);
+}
+
+.practice-grid .p-card:nth-child(3n + 2) {
+  --p-accent: var(--accent-2);
+}
+
+.practice-grid .p-card:nth-child(3n + 3) {
+  --p-accent: var(--accent-3);
+}
+
+/* 例牌标签移到卡片上沿，避免压住 READ ONLY */
+.landing .live-badge {
+  top: -12px;
+  right: 20px;
+}
+
+/* 卡片内部再分两层色：引号用墨蓝，建议条用赭金 */
+.landing .proof-quote-mark {
+  color: var(--accent-2);
+}
+
+.landing .proof-advice {
+  border-left-color: var(--accent-3);
+}
+
+/* 页尾 CTA：浅底暖调面板，不用大面积深色块，靠焦糖色带出重音 */
+.landing .cta-section .cta.cta {
+  --navy: var(--surface);
+  --navy-2: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background:
+    linear-gradient(120deg, var(--accent-soft), transparent 58%),
+    var(--surface);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.landing .cta-section .cta .cta-title {
+  color: var(--text);
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.landing .cta-section .cta.cta .cta-sub {
+  color: var(--text-soft);
+}
+
+.landing .cta-section .cta.cta .cta-ghost {
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--text);
+}
+
+.landing .cta-section .cta.cta .cta-ghost:hover:not(:disabled) {
+  border-color: var(--text);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.landing .cta-section .cta .btn-signal {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.landing .cta-section .cta .btn-signal:hover {
+  background: var(--signal-deep);
+}
+
+/* 报告样例是一张“纸”：固定纸面色与墨色，深色主题下不跟着反转，
+   否则卡底和文字都会解析成同一种浅色，内容看不见。 */
+.landing .report-card {
+  --cream: #F7F4EC;
+  --ink: #0E0E0C;
+  --ink-2: #3A3833;
+  --muted: #5F5A50;
+  --line: rgba(14, 14, 12, 0.14);
+  --line-strong: rgba(14, 14, 12, 0.28);
+  --signal: #A04E22;
+  --signal-deep: #83391A;
+  --accent-3: #8A6A1F;
+  background: #F7F4EC;
+  color: #0E0E0C;
 }
 </style>

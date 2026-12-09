@@ -1,5 +1,8 @@
 <script setup>
+import pkg from "../../package.json";
+
 const sourceCodeUrl = import.meta.env.VITE_SOURCE_CODE_URL || "";
+const version = pkg.version || "";
 </script>
 
 <template>
@@ -30,7 +33,7 @@ const sourceCodeUrl = import.meta.env.VITE_SOURCE_CODE_URL || "";
     </div>
 
     <div class="container footer-bottom">
-      <p>© 2026 AI 求职面试官</p>
+      <p>© 2026 AI 求职面试官<span v-if="version"> · v{{ version }}</span></p>
       <p>评分与结论仅用于面试练习参考，不构成真实录用判断。</p>
     </div>
   </footer>

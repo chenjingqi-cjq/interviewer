@@ -37,7 +37,7 @@ onMounted(load);
   <main class="weekly-page">
     <section class="wrap">
       <header class="page-head">
-        <p class="kicker mono">本周训练报告 / WEEKLY</p>
+        <p class="kicker mono">本周训练报告</p>
         <h1>这一周，你练得怎么样？</h1>
         <p class="sub">只看最近 7 天：练习量、分数变化、最该补的技能，以及训练计划完成度。</p>
       </header>

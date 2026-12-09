@@ -39,8 +39,7 @@ defineProps({
     transparent 70%
   );
   filter: blur(7px);
-  opacity: 0.4;
-  animation: jade-halo 5.6s ease-in-out infinite;
+  opacity: 0.3;
 }
 
 .product-logo img {
@@ -50,29 +49,11 @@ defineProps({
   width: 100%;
   height: 100%;
   object-fit: contain;
-  animation: jade-float 6.8s ease-in-out infinite;
-  will-change: transform;
 }
 
 .product-logo::after {
-  content: "";
-  position: absolute;
-  inset: 7%;
-  z-index: 2;
-  border-radius: 27%;
-  pointer-events: none;
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.7) 43%,
-    rgba(255, 255, 255, 0.08) 53%,
-    transparent 72%
-  );
-  background-size: 220% 100%;
-  background-position: 140% 0;
-  mix-blend-mode: screen;
-  opacity: 0;
-  animation: jade-sheen 5.8s ease-in-out infinite;
+  content: none;
+  display: none;
 }
 
 @keyframes jade-float {

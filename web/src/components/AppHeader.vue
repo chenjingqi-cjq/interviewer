@@ -96,6 +96,13 @@ const bellBadge = computed(() => {
   return count > 99 ? "99+" : String(count);
 });
 
+// 顶栏快捷深浅切换：auto 视为浅色，点一下就进入深色。
+const darkActive = computed(() => ui.display.theme === "dark");
+
+function toggleTheme() {
+  ui.saveDisplay({ theme: darkActive.value ? "light" : "dark" });
+}
+
 function closeMenu() {
   menuOpen.value = false;
 }
@@ -150,7 +157,7 @@ function acceptMode(event) {
         <ProductLogo :size="34" />
         <span class="brand-text">
           <strong>AI 求职面试官</strong>
-          <small>AI INTERVIEWER</small>
+          <small>语音模拟面试</small>
         </span>
       </RouterLink>
 
@@ -242,6 +249,44 @@ function acceptMode(event) {
         </details>
 
         <div class="header-user">
+          <button
+            class="theme-toggle"
+            type="button"
+            :aria-label="darkActive ? '切换到浅色模式' : '切换到深色模式'"
+            :title="darkActive ? '切换到浅色模式' : '切换到深色模式'"
+            @click="toggleTheme"
+          >
+            <svg
+              v-if="darkActive"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z" />
+            </svg>
+          </button>
           <RouterLink v-if="!auth.isLoggedIn" class="header-login-link" to="/login">登录</RouterLink>
           <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" :to="isCandidate ? '/start' : '/prepare?quick=1'">
             免费练一场
