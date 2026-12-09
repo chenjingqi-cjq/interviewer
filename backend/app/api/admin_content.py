@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import re
 from datetime import datetime, timedelta
@@ -17,7 +18,7 @@ from ..services import analytics, content_guard, metrics, retention, scheduler
 from ..services.audit import write_audit
 from ..services.cascade import purge_interviews
 from ..services.job_domain import normalize_domain
-from ..services.question_bank import QUESTION_CATEGORIES, normalize_category
+from ..services.question_bank import QUESTION_CATEGORIES, job_family_of, normalize_category
 from .auth import require_admin, require_permission, require_permission_view
 
 # 运营后台整体只对管理员开放；public_router 保持公开只读，不受影响。
@@ -40,6 +41,8 @@ CSV_HEADERS = [
     "difficulty",
     "skill_tags",
     "domain",
+    "industry",
+    "job_family",
 ]
 FUNNEL_STEPS = [
     ("home_view", "首页访问"),
@@ -49,7 +52,7 @@ FUNNEL_STEPS = [
     ("answer_first", "开始作答"),
     ("interview_finished", "完成面试"),
     ("report_viewed", "查看报告"),
-    ("interview_retry", "再次练习"),
+    ("retry_from_report", "报告复练"),
 ]
 # 3 分钟极速体验专属漏斗：从首页访问到查看报告，rate 统一相对 home_view。
 EXPERIENCE_FUNNEL = [
@@ -96,6 +99,8 @@ class QuestionCreate(BaseModel):
     skill_tags: list[str] = Field(default_factory=list)
     knowledge_point_id: int | None = None
     domain: str | None = None
+    industry: str = ""
+    job_family: str = ""
 
 
 class QuestionUpdate(BaseModel):
@@ -107,6 +112,8 @@ class QuestionUpdate(BaseModel):
     skill_tags: list[str] | None = None
     knowledge_point_id: int | None = None
     domain: str | None = None
+    industry: str | None = None
+    job_family: str | None = None
 
 
 class ReviewRequest(BaseModel):
@@ -230,6 +237,8 @@ def _question_dict(row) -> dict:
         "difficulty": row["difficulty"],
         "skill_tags": loads(row["skill_tags_json"], []) or [],
         "domain": row["domain"] if "domain" in row.keys() else "it",
+        "industry": (row["industry"] if "industry" in row.keys() else "") or "",
+        "job_family": (row["job_family"] if "job_family" in row.keys() else "") or "",
         "status": row["status"],
         "source": row["source"],
         "version": row["version"],
@@ -519,6 +528,8 @@ def admin_list_questions(
     status: str = Query(""),
     difficulty: str = Query(""),
     type: str = Query(""),
+    industry: str = Query(""),
+    job_family: str = Query(""),
     q: str = Query(""),
     _admin: dict = Depends(require_permission_view("questions")),
 ):
@@ -537,6 +548,12 @@ def admin_list_questions(
     if type:
         where.append("type = ?")
         params.append(type)
+    if industry.strip():
+        where.append("industry = ?")
+        params.append(industry.strip()[:64])
+    if job_family.strip():
+        where.append("job_family = ?")
+        params.append(job_family.strip()[:64])
     if q.strip():
         where.append("text LIKE ?")
         params.append(f"%{q.strip()}%")
@@ -593,11 +610,13 @@ def admin_create_question(
             if exists is None:
                 return error_response("NOT_FOUND", "知识点不存在", 404)
         domain = _resolve_question_domain(conn, payload.knowledge_point_id, payload.domain)
+        industry = (payload.industry or "").strip()[:64]
+        family = (payload.job_family or "").strip()[:64]
         cursor = conn.execute(
             "INSERT INTO question_bank_items (knowledge_point_id, type, difficulty, "
-            "text, hint, reference_answer, skill_tags_json, domain, status, source, "
-            "version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-            "'pending', 'manual', 1, ?, ?)",
+            "text, hint, reference_answer, skill_tags_json, domain, industry, job_family, "
+            "status, source, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+            "?, ?, 'pending', 'manual', 1, ?, ?)",
             (
                 payload.knowledge_point_id,
                 category,
@@ -607,6 +626,8 @@ def admin_create_question(
                 payload.reference_answer,
                 dumps(payload.skill_tags),
                 domain,
+                industry,
+                family,
                 now,
                 now,
             ),
@@ -674,9 +695,9 @@ async def admin_import_questions(
             ]
             conn.execute(
                 "INSERT INTO question_bank_items (knowledge_point_id, type, difficulty, "
-                "text, hint, reference_answer, skill_tags_json, domain, status, source, "
-                "version, created_at, updated_at) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, "
-                "'pending', 'import', 1, ?, ?)",
+                "text, hint, reference_answer, skill_tags_json, domain, industry, job_family, "
+                "status, source, version, created_at, updated_at) VALUES (NULL, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, 'pending', 'import', 1, ?, ?)",
                 (
                     category,
                     difficulty,
@@ -685,12 +706,144 @@ async def admin_import_questions(
                     row.get("reference_answer") or "",
                     dumps(tags),
                     normalize_domain(row.get("domain") or ""),
+                    (row.get("industry") or "").strip()[:64],
+                    (row.get("job_family") or "").strip()[:64],
                     now,
                     now,
                 ),
             )
             imported += 1
     return {"imported": imported, "skipped": skipped, "errors": errors}
+
+
+QUALITY_SIGNALS = {
+    "short": "题干过短",
+    "no_reference": "缺少参考答案",
+    "duplicate": "题干重复",
+    "unused": "长期未被抽中",
+    "score_abnormal": "平均得分异常",
+    "sensitive": "命中敏感词",
+}
+BANK_ID_OFFSET = 10000
+
+
+def _days_between(start: str | None, end: str | None = None) -> int | None:
+    """计算两个 ISO 时间之间的天数；解析失败返回 None。"""
+    try:
+        first = datetime.fromisoformat(start or "")
+        second = datetime.fromisoformat(end) if end else datetime.now()
+        return max(0, (second - first).days)
+    except (TypeError, ValueError):
+        return None
+
+
+@router.get("/questions/quality")
+def admin_question_quality(
+    days: int = Query(90, ge=7, le=365),
+    signal: str = Query(""),
+    limit: int = Query(200, ge=1, le=500),
+    _admin: dict = Depends(require_permission_view("questions")),
+):
+    """题库质量聚合：只读，按短题、缺答案、重复、久未抽中、分数异常、敏感词标记。"""
+    if signal and signal not in QUALITY_SIGNALS:
+        return error_response("INVALID_ARGUMENT", "质量信号不合法", 422)
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM question_bank_items ORDER BY id").fetchall()
+        used_rows = conn.execute(
+            "SELECT q.bank_id, i.created_at AS interview_created_at, q.answer_score "
+            "FROM questions q LEFT JOIN interviews i ON i.id = q.interview_id "
+            "WHERE q.bank_id IS NOT NULL"
+        ).fetchall()
+        # 敏感词只取一次，避免逐题查库造成 N+1。
+        word_rows = conn.execute("SELECT word, action FROM sensitive_words").fetchall()
+    blocked_words = [
+        (row["word"] or "").strip()
+        for row in word_rows
+        if (row["word"] or "").strip()
+        and (row["action"] if row["action"] in ("block", "mask") else "block") == "block"
+    ]
+
+    usage: dict[int, int] = {}
+    recent_usage: dict[int, int] = {}
+    scores: dict[int, list[float]] = {}
+    for row in used_rows:
+        try:
+            bank_id = int(row["bank_id"]) - BANK_ID_OFFSET
+        except (TypeError, ValueError):
+            continue
+        usage[bank_id] = usage.get(bank_id, 0) + 1
+        if (row["interview_created_at"] or "") >= cutoff:
+            recent_usage[bank_id] = recent_usage.get(bank_id, 0) + 1
+        if row["answer_score"] is not None:
+            scores.setdefault(bank_id, []).append(float(row["answer_score"]))
+
+    text_counts: dict[str, int] = {}
+    for row in rows:
+        digest = hashlib.sha1((row["text"] or "").strip().encode("utf-8")).hexdigest()
+        text_counts[digest] = text_counts.get(digest, 0) + 1
+
+    items: list[dict] = []
+    summary = {key: 0 for key in QUALITY_SIGNALS}
+    for row in rows:
+        text = (row["text"] or "").strip()
+        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
+        avg_score = (
+            round(sum(scores[row["id"]]) / len(scores[row["id"]]), 1)
+            if scores.get(row["id"])
+            else None
+        )
+        signals: list[str] = []
+        if len(text) < 12:
+            signals.append("short")
+        if not (row["reference_answer"] or "").strip():
+            signals.append("no_reference")
+        if text_counts.get(digest, 0) > 1:
+            signals.append("duplicate")
+        if not recent_usage.get(row["id"]) and (row["created_at"] or "") < cutoff:
+            signals.append("unused")
+        if avg_score is not None and len(scores[row["id"]]) >= 3 and (avg_score < 40 or avg_score > 95):
+            signals.append("score_abnormal")
+        if any(word in text for word in blocked_words):
+            signals.append("sensitive")
+        for key in signals:
+            summary[key] += 1
+        if not signals or (signal and signal not in signals):
+            continue
+        items.append(
+            {
+                "id": row["id"],
+                "text": text,
+                "hint": row["hint"] or "",
+                "reference_answer": row["reference_answer"] or "",
+                "skill_tags": loads(row["skill_tags_json"], []) or [],
+                "knowledge_point_id": row["knowledge_point_id"],
+                "type": row["type"],
+                "difficulty": row["difficulty"],
+                "status": row["status"],
+                "domain": row["domain"] if "domain" in row.keys() else "it",
+                "industry": (row["industry"] if "industry" in row.keys() else "") or "",
+                "job_family": (row["job_family"] if "job_family" in row.keys() else "") or "",
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "age_days": _days_between(row["created_at"]),
+                "offline_days": (
+                    _days_between(row["created_at"], row["updated_at"])
+                    if row["status"] in ("rejected", "offline")
+                    else None
+                ),
+                "usage_count": usage.get(row["id"], 0),
+                "avg_score": avg_score,
+                "signals": signals,
+                "signal_labels": [QUALITY_SIGNALS[key] for key in signals],
+            }
+        )
+    return {
+        "items": items[:limit],
+        "total": len(items),
+        "summary": summary,
+        "days": days,
+    }
 
 
 @router.get("/questions/export")
@@ -712,6 +865,8 @@ def admin_export_questions(_admin: dict = Depends(require_permission_view("quest
             row["difficulty"],
             "|".join(loads(row["skill_tags_json"], []) or []),
             row["domain"],
+            (row["industry"] if "industry" in row.keys() else "") or "",
+            (row["job_family"] if "job_family" in row.keys() else "") or "",
         ])
     payload = ("\ufeff" + buffer.getvalue()).encode("utf-8")
     return Response(
@@ -731,7 +886,7 @@ def admin_update_question(
 ):
     updates: list[str] = []
     params: list[object] = []
-    for field in ("text", "hint", "reference_answer", "type", "domain"):
+    for field in ("text", "hint", "reference_answer", "type", "domain", "industry", "job_family"):
         value = getattr(payload, field)
         if value is None:
             continue
@@ -748,6 +903,8 @@ def admin_update_question(
                 return error_response("INVALID_ARGUMENT", CATEGORY_HINT, 422)
         elif field == "domain":
             value = normalize_domain(value)
+        elif field in ("industry", "job_family"):
+            value = str(value).strip()[:64]
         updates.append(f"{field} = ?")
         params.append(value)
     if payload.difficulty is not None:
@@ -1809,26 +1966,74 @@ def admin_audit_logs(
 # ============================== 漏斗 ==============================
 
 
+def _event_identity(user_id, props: dict, anon_to_user: dict[str, int] | None = None) -> str | None:
+    """漏斗去重身份：登录用户按 user_id，匿名访客优先映射到已登录的同一人。
+
+    登录后事件仍带 anon_id，窗口内先建立 anon_id→user_id 映射，
+    这样同一个人登录前的事件与登录后的事件会合并成一条人数记录。
+    """
+    if user_id is not None:
+        return f"u:{user_id}"
+    anon_id = props.get("anon_id") if isinstance(props, dict) else None
+    if isinstance(anon_id, str) and anon_id:
+        mapped = (anon_to_user or {}).get(anon_id)
+        if mapped is not None:
+            return f"u:{mapped}"
+        return f"a:{anon_id}"
+    return None
+
+
 def _funnel_result(steps: list[tuple[str, str]], days: int) -> list[dict]:
-    """按事件名统计窗口内计数，转化率统一以 home_view 为分母。"""
+    """按事件名统计窗口内人数与次数，主转化率以 home_view 去重人数为分母。"""
     cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    names = [name for name, _label in steps]
+    placeholders = ",".join("?" for _ in names)
     with db_session() as conn:
-        counts = {
-            name: int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM analytics_events WHERE name = ? "
-                    "AND created_at >= ?",
-                    (name, cutoff),
-                ).fetchone()[0]
-            )
-            for name, _label in steps
-        }
-    first = counts.get("home_view", 0)
+        rows = conn.execute(
+            "SELECT user_id, name, props_json FROM analytics_events "
+            f"WHERE created_at >= ? AND name IN ({placeholders})",
+            (cutoff, *names),
+        ).fetchall()
+
+    # 先建立匿名标识到登录用户的映射，再统一计数。
+    anon_to_user: dict[str, int] = {}
+    parsed: list[tuple[str, dict]] = []
+    for row in rows:
+        props = loads(row["props_json"], {}) or {}
+        anon_id = props.get("anon_id") if isinstance(props, dict) else None
+        if row["user_id"] is not None and isinstance(anon_id, str) and anon_id:
+            anon_to_user[anon_id] = row["user_id"]
+        parsed.append((row["name"], props, row["user_id"]))
+
+    event_counts = {name: 0 for name in names}
+    user_sets: dict[str, set[str]] = {name: set() for name in names}
+    for name, props, user_id in parsed:
+        if name not in event_counts:
+            continue
+        event_counts[name] += 1
+        identity = _event_identity(user_id, props, anon_to_user)
+        if identity:
+            user_sets[name].add(identity)
+
+    first_users = len(user_sets.get("home_view", ()))
+    first_events = event_counts.get("home_view", 0)
     result = []
     for name, label in steps:
-        count = counts.get(name, 0)
-        rate = round(count / first * 100, 2) if first else 0.0
-        result.append({"step": name, "label": label, "count": count, "rate": rate})
+        user_count = len(user_sets.get(name, ()))
+        event_count = event_counts.get(name, 0)
+        user_rate = round(user_count / first_users * 100, 2) if first_users else 0.0
+        event_rate = round(event_count / first_events * 100, 2) if first_events else 0.0
+        result.append(
+            {
+                "step": name,
+                "label": label,
+                "count": event_count,
+                "event_count": event_count,
+                "user_count": user_count,
+                "rate": user_rate,
+                "event_rate": event_rate,
+            }
+        )
     return result
 
 

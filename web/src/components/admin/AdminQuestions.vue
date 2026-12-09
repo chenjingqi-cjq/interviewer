@@ -4,6 +4,7 @@ import {
   createAdminQuestion,
   deleteAdminQuestion,
   exportAdminQuestionsUrl,
+  getAdminQuestionQuality,
   importAdminQuestions,
   listAdminQuestions,
   reviewAdminQuestion,
@@ -30,6 +31,8 @@ const { items, total, page, loading, errorText, filters, totalPages, reload, set
         status: p.status || "",
         difficulty: p.difficulty || "",
         type: p.type || "",
+        industry: p.industry || "",
+        job_family: p.job_family || "",
         page: p.page,
         page_size: p.page_size,
       }),
@@ -44,14 +47,38 @@ const searchInput = ref("");
 const fStatus = ref("");
 const fDifficulty = ref("");
 const fType = ref("");
+const fIndustry = ref("");
+const fJobFamily = ref("");
 function doSearch() {
   filters.q = searchInput.value.trim();
   filters.status = fStatus.value;
   filters.difficulty = fDifficulty.value;
   filters.type = fType.value.trim();
+  filters.industry = fIndustry.value.trim();
+  filters.job_family = fJobFamily.value.trim();
   resetAndReload();
 }
 reload();
+
+/* ---- 质量抽检（只读聚合 + 复用审核动作） ---- */
+const tab = ref("list"); // list | quality
+const quality = ref({ items: [], total: 0, summary: {} });
+const qualitySignal = ref("");
+const qualityLoading = ref(false);
+async function loadQuality() {
+  qualityLoading.value = true;
+  try {
+    quality.value = await getAdminQuestionQuality({ days: 90, signal: qualitySignal.value });
+  } catch (error) {
+    showError(error);
+  } finally {
+    qualityLoading.value = false;
+  }
+}
+function switchTab(value) {
+  tab.value = value;
+  if (value === "quality") loadQuality();
+}
 
 const subtitleHint = `支持筛选、审核、删除与 CSV 导入导出；CSV 需含 text、type 两列，type 取 ${Object.values(CATEGORY_NAMES).join(" / ")}`;
 
@@ -84,6 +111,8 @@ const form = reactive({
   difficulty: "mid",
   knowledge_point_id: "",
   domain: "",
+  industry: "",
+  job_family: "",
   skill_tags: "",
   hint: "",
   reference_answer: "",
@@ -100,7 +129,7 @@ const domainOptions = computed(() => {
 });
 function openCreate() {
   editing.value = null;
-  Object.assign(form, { text: "", type: "technical", difficulty: "mid", knowledge_point_id: "", domain: "", skill_tags: "", hint: "", reference_answer: "" });
+  Object.assign(form, { text: "", type: "technical", difficulty: "mid", knowledge_point_id: "", domain: "", industry: "", job_family: "", skill_tags: "", hint: "", reference_answer: "" });
   modalOpen.value = true;
 }
 function openEdit(q) {
@@ -111,6 +140,8 @@ function openEdit(q) {
     difficulty: ["basic", "mid", "hard"].includes(q.difficulty) ? q.difficulty : "mid",
     knowledge_point_id: q.knowledge_point_id == null ? "" : String(q.knowledge_point_id),
     domain: q.domain || "",
+    industry: q.industry || "",
+    job_family: q.job_family || "",
     skill_tags: (q.skill_tags || []).join(", "),
     hint: q.hint || "",
     reference_answer: q.reference_answer || "",
@@ -130,6 +161,8 @@ async function save() {
     hint: form.hint,
     reference_answer: form.reference_answer,
     skill_tags: form.skill_tags.split(",").map((s) => s.trim()).filter(Boolean),
+    industry: form.industry.trim(),
+    job_family: form.job_family.trim(),
   };
   const kp = String(form.knowledge_point_id).trim();
   if (kp) payload.knowledge_point_id = Number(kp);
@@ -155,6 +188,7 @@ async function review(q, status) {
     await reviewAdminQuestion(q.id, { status });
     show(`已${labelMap[status] || "处理"}`, "success");
     reload();
+    if (tab.value === "quality") loadQuality();
   } catch (error) {
     showError(error);
   }
@@ -243,6 +277,11 @@ async function exportCsv() {
       </div>
     </div>
 
+    <div class="admin-filter-group" style="margin-bottom: 12px">
+      <button type="button" class="btn btn-small" :class="tab === 'list' ? 'btn-primary' : 'btn-secondary'" @click="switchTab('list')">题库列表</button>
+      <button type="button" class="btn btn-small" :class="tab === 'quality' ? 'btn-primary' : 'btn-secondary'" @click="switchTab('quality')">质量抽检</button>
+    </div>
+
     <div class="admin-users-toolbar">
       <div class="admin-filter-group">
         <input v-model="searchInput" type="text" placeholder="题干关键词" @keydown.enter.prevent="doSearch" />
@@ -260,6 +299,8 @@ async function exportCsv() {
           <option value="hard">困难</option>
         </select>
         <input v-model="fType" type="text" placeholder="类型，如 technical" style="width: 150px" @keydown.enter.prevent="doSearch" />
+        <input v-model="fIndustry" type="text" placeholder="行业" style="width: 110px" @keydown.enter.prevent="doSearch" />
+        <input v-model="fJobFamily" type="text" placeholder="岗位族" style="width: 110px" @keydown.enter.prevent="doSearch" />
         <button type="button" class="btn btn-secondary btn-small" @click="doSearch">查询</button>
       </div>
       <div class="muted">共 {{ total }} 道题目</div>
@@ -267,7 +308,7 @@ async function exportCsv() {
 
     <div v-if="errorText" class="alert-box error">加载失败：{{ errorText }}</div>
 
-    <div class="admin-table-wrap">
+    <div v-if="tab === 'list'" class="admin-table-wrap">
       <table class="admin-table">
         <thead>
           <tr>
@@ -303,7 +344,57 @@ async function exportCsv() {
       </table>
     </div>
 
-    <AdminPager :page="page" :total-pages="totalPages" :busy="loading" @update:page="setPage" />
+    <AdminPager v-if="tab === 'list'" :page="page" :total-pages="totalPages" :busy="loading" @update:page="setPage" />
+
+    <div v-if="tab === 'quality'">
+      <div class="admin-filter-group" style="margin-bottom: 12px">
+        <select v-model="qualitySignal" @change="loadQuality">
+          <option value="">全部信号</option>
+          <option value="short">题干过短</option>
+          <option value="no_reference">缺少参考答案</option>
+          <option value="duplicate">题干重复</option>
+          <option value="unused">长期未被抽中</option>
+          <option value="score_abnormal">平均得分异常</option>
+          <option value="sensitive">命中敏感词</option>
+        </select>
+        <span class="muted">共 {{ quality.total || 0 }} 道题命中信号（近 90 天口径）</span>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr><th>ID</th><th>题干</th><th>质量信号</th><th>状态</th><th>均分</th><th>抽中次数</th><th>入库 / 下线</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-if="qualityLoading"><td colspan="8"><div class="loading">加载中…</div></td></tr>
+            <tr v-else-if="!(quality.items || []).length"><td colspan="8"><div class="empty-state"><p class="empty-text">暂无命中信号</p></div></td></tr>
+            <tr v-else v-for="q in quality.items" :key="q.id">
+              <td class="muted">#{{ q.id }}</td>
+              <td><span class="admin-cell-text" :title="q.text">{{ q.text }}</span></td>
+              <td>
+                <span v-for="label in q.signal_labels" :key="label" class="badge badge-neutral" style="margin-right: 4px">{{ label }}</span>
+              </td>
+              <td><span class="badge" :class="questionStatusInfo(q.status)[1]">{{ questionStatusInfo(q.status)[0] }}</span></td>
+              <td class="muted">{{ q.avg_score == null ? "—" : q.avg_score }}</td>
+              <td class="muted">{{ q.usage_count || 0 }}</td>
+              <td class="muted">
+                {{ q.age_days == null ? "—" : `入库 ${q.age_days} 天` }}
+                <template v-if="q.offline_days != null"> · 下线 {{ q.offline_days }} 天</template>
+              </td>
+              <td class="admin-actions">
+                <button type="button" class="btn btn-secondary btn-small" @click="openEdit(q)">编辑</button>
+                <button
+                  v-for="act in reviewActions(q)"
+                  :key="act.status"
+                  type="button"
+                  class="btn btn-secondary btn-small"
+                  @click="review(q, act.status)"
+                >{{ act.label }}</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </div>
 
   <AdminModal v-model="modalOpen" :title="editing ? '编辑题目' : '新增题目'" width="760px">
@@ -340,6 +431,15 @@ async function exportCsv() {
             <option v-for="d in domainOptions" :key="d" :value="d">{{ DOMAIN_NAMES[d] || d }}</option>
           </select>
           <div class="field-hint muted">IT 类与水生医学类各用一套题库池</div>
+        </div>
+        <div class="field">
+          <label class="label">行业</label>
+          <input v-model="form.industry" type="text" maxlength="64" placeholder="如 互联网 / 制造" />
+        </div>
+        <div class="field">
+          <label class="label">岗位族</label>
+          <input v-model="form.job_family" type="text" maxlength="64" placeholder="如 backend / product" />
+          <div class="field-hint muted">同岗位族题目会优先抽取，留空按技能匹配回退</div>
         </div>
       </div>
       <div class="field">

@@ -11,6 +11,7 @@ import {
 import { ensureConsents } from "@/composables/useConsents.js";
 import { useInterviewMedia } from "@/composables/useInterviewMedia.js";
 import { useRealtimeVoice } from "@/composables/useRealtimeVoice.js";
+import { useServerAsr } from "@/composables/useServerAsr.js";
 import { useUiStore } from "@/stores/ui.js";
 import {
   CATEGORY_NAMES,
@@ -55,6 +56,8 @@ const media = useInterviewMedia({
     if (!recognizing.value) startSpeechInput();
   },
 });
+// 浏览器不支持 SpeechRecognition 时的服务端录音兜底；不参与实时 WS 链路。
+const serverAsr = useServerAsr();
 
 // 组合式函数返回的是 ref，模板里只有 setup 顶层的 ref 会自动解包；
 // 解构出来供模板使用，避免 recognizing 永远是 truthy 的 ref 对象。
@@ -232,7 +235,9 @@ const engineMode = computed(() => {
 });
 // 语音作答：面试设置里选了「语音问答」，且浏览器支持实时识别、已授权音视频采集时才可用。
 const voiceSelected = computed(() => settings.value.speech_input === true);
-const speechInputSupported = computed(() => Boolean(media.recognitionSupported));
+const speechInputSupported = computed(
+  () => Boolean(media.recognitionSupported) || serverAsr.available.value,
+);
 const textFallback = computed(
   () => !voiceSelected.value || !speechInputSupported.value || !media.consent().media,
 );
@@ -457,6 +462,20 @@ const followUpCount = computed(() => followUpText.value.replace(/\s+/g, "").leng
 /* ---------------- 语音优先沉浸答题间（P2） ---------------- */
 // 用户可在沉浸视图里点「改用文字」回退到标准布局；换场面试时恢复默认。
 const forceTextMode = ref(false);
+// 语音不可用或用户主动改用文字时记录一次降级，用于后台观察降级率。
+const voiceFallbackActive = ref(false);
+let voiceFallbackTracked = false;
+function markVoiceFallback(source) {
+  voiceFallbackActive.value = true;
+  if (voiceFallbackTracked) return;
+  voiceFallbackTracked = true;
+  track("voice_fallback", { source, mode: "text" });
+}
+watch(voiceHint, (hint) => {
+  if (/权限被拒绝|没有检测到可用麦克风|不支持语音作答/.test(String(hint || ""))) {
+    markVoiceFallback("interview_runtime");
+  }
+});
 const immersive = computed(
   () =>
     Boolean(settings.value.speech_input) &&
@@ -533,12 +552,14 @@ const realtimeActive = computed(
     !realtimeFailed.value &&
     phase.value === "ready" &&
     Boolean(speechTarget.value) &&
-    speechInputSupported.value &&
+    Boolean(media.recognitionSupported) &&
     media.consent().media,
 );
 const realtimeOn = computed(() => realtimeActive.value && rtConnected.value);
 const voiceRecognizing = computed(() =>
-  realtimeOn.value ? rtStatus.value === "listening" : recognizing.value,
+  realtimeOn.value
+    ? rtStatus.value === "listening"
+    : recognizing.value || serverAsr.recording.value,
 );
 const voiceThinking = computed(
   () => actionInFlight.value || (realtimeOn.value && ["thinking", "streaming"].includes(rtStatus.value)),
@@ -786,6 +807,7 @@ watch(id, () => {
   clearTimer();
   clearElapsedTimer();
   disconnectRealtime();
+  serverAsr.cancel();
   realtimeFailed.value = false;
   realtimeNoticeShown = false;
   narration.value = "";
@@ -795,6 +817,7 @@ watch(id, () => {
 });
 onMounted(() => {
   window.addEventListener("keydown", handleGlobalKeydown);
+  serverAsr.detect().catch(() => {});
   load();
 });
 onUnmounted(cleanup);
@@ -1290,18 +1313,51 @@ function startSpeechInput() {
     beginRealtimeListen();
     return;
   }
+  if (!media.recognitionSupported) {
+    serverAsr
+      .start()
+      .then(() => {
+        voiceHint.value = "正在录音，说完后点「说完了」提交。";
+      })
+      .catch((error) => {
+        show((error && error.message) || "录音启动失败，请改用文字作答。", "warning");
+      });
+    return;
+  }
   const targetId = pending.value ? `follow-up-input-${pending.value.idx}` : "answer-input";
   const el = document.getElementById(targetId);
   if (el) media.bindRecognition(el);
 }
+function appendSpeechText(text) {
+  const value = String(text || "").trim();
+  if (!value) return;
+  if (pending.value) {
+    followUpText.value = [followUpText.value.trim(), value].filter(Boolean).join(" ");
+  } else {
+    answerText.value = [answerText.value.trim(), value].filter(Boolean).join(" ");
+  }
+}
 function stopSpeechForTransition() {
   narration.value = "";
   if (realtimeActive.value && rtStatus.value === "listening") rtStopListening();
-  const wasRecognizing = recognizing.value;
+  const wasRecognizing = recognizing.value || serverAsr.recording.value;
   media.stopRecognition();
+  serverAsr.cancel();
   if (wasRecognizing) voiceHint.value = "语音作答已停止。";
 }
-function stopSpeechInput() {
+async function stopSpeechInput() {
+  if (serverAsr.recording.value) {
+    voiceHint.value = "正在识别你的回答…";
+    try {
+      const text = await serverAsr.stop();
+      appendSpeechText(text);
+      voiceHint.value = "识别完成，可直接发送或继续补充。";
+    } catch (error) {
+      show((error && error.message) || "语音识别失败，请改用文字作答。", "warning");
+      voiceHint.value = "";
+    }
+    return;
+  }
   stopSpeechForTransition();
 }
 
@@ -1319,7 +1375,7 @@ function onVoiceStart() {
   }
   if (!voiceRecognizing.value) startSpeechInput();
 }
-function onVoiceFinish() {
+async function onVoiceFinish() {
   dismissFeedback();
   if (realtimeActive.value && rtStatus.value === "listening") {
     const text = (pending.value ? followUpText.value : answerText.value).trim();
@@ -1332,12 +1388,25 @@ function onVoiceFinish() {
     rtFinishTurn();
     return;
   }
+  if (serverAsr.recording.value) {
+    voiceHint.value = "正在识别你的回答…";
+    try {
+      const text = await serverAsr.stop();
+      appendSpeechText(text);
+      voiceHint.value = "";
+    } catch (error) {
+      show((error && error.message) || "语音识别失败，请改用文字作答。", "warning");
+      voiceHint.value = "";
+      return;
+    }
+  }
   if (pending.value) onSubmitFollowUp();
   else onSubmitAnswer();
 }
 function onVoiceUseText() {
   stopSpeechForTransition();
   forceTextMode.value = true;
+  markVoiceFallback("interview_manual");
   show("已切换为文字作答。", "info");
 }
 function onVoiceExit() {
@@ -1428,6 +1497,7 @@ function cleanup() {
   window.removeEventListener("offline", syncOffline);
   window.removeEventListener("online", syncOffline);
   disconnectRealtime();
+  serverAsr.cancel();
   media.releaseMedia();
 }
 
@@ -1860,6 +1930,12 @@ function difficultyClass(difficulty) {
                 <span v-else class="media-hint">已关闭音视频采集，当前为纯文本作答模式。</span>
               </div>
               <div v-if="voiceHint" class="media-hint" role="status">{{ voiceHint }}</div>
+              <button
+                v-if="voiceFallbackActive"
+                type="button"
+                class="btn btn-secondary btn-small"
+                @click="onVoiceUseText"
+              >改用文字作答</button>
               <div v-if="liveCaption" class="live-caption" aria-live="polite">{{ liveCaption }}</div>
             </div>
           </details>

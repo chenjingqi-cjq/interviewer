@@ -12,6 +12,11 @@
     </view>
   </view>
 
+  <view class="start-bar">
+    <button class="btn btn-primary start-btn" bindtap="startInterview">进入模拟面试</button>
+    <button class="btn btn-ghost start-btn" bindtap="goGrowth">同岗位成长</button>
+  </view>
+
   <view class="stats">
     <view class="stat-card">
       <view class="stat-value">{{stats.finished}}</view>
@@ -63,6 +68,7 @@
 
   <view class="bottom-nav">
     <button class="btn btn-outline nav-btn" bindtap="goInterviews">面试列表</button>
+    <button class="btn btn-ghost nav-btn" bindtap="goGrowth">成长</button>
     <button class="btn btn-primary nav-btn" bindtap="goProfile">我的</button>
   </view>
 </view>

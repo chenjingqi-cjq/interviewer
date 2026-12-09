@@ -696,8 +696,8 @@ onMounted(() => {
                 <tbody>
                   <tr v-if="!compareDimensions.length"><td colspan="4">暂无维度数据</td></tr>
                   <tr v-for="(row, idx) in compareDimensions" :key="idx">
-                    <td>{{ row.name }}</td><td>{{ row.left }}</td><td>{{ row.right }}</td>
-                    <td><span class="badge" :class="`verdict-${row.delta > 0 ? 'pass' : row.delta < 0 ? 'reject' : 'hold'}`">{{ row.delta > 0 ? `+${row.delta}` : row.delta }}</span></td>
+                    <td data-label="维度">{{ row.name }}</td><td data-label="较早">{{ row.left }}</td><td data-label="较新">{{ row.right }}</td>
+                    <td data-label="变化"><span class="badge" :class="`verdict-${row.delta > 0 ? 'pass' : row.delta < 0 ? 'reject' : 'hold'}`">{{ row.delta > 0 ? `+${row.delta}` : row.delta }}</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -711,10 +711,10 @@ onMounted(() => {
                 <tbody>
                   <tr v-if="!compareKnowledge.length"><td colspan="4">暂无知识点数据</td></tr>
                   <tr v-for="(row, idx) in compareKnowledge" :key="idx">
-                    <td>{{ row.name }}</td>
-                    <td>{{ row.left === null || row.left === undefined ? "—" : row.left }}</td>
-                    <td>{{ row.right === null || row.right === undefined ? "—" : row.right }}</td>
-                    <td><span class="badge" :class="`verdict-${row.delta > 0 ? 'pass' : row.delta < 0 ? 'reject' : 'hold'}`">{{ row.delta > 0 ? `+${row.delta}` : row.delta }}</span></td>
+                    <td data-label="知识点">{{ row.name }}</td>
+                    <td data-label="较早">{{ row.left === null || row.left === undefined ? "—" : row.left }}</td>
+                    <td data-label="较新">{{ row.right === null || row.right === undefined ? "—" : row.right }}</td>
+                    <td data-label="变化"><span class="badge" :class="`verdict-${row.delta > 0 ? 'pass' : row.delta < 0 ? 'reject' : 'hold'}`">{{ row.delta > 0 ? `+${row.delta}` : row.delta }}</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -793,6 +793,55 @@ onMounted(() => {
 @media (max-width: 640px) {
   .history-insight-card {
     display: none;
+  }
+}
+
+/* 移动端：两次对比表改为卡片行，避免横向滚动 */
+@media (max-width: 760px) {
+  .table-scroll {
+    overflow: visible;
+  }
+
+  .compare-table {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .compare-table thead {
+    display: none;
+  }
+
+  .compare-table,
+  .compare-table tbody,
+  .compare-table tr,
+  .compare-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .compare-table tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .compare-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .compare-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+    border: 0;
+  }
+
+  .compare-table td::before {
+    content: attr(data-label);
+    flex: 0 0 64px;
+    color: var(--muted);
+    font-size: 12px;
   }
 }
 </style>

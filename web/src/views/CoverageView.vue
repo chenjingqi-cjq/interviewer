@@ -357,7 +357,7 @@ function cellTitle(row, def) {
   }
 }
 
-/* 移动端：返回入口全宽，热力图保持容器内横向滚动 */
+/* 移动端：返回入口全宽，热力图改为自适应列宽，容器内不再横向滚动 */
 @media (max-width: 640px) {
   .coverage-page > .page-head > .btn {
     width: 100%;
@@ -380,24 +380,44 @@ function cellTitle(row, def) {
     font-size: 24px;
   }
 
+  /* 收紧卡片内边距，给 7 列题型留出足够宽度 */
+  .coverage-page .card {
+    padding: 14px;
+  }
+
   .coverage-scroll {
     max-width: 100%;
     -webkit-overflow-scrolling: touch;
   }
 
   .coverage-grid {
-    grid-template-columns: 132px repeat(7, minmax(50px, 1fr));
-    min-width: 540px;
+    grid-template-columns: 64px repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .coverage-corner,
+  .coverage-head-cell {
+    padding: 6px 2px;
+    font-size: 10px;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+
+  .coverage-label {
+    padding: 6px;
   }
 
   .coverage-cell {
-    min-height: 40px;
+    min-height: 34px;
+    font-size: 11.5px;
   }
 
   .coverage-domain,
   .coverage-industry {
     white-space: normal;
     overflow-wrap: anywhere;
+    font-size: 10.5px;
   }
 }
 </style>
