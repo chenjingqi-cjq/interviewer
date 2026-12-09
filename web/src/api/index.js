@@ -625,10 +625,17 @@ export function listAdminQuestions(params = {}) {
     "category",
     "difficulty",
     "type",
+    "industry",
+    "job_family",
     "page",
     "page_size",
   ]);
   return request(`/api/admin/questions${query ? `?${query}` : ""}`);
+}
+
+export function getAdminQuestionQuality(params = {}) {
+  const query = adminQuery(params, ["days", "signal", "limit"]);
+  return request(`/api/admin/questions/quality${query ? `?${query}` : ""}`);
 }
 
 export function createAdminQuestion(payload) {

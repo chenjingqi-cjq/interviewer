@@ -66,12 +66,29 @@
 
   <view class="card" wx:if="{{questions.length}}">
     <view class="card-title">逐题回顾</view>
-    <view class="question-item" wx:for="{{questions}}" wx:key="idx">
+    <view
+      class="question-item"
+      wx:for="{{questions}}"
+      wx:key="idx"
+      data-index="{{index}}"
+      bindtap="toggleQuestion"
+    >
       <view class="question-head">
         <text class="question-index">第 {{item.idx}} 题</text>
         <text class="tag {{item.scoreClass}}">{{item.scoreText}}</text>
       </view>
       <view class="question-text">{{item.text}}</view>
+      <view class="question-body" wx:if="{{openQuestion === index}}">
+        <view class="analysis-label">当时的回答</view>
+        <view class="question-answer">{{item.answerText || '未作答'}}</view>
+        <view class="analysis-label">亮点</view>
+        <view class="question-line" wx:for="{{item.strengths}}" wx:for-item="line" wx:key="*this">· {{line}}</view>
+        <view class="question-line muted" wx:if="{{!item.strengths.length}}">暂无亮点记录。</view>
+        <view class="analysis-label">改进</view>
+        <view class="question-line" wx:for="{{item.improvements}}" wx:for-item="line" wx:key="*this">· {{line}}</view>
+        <view class="question-line muted" wx:if="{{!item.improvements.length}}">暂无改进建议。</view>
+      </view>
+      <view class="question-toggle">{{openQuestion === index ? '收起' : '展开答题分析'}}</view>
     </view>
   </view>
 

@@ -9,3 +9,4 @@ requests
 openpyxl
 cpca
 edge-tts
+vosk

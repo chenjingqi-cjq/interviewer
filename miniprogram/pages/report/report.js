@@ -77,6 +77,7 @@ Page({
     suggestions: [],
     knowledgePoints: [],
     questions: [],
+    openQuestion: -1,
     ttsConfigured: false,
     speaking: false
   },
@@ -117,12 +118,25 @@ Page({
         function (results) {
           const reportResult = results[1];
           if (!reportResult.ok) {
+            // 刚结束面试时报告仍在异步生成，短暂轮询几次再提示失败。
+            if (reportResult.error && reportResult.error.status === 404) {
+              const retry = (this.reportRetry || 0) + 1;
+              if (retry <= 6) {
+                this.reportRetry = retry;
+                this.setData({ loading: true, error: '' });
+                setTimeout(function () {
+                  this.load();
+                }.bind(this), 2500);
+                return;
+              }
+            }
             this.setData({
               loading: false,
               error: (reportResult.error && reportResult.error.message) || '报告加载失败'
             });
             return;
           }
+          this.reportRetry = 0;
           this.applyReport(results[0], reportResult.data);
         }.bind(this)
       )
@@ -184,11 +198,15 @@ Page({
       const hasQuestionScore =
         !question.skipped && rawScore !== null && rawScore !== undefined;
       const questionLevel = format.scoreLevel(rawScore);
+      const feedback = question.feedback || {};
       return {
         idx: question.idx,
         text: question.text || '（题目内容缺失）',
         scoreText: question.skipped ? '已跳过' : hasQuestionScore ? String(rawScore) + ' 分' : '未评分',
-        scoreClass: hasQuestionScore ? toneTag(questionLevel.tone) : 'tag-muted'
+        scoreClass: hasQuestionScore ? toneTag(questionLevel.tone) : 'tag-muted',
+        answerText: String(question.answer_text || '').trim(),
+        strengths: toTextList(feedback.strengths),
+        improvements: toTextList(feedback.improvements)
       };
     });
 
@@ -276,6 +294,11 @@ Page({
           }
         }.bind(this)
       );
+  },
+
+  toggleQuestion: function (event) {
+    const index = Number(event.currentTarget.dataset.index);
+    this.setData({ openQuestion: this.data.openQuestion === index ? -1 : index });
   },
 
   goBack: function () {

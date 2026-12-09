@@ -4,6 +4,8 @@
     "pages/home/home",
     "pages/interviews/interviews",
     "pages/report/report",
+    "pages/interview/interview",
+    "pages/growth/growth",
     "pages/profile/profile"
   ],
   "window": {

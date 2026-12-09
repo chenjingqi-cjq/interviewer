@@ -1,0 +1,102 @@
+<view class="container" wx:if="{{phase === 'setup'}}">
+  <view class="setup-head">
+    <view class="kicker">语音模拟面试</view>
+    <view class="setup-title">选一个岗位，直接开口练</view>
+    <view class="muted">默认语音播报题目，你直接作答；答题主屏不显示回答文本。</view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">目标岗位</view>
+    <view class="job-list">
+      <view
+        class="job-item {{index === jobIndex ? 'on' : ''}}"
+        wx:for="{{jobs}}"
+        wx:key="*this"
+        data-index="{{index}}"
+        bindtap="onJobSelect"
+      >
+        <text class="job-name">{{item}}</text>
+        <text class="job-sub">5 道核心题</text>
+      </view>
+    </view>
+    <view class="muted setup-note">语音识别当前{{asrReady ? '可用' : '未配置，将使用文字兜底'}}。</view>
+    <button class="btn btn-primary" disabled="{{loading}}" bindtap="startQuick">
+      {{loading ? '正在准备…' : '进入模拟面试'}}
+    </button>
+    <view class="error-text" wx:if="{{error}}">{{error}}</view>
+  </view>
+</view>
+
+<view class="interview" wx:elif="{{phase === 'ready' || phase === 'done'}}">
+  <view class="interview-top">
+    <view class="top-left">
+      <text class="top-job">{{jobTitle}}</text>
+      <text class="top-step">第 {{questionIndex}} / {{total}} 题</text>
+    </view>
+    <button class="top-end" bindtap="finishInterview">结束</button>
+  </view>
+
+  <view class="stage" wx:if="{{phase === 'ready'}}">
+    <view class="orb {{recording ? 'live' : ''}}">
+      <view class="orb-core"></view>
+      <view class="orb-ring"></view>
+    </view>
+    <view class="state">{{recording ? '正在听你说' : recognizing ? '正在识别…' : '准备开始'}}</view>
+    <view class="question">{{question}}</view>
+
+    <view class="feedback" wx:if="{{feedback}}">
+      <view class="feedback-top">
+        <text class="feedback-score">本题 {{feedback.score}} 分</text>
+        <text class="feedback-link" bindtap="toggleAnalysis">本题解析</text>
+      </view>
+      <view class="feedback-line" wx:if="{{feedback.strengths.length}}">亮点：{{feedback.strengths[0]}}</view>
+      <view class="feedback-line" wx:if="{{feedback.improvements.length}}">改进：{{feedback.improvements[0]}}</view>
+
+      <view class="analysis" wx:if="{{analysisOpen}}">
+        <view class="analysis-label">亮点</view>
+        <view class="analysis-item" wx:for="{{feedback.strengths}}" wx:key="*this">· {{item}}</view>
+        <view class="analysis-empty" wx:if="{{!feedback.strengths.length}}">暂无亮点记录。</view>
+        <view class="analysis-label">改进</view>
+        <view class="analysis-item" wx:for="{{feedback.improvements}}" wx:key="*this">· {{item}}</view>
+        <view class="analysis-empty" wx:if="{{!feedback.improvements.length}}">暂无改进建议。</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="done-card" wx:if="{{phase === 'done'}}">
+    <view class="done-title">全部题目已处理</view>
+    <view class="muted">可以结束面试并生成详细报告与逐题分析。</view>
+    <button class="btn btn-primary" bindtap="finishInterview">生成报告</button>
+  </view>
+
+  <view class="dock" wx:if="{{phase === 'ready'}}">
+    <view class="dock-main">
+      <view
+        class="mic {{recording ? 'on' : ''}} {{submitting ? 'disabled' : ''}}"
+        bindtap="toggleRecord"
+      >
+        <text class="mic-text">{{recording ? '正在听，点此结束' : recognizing ? '正在识别…' : '点我说话'}}</text>
+      </view>
+      <view class="dock-actions">
+        <button class="btn btn-outline dock-btn" bindtap="replay">重听题目</button>
+        <button class="btn btn-outline dock-btn" bindtap="toggleTextMode">{{textMode ? '收起文字' : '改用文字'}}</button>
+      </view>
+      <view class="text-fallback" wx:if="{{textMode}}">
+        <textarea
+          class="text-input"
+          value="{{answerText}}"
+          placeholder="语音不可用时在这里输入回答"
+          maxlength="2000"
+          bindinput="onAnswerInput"
+        ></textarea>
+        <button class="btn btn-primary" disabled="{{submitting}}" bindtap="submitText">提交回答</button>
+      </view>
+    </view>
+  </view>
+</view>
+
+<view class="state-view" wx:elif="{{phase === 'loading'}}">正在进入面试间…</view>
+<view class="state-view" wx:else>
+  <view class="error-text">{{error || '面试加载失败'}}</view>
+  <button class="btn btn-outline" bindtap="startQuick">重新开始</button>
+</view>

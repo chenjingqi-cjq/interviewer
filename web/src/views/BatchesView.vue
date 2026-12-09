@@ -311,18 +311,18 @@ onUnmounted(stopPolling);
             <tbody>
               <tr v-if="!items.length"><td colspan="5" class="muted">暂无数据</td></tr>
               <tr v-for="(item, index) in items" :key="item.id || index">
-                <td>{{ item.status === "done" ? index + 1 : "—" }}</td>
-                <td>{{ item.filename }}</td>
-                <td>
+                <td data-label="名次">{{ item.status === "done" ? index + 1 : "—" }}</td>
+                <td data-label="文件名">{{ item.filename }}</td>
+                <td data-label="匹配分">
                   <template v-if="item.score === null || item.score === undefined">—</template>
                   <strong v-else>{{ item.score }}</strong>
                 </td>
-                <td>
+                <td data-label="结论">
                   <span v-if="item.status === 'done'" class="badge" :class="`verdict-${verdictMeta(item.verdict).tone}`">{{ verdictMeta(item.verdict).label }}</span>
                   <span v-else-if="item.status === 'pending'" class="badge badge-ongoing">排队中</span>
                   <span v-else class="badge verdict-reject">失败</span>
                 </td>
-                <td>
+                <td data-label="摘要 / 备注">
                   <span v-if="item.error" class="muted">{{ item.error }}</span>
                   <template v-else>{{ item.summary || "" }}</template>
                 </td>
@@ -525,6 +525,56 @@ onUnmounted(stopPolling);
   .rank-table th,
   .rank-table td {
     padding: 10px;
+  }
+}
+
+/* 移动端：排名表转为卡片列表，避免横向滚动 */
+@media (max-width: 760px) {
+  .table-scroll {
+    overflow: visible;
+  }
+
+  .rank-table {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .rank-table thead {
+    display: none;
+  }
+
+  .rank-table,
+  .rank-table tbody,
+  .rank-table tr,
+  .rank-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .rank-table tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .rank-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .rank-table td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 5px 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .rank-table td::before {
+    content: attr(data-label);
+    flex: 0 0 76px;
+    color: var(--text-soft, var(--muted));
+    font-size: 12px;
   }
 }
 </style>

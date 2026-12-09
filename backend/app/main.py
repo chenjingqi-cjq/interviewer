@@ -26,6 +26,7 @@ from app.api import (
     admin_positions_sync,
     admin_rbac,
     analytics,
+    asr,
     auth,
     batches,
     coverage,
@@ -148,6 +149,8 @@ app.include_router(admin_metrics.router)
 app.include_router(question_feedback.router)
 # 服务端语音合成（可选）：未配置 TTS_PROVIDER 时接口返回 503，前端回退浏览器播报。
 app.include_router(tts.router)
+# 服务端语音识别（可选）：浏览器不支持语音识别时，前端录音上传后转写。
+app.include_router(asr.router)
 # 实时语音面试网关（P1）：WebSocket + 流式 LLM，文本回推。
 app.include_router(voice_ws.router)
 

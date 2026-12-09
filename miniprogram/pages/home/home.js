@@ -130,15 +130,18 @@ Page({
       return;
     }
     if (status === 'ongoing') {
-      wx.showModal({
-        title: '面试未完成',
-        content: '请在 Web 端继续作答，完成并生成报告后即可在这里查看。',
-        showCancel: false,
-        confirmText: '知道了'
-      });
+      wx.navigateTo({ url: '/pages/interview/interview?id=' + id });
       return;
     }
     wx.showToast({ title: '该面试已过期', icon: 'none' });
+  },
+
+  startInterview: function () {
+    wx.navigateTo({ url: '/pages/interview/interview' });
+  },
+
+  goGrowth: function () {
+    wx.navigateTo({ url: '/pages/growth/growth' });
   },
 
   goInterviews: function () {

@@ -450,6 +450,11 @@ onMounted(async () => {
 
   await Promise.all([loadServerConsents(), loadResumes(), loadSessions()]);
 });
+
+function scrollToProfileSection(id) {
+  const target = document.getElementById(id);
+  if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 </script>
 
 <template>
@@ -466,8 +471,18 @@ onMounted(async () => {
 
     <AlertBox :tone="notice.tone" :message="notice.message" />
 
+    <nav class="profile-jump" aria-label="个人中心分段">
+      <button type="button" @click="scrollToProfileSection('profile-account')">账号</button>
+      <button type="button" @click="scrollToProfileSection('profile-resumes')">简历</button>
+      <button type="button" @click="scrollToProfileSection('profile-devices')">设备</button>
+      <button type="button" @click="scrollToProfileSection('profile-consents')">授权</button>
+      <button type="button" @click="scrollToProfileSection('profile-feedback')">反馈</button>
+      <button type="button" @click="scrollToProfileSection('profile-data')">数据</button>
+      <button type="button" @click="scrollToProfileSection('profile-danger')">注销</button>
+    </nav>
+
     <!-- 账号资料 -->
-    <div class="card">
+    <div id="profile-account" class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title">账号资料</h2>
@@ -515,7 +530,7 @@ onMounted(async () => {
     </div>
 
     <!-- 简历管理 -->
-    <div class="card">
+    <div id="profile-resumes" class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title">简历管理</h2>
@@ -547,7 +562,7 @@ onMounted(async () => {
     </div>
 
     <!-- 登录设备 -->
-    <div class="card">
+    <div id="profile-devices" class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title">登录设备</h2>
@@ -586,7 +601,7 @@ onMounted(async () => {
     </div>
 
     <!-- 授权管理 -->
-    <div class="card">
+    <div id="profile-consents" class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title">授权管理</h2>
@@ -652,7 +667,7 @@ onMounted(async () => {
     </div>
 
     <!-- 意见反馈 -->
-    <div class="card">
+    <div id="profile-feedback" class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title">意见反馈</h2>
@@ -687,7 +702,7 @@ onMounted(async () => {
     </div>
 
     <!-- 数据管理 -->
-    <div class="card">
+    <div id="profile-data" class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title">数据管理</h2>
@@ -705,7 +720,7 @@ onMounted(async () => {
     </div>
 
     <!-- 注销账号 -->
-    <div class="card danger-zone">
+    <div id="profile-danger" class="card danger-zone">
       <div class="card-head">
         <div>
           <h2 class="card-title">注销账号</h2>
@@ -735,6 +750,46 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.profile-jump {
+  display: none;
+}
+
+#profile-account,
+#profile-resumes,
+#profile-devices,
+#profile-consents,
+#profile-feedback,
+#profile-data,
+#profile-danger {
+  scroll-margin-top: 120px;
+}
+
+@media (max-width: 640px) {
+  .profile-jump {
+    position: sticky;
+    top: 60px;
+    z-index: 20;
+    display: flex;
+    gap: 8px;
+    padding: 8px 0;
+    overflow-x: auto;
+    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(8px);
+  }
+
+  .profile-jump button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}
+
 /* 移动端：资料字段上下排列、表单全宽、触控目标不小于 44px */
 @media (max-width: 640px) {
   .profile-identity {

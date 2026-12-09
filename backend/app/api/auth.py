@@ -18,7 +18,7 @@ from ..db import db_session
 from ..models import error_response
 from ..services.audit import write_audit
 from ..services.cascade import purge_recordings
-from ..services.settings import as_bool, get_setting
+from ..services.settings import as_bool, as_int, get_setting
 from ..services.auth import (
     LOGIN_LOCK_MINUTES,
     PHONE_PATTERN,
@@ -36,7 +36,7 @@ from ..services.auth import (
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-GUEST_LIMIT = 1
+DEFAULT_GUEST_LIMIT = 2
 PHONE_CODE_PURPOSES = ("login", "bind")
 CLAIM_TABLES = ("resumes", "interviews", "batches", "screenings", "training_plans")
 WECHAT_STATE_TTL_SECONDS = 300
@@ -866,9 +866,10 @@ def me(user: dict = Depends(current_user)):
         ).fetchone()[0]
         consents = _consent_summary(conn, user["id"])
         legal = _legal_state(conn, user["id"])
+        guest_limit = as_int(get_setting(conn, "guest_interview_limit"), DEFAULT_GUEST_LIMIT)
     return {
         "user": _user_dict(user),
-        "auth": {"guest_limit": GUEST_LIMIT, "guest_used": int(used)},
+        "auth": {"guest_limit": guest_limit, "guest_used": int(used)},
         "pending_delete": user.get("status") == "pending_delete",
         "delete_at": user.get("delete_at"),
         "consents": consents,

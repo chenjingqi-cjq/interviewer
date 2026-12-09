@@ -28,6 +28,7 @@ const ERROR_MESSAGES = {
   CODE_EXPIRED: "验证码已过期，请重新获取",
   CODE_RATE_LIMITED: "获取过于频繁，请稍后再试",
   GUEST_LIMIT_REACHED: "游客体验次数已用完，请登录后继续",
+  GUEST_REGISTER_REQUIRED: "游客体验次数已用完，注册后可继续并保留记录",
   TERMS_REQUIRED: "请先阅读并勾选同意《用户协议》与《隐私政策》",
   UNAUTHORIZED: "登录已失效，请重新登录",
 };
