@@ -78,7 +78,7 @@ onMounted(() => load(1));
   <main class="wrong-page">
     <section class="wrap">
       <header class="page-head">
-        <p class="kicker mono">错题本 / WEAK SPOTS</p>
+        <p class="kicker mono">错题本</p>
         <h1>把答错的题，练成会的题。</h1>
         <p class="sub">
           报告里低于 60 分的题会自动进入这里；同一道题再次答错会累计次数。先攻克高频错题，再回到完整面试。

@@ -29,7 +29,6 @@ const progress = computed(() => {
   <section class="growth-ladder" aria-label="成长阶梯">
     <header class="ladder-head">
       <div>
-        <p class="mono-label">GROWTH LADDER</p>
         <h2>同岗位成长阶梯</h2>
       </div>
       <p v-if="level && level.provisional" class="ladder-provisional">定级中 · 再完成几场后转为正式等级</p>

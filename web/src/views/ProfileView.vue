@@ -848,3 +848,41 @@ function scrollToProfileSection(id) {
   }
 }
 </style>
+
+<style scoped>
+/* ==== STUDIO GRID：个人中心最终视觉层 ==== */
+.page-head h1 {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.profile-jump {
+  gap: 8px;
+}
+
+.profile-jump button {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.profile-jump button:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.profile-avatar {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.page .card {
+  background: var(--surface);
+  border-color: var(--border);
+}
+</style>

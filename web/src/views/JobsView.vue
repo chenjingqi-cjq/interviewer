@@ -441,14 +441,14 @@ onMounted(() => {
   padding: 0 15px;
   border-radius: 999px;
   background: var(--signal);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 600;
   transition: background 0.15s ease;
 }
 
 .jobs-search-submit:hover {
-  background: var(--signal-strong, #d94322);
+  background: var(--signal-deep);
 }
 
 .jobs-reset:hover {
