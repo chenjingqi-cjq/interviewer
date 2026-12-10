@@ -23,6 +23,8 @@ const highlightedIndex = ref(-1);
 const container = ref(null);
 let debounceTimer = null;
 let requestSeq = 0;
+// 每个实例独立的 listbox id，页面内多个下拉不会互相覆盖 ARIA 关联。
+const listboxId = `autocomplete-listbox-${Math.random().toString(36).slice(2, 9)}`;
 
 // 外部 modelValue 同步到内部 input（仅当初始化或外部选中项变更时）
 watch(
@@ -35,13 +37,27 @@ watch(
 
 const hasItems = computed(() => suggestions.value.length > 0);
 
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+function escapeHtml(value) {
+  return String(value == null ? "" : value).replace(
+    /[&<>"']/g,
+    (ch) => HTML_ESCAPES[ch],
+  );
+}
+
 function renderHighlight(text, q) {
-  if (!q) return text;
+  const raw = String(text == null ? "" : text);
+  if (!q) return escapeHtml(raw);
   const safe = String(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`(${safe})`, "gi");
-  const parts = String(text).split(re);
-  return parts
-    .map((p) => (re.test(p) && p.toLowerCase() === q.toLowerCase() ? `<mark>${p}</mark>` : p))
+  // 用分隔后的下标判断命中段，避免复用带 g 的正则 test() 造成 lastIndex 串位；
+  // 同时对所有片段做 HTML 转义，防止岗位标题注入脚本。
+  return raw
+    .split(re)
+    .map((part, index) =>
+      index % 2 === 1 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part),
+    )
     .join("");
 }
 
@@ -164,20 +180,20 @@ onBeforeUnmount(() => {
       type="text"
       autocomplete="off"
       role="combobox"
-      aria-expanded="open && hasItems"
-      aria-controls="autocomplete-listbox"
-      aria-activedescendant="highlightedIndex >= 0 ? `autocomplete-opt-${highlightedIndex}` : undefined"
+      :aria-expanded="open && hasItems"
+      :aria-controls="listboxId"
+      :aria-activedescendant="highlightedIndex >= 0 ? `${listboxId}-opt-${highlightedIndex}` : undefined"
       @input="onInputChange"
       @focus="onFocus"
       @keydown="onKeyDown"
     />
     <div v-if="open && (loading || hasItems || (!loading && input.trim()))" class="autocomplete-panel">
       <div v-if="loading" class="autocomplete-status">搜索中…</div>
-      <ul v-else-if="hasItems" id="autocomplete-listbox" role="listbox" class="autocomplete-list">
+      <ul v-else-if="hasItems" :id="listboxId" role="listbox" class="autocomplete-list">
         <li
           v-for="(item, idx) in suggestions"
           :key="item.id"
-          :id="`autocomplete-opt-${idx}`"
+          :id="`${listboxId}-opt-${idx}`"
           role="option"
           :aria-selected="idx === highlightedIndex"
           class="autocomplete-item"

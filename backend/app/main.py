@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
+import secrets
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -30,12 +31,15 @@ from app.api import (
     asr,
     auth,
     batches,
+    catalog,
+    classes,
     coverage,
     feedback,
     interviews,
     metrics as admin_metrics,
     notifications,
     positions,
+    push,
     quality,
     question_feedback,
     recordings,
@@ -52,14 +56,13 @@ from app.api import (
 )
 from app.config import load_env
 from app.db import (
-    DATA_DIR,
     db_session,
     ensure_default_account,
     init_db,
     seed_reference_data,
 )
 from app.models import error_response
-from app.services import content_guard, llm, metrics, retention, scheduler
+from app.services import content_guard, metrics, retention, scheduler
 
 load_env()
 
@@ -81,7 +84,14 @@ try:
 except Exception:
     logger.exception("moderation_backfill_failed")
 
-app = FastAPI(title="AI 求职面试官", version="1.0.0")
+app = FastAPI(
+    title="AI 求职面试官",
+    version="1.0.0",
+    # 生产环境不暴露 OpenAPI 文档与 schema，减少接口面指纹信息。
+    docs_url="/docs" if os.environ.get("DEBUG") == "1" else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if os.environ.get("DEBUG") == "1" else None,
+)
 
 _cors_origins = [
     origin.strip()
@@ -97,6 +107,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# 静态资源压缩：前端 JS/CSS 未压缩时首屏要传 480KB，开启 gzip 后约 150KB。
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 @app.middleware("http")
 async def request_context(request, call_next):
@@ -105,6 +117,19 @@ async def request_context(request, call_next):
     request.state.request_id = request_id
     response = await call_next(request)
     response.headers["X-Request-Id"] = request_id
+    return response
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    """基础安全响应头：防嗅探、防嵌套、限制设备权限与 Referrer 泄露。"""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(self), microphone=(self), geolocation=()"
+    )
     return response
 
 
@@ -140,12 +165,15 @@ app.include_router(weekly.router)
 app.include_router(company_packs.router)
 app.include_router(templates.router)
 app.include_router(batches.router)
+app.include_router(classes.router)
 app.include_router(share.router)
 app.include_router(positions.router)
 app.include_router(notifications.router)
+app.include_router(push.router)
 app.include_router(feedback.router)
 # 比赛增强模块：行业覆盖（公共只读）、质量评测、健康度指标、题目级反馈。
 app.include_router(coverage.router)
+app.include_router(catalog.router)
 app.include_router(quality.router)
 app.include_router(admin_metrics.router)
 app.include_router(question_feedback.router)
@@ -180,27 +208,31 @@ def health():
     try:
         with db_session() as conn:
             conn.execute("SELECT 1").fetchone()
-        disk = shutil.disk_usage(str(DATA_DIR))
-        backups = sorted(retention.BACKUP_DIR.glob("*.sql"))
     except Exception:
         logger.exception("health_check_failed")
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "db": "error", "engine": llm.engine_name()},
+            content={"status": "degraded", "db": "error"},
         )
+    # 公开探活只暴露存活与数据库状态；引擎、模型、磁盘与备份信息由管理端接口提供。
     return {
         "status": "ok",
-        "engine": llm.engine_name(),
         "auth_required": True,
         "db": "ok",
-        "disk_free_bytes": disk.free,
-        "last_backup": backups[-1].name if backups else None,
     }
 
 
 @app.get("/metrics")
-def prometheus_metrics():
-    """Prometheus 文本指标：进程存活时长与近 24 小时错误数。"""
+def prometheus_metrics(request: Request):
+    """Prometheus 文本指标：配置 METRICS_TOKEN 后需带 X-Metrics-Token 访问。"""
+    expected = (os.getenv("METRICS_TOKEN") or "").strip()
+    host = request.client.host if request.client else ""
+    if expected:
+        provided = (request.headers.get("X-Metrics-Token") or "").strip()
+        if not secrets.compare_digest(provided, expected):
+            return PlainTextResponse("not found", status_code=404)
+    elif host not in {"127.0.0.1", "::1"}:
+        return PlainTextResponse("not found", status_code=404)
     lines = [
         "# HELP teae_uptime_seconds 服务进程存活秒数",
         "# TYPE teae_uptime_seconds gauge",

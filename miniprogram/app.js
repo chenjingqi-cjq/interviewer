@@ -31,8 +31,11 @@ App({
         }
         return user;
       })
-      .catch(function () {
-        request.clearAuth();
+      .catch(function (error) {
+        // 仅认证失效时清态；弱网/5xx 不应把用户静默登出。
+        if (error && (error.status === 401 || error.code === 'UNAUTHORIZED')) {
+          request.clearAuth();
+        }
         return null;
       });
   },

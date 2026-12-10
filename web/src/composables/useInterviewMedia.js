@@ -11,6 +11,11 @@ import { MAX_RECORDING_SIZE, saveRecording } from "@/utils/recordings.js";
 import { uploadRecording } from "@/api/index.js";
 import { loadTtsStatus, synthesizeSpeech } from "@/api/tts.js";
 import {
+  applyPreferredSpeaker,
+  getMicStream,
+  getPreferredSpeakerId,
+} from "@/utils/audioDevices.js";
+import {
   cleanSpeechText,
   loadVoices,
   resolveVoice,
@@ -111,6 +116,7 @@ export function useInterviewMedia(options = {}) {
     recognizing: false,
     recognition: null,
     cameraOn: false,
+    cameraStarting: false,
     stream: null,
     detectTimer: null,
     lastFrame: null,
@@ -128,6 +134,7 @@ export function useInterviewMedia(options = {}) {
     lastSavedIndex: null,
     recordWarned: false,
     uploadWarned: false,
+    speakerWarned: false,
     // 实时转写：当前回答框、最终文本缓存与输入监听
     transcriptTarget: null,
     transcriptHandler: null,
@@ -230,8 +237,10 @@ export function useInterviewMedia(options = {}) {
     if (!AudioCtx) return;
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      stream = await getMicStream({
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
       });
     } catch (_error) {
       return; // 无麦克风权限时静默跳过，不影响播报
@@ -336,11 +345,12 @@ export function useInterviewMedia(options = {}) {
   function startBrowserSpeech(text, token, options = {}) {
     if (!speechSupported) return false;
     stopBargeMonitor();
-    const voice = resolveVoice(internal.voice) || null;
+    const voiceKey = options.voice || internal.voice;
+    const voice = resolveVoice(voiceKey) || null;
     internal.voiceName = voice ? voice.name : "系统默认音色";
     voiceActual.value = internal.voiceName;
     const session = speakWithBrowser(text, {
-      profileKey: internal.voice,
+      profileKey: voiceKey,
       rate: internal.rate,
       voice,
       onEnd: () => {
@@ -400,10 +410,24 @@ export function useInterviewMedia(options = {}) {
       };
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
-      const played = audio.play();
-      if (played && typeof played.catch === "function") {
-        played.catch(() => finish(false));
-      }
+      applyPreferredSpeaker(audio)
+        .then((applied) => {
+          // 选了具体扬声器但切换失败时提示一次，避免用户以为设备已生效。
+          if (!applied && getPreferredSpeakerId() && !internal.speakerWarned) {
+            internal.speakerWarned = true;
+            warnOnce("所选扬声器不可用，已切回系统默认输出。");
+          }
+        })
+        .finally(() => {
+          if (internal.audioEl !== audio || token !== internal.speakToken) {
+            finish(false);
+            return;
+          }
+          const played = audio.play();
+          if (played && typeof played.catch === "function") {
+            played.catch(() => finish(false));
+          }
+        });
     });
   }
 
@@ -413,7 +437,8 @@ export function useInterviewMedia(options = {}) {
       if (typeof options.onEnd === "function") options.onEnd();
       return;
     }
-    const voiceId = internal.tts.profiles[internal.voice] || internal.voice;
+    const voiceKey = options.voice || internal.voice;
+    const voiceId = internal.tts.profiles[voiceKey] || voiceKey;
     const matched = internal.tts.voices.find((item) => item.id === voiceId);
     internal.voiceName = matched ? matched.label : "服务端音色";
     voiceActual.value = internal.voiceName;
@@ -478,7 +503,19 @@ export function useInterviewMedia(options = {}) {
       return;
     }
     if (internal.ttsReady) {
-      internal.ttsReady.then(start);
+      // 状态接口再慢也不能卡住念题：4 秒内没结果就先用浏览器音色，避免 narration
+      // 永远停在 first、用户无法开始语音作答。
+      let started = false;
+      const run = () => {
+        if (started) return;
+        started = true;
+        start();
+      };
+      const timer = setTimeout(run, 4000);
+      internal.ttsReady.finally(() => {
+        clearTimeout(timer);
+        run();
+      });
       return;
     }
     start();
@@ -676,6 +713,7 @@ export function useInterviewMedia(options = {}) {
     internal.interviewId = interviewId;
     internal.lastSavedIndex = null;
     internal.recordingIndex = null;
+    internal.speakerWarned = false;
     envEvents.value = [];
     lastFaceMissingAt = 0;
   }
@@ -783,38 +821,49 @@ export function useInterviewMedia(options = {}) {
   }
 
   async function startCamera(videoEl) {
-    let stream;
+    // 快速双击会并发进入：前一次 getUserMedia 未返回时直接忽略，避免两条流泄漏。
+    if (internal.cameraStarting || internal.cameraOn) return;
+    internal.cameraStarting = true;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 } },
-        audio: false,
-      });
-    } catch (error) {
-      if (error && error.name === "OverconstrainedError") {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        } catch (retryError) {
-          setCameraHint(describeMediaError(retryError));
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 } },
+          audio: false,
+        });
+      } catch (error) {
+        if (error && error.name === "OverconstrainedError") {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          } catch (retryError) {
+            setCameraHint(describeMediaError(retryError));
+            return;
+          }
+        } else {
+          setCameraHint(describeMediaError(error));
           return;
         }
-      } else {
-        setCameraHint(describeMediaError(error));
-        return;
       }
+      // 仍持有旧流时先停掉，保证只剩一条活跃视频轨。
+      if (internal.stream && internal.stream !== stream) {
+        internal.stream.getTracks().forEach((track) => track.stop());
+      }
+      internal.stream = stream;
+      internal.cameraOn = true;
+      cameraOn.value = true;
+      videoEl.srcObject = stream;
+      videoEl.classList.remove("hidden");
+      try {
+        await videoEl.play();
+      } catch (_error) {
+        // 自动播放被拦时预览不动，但录制读的是 stream，不受影响。
+      }
+      setCameraHint(cameraHintText(internal.recordOn));
+      watchTrackLive(stream);
+      startCameraDetect(videoEl);
+    } finally {
+      internal.cameraStarting = false;
     }
-    internal.stream = stream;
-    internal.cameraOn = true;
-    cameraOn.value = true;
-    videoEl.srcObject = stream;
-    videoEl.classList.remove("hidden");
-    try {
-      await videoEl.play();
-    } catch (_error) {
-      // 自动播放被拦时预览不动，但录制读的是 stream，不受影响。
-    }
-    setCameraHint(cameraHintText(internal.recordOn));
-    watchTrackLive(stream);
-    startCameraDetect(videoEl);
   }
 
   /* ---------------- 录像 ---------------- */
@@ -1162,6 +1211,12 @@ export function useInterviewMedia(options = {}) {
     getRate: () => internal.rate,
     getPitch: () => 1,
     getVoiceName: () => internal.voiceName,
+    isServerTts: () => internal.tts.configured,
+    /** 切换扬声器后立即作用到正在播放的语音；没有正在播放的音频时返回 false。 */
+    applySpeakerToCurrentAudio: () =>
+      internal.audioEl ? applyPreferredSpeaker(internal.audioEl) : Promise.resolve(false),
+    // 表达力实时估算：视图每秒读取一次，提交时再以服务端统计为准。
+    getDelivery: () => ({ ...internal.delivery }),
     spokenKey: () => internal.spokenKey,
     setSpokenKey: (key) => {
       internal.spokenKey = key;

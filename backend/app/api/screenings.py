@@ -37,22 +37,24 @@ def create_screening(
             "SELECT * FROM resumes WHERE id = ? AND user_id = ?",
             (resume_id, user["id"]),
         ).fetchone()
-        if not row:
-            return error_response("NOT_FOUND", "简历不存在", 404)
+    if not row:
+        return error_response("NOT_FOUND", "简历不存在", 404)
 
-        resume = {
-            "parsed": loads(row["parsed_json"], {}) or {},
-            "content_text": row["content_text"],
-        }
-        resume_domain = (row["domain"] if "domain" in row.keys() else None) or "it"
-        # 优先按 JD / 岗位名称识别方向，缺失时回退简历自身方向。
-        if (job_title or "").strip() or (jd_text or "").strip():
-            domain = detect_domain(job_title, jd_text)
-        else:
-            domain = resume_domain
-        result = screen_resume(resume, jd_text, job_title, domain)
+    resume = {
+        "parsed": loads(row["parsed_json"], {}) or {},
+        "content_text": row["content_text"],
+    }
+    resume_domain = (row["domain"] if "domain" in row.keys() else None) or "it"
+    # 优先按 JD / 岗位名称识别方向，缺失时回退简历自身方向。
+    if (job_title or "").strip() or (jd_text or "").strip():
+        domain = detect_domain(job_title, jd_text)
+    else:
+        domain = resume_domain
+    # 筛选可能调用 LLM，放到事务外，避免长时间占用数据库连接。
+    result = screen_resume(resume, jd_text, job_title, domain)
 
-        created_at = datetime.now().isoformat(timespec="seconds")
+    created_at = datetime.now().isoformat(timespec="seconds")
+    with db_session() as conn:
         cursor = conn.execute(
             "INSERT INTO screenings (user_id, resume_id, job_title, jd_text, score, "
             "matched_skills, missing_skills, risks, summary, verdict, details_json, "

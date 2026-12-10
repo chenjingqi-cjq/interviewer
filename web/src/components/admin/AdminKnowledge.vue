@@ -50,6 +50,7 @@ const total = computed(() => flat.value.length);
 
 /* ---- 新增 / 编辑 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const parentNode = ref(null);
 const form = reactive({ name: "", domain: "it", tags: "", description: "" });
@@ -86,6 +87,7 @@ function openEdit(node) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const name = form.name.trim();
   if (!name) {
     showError({ message: "请填写知识点名称" });
@@ -97,6 +99,7 @@ async function save() {
     description: form.description,
     tags: form.tags.split(",").map((s) => s.trim()).filter(Boolean),
   };
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminKnowledge(editing.value.id, payload);
@@ -110,6 +113,8 @@ async function save() {
     load();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -202,7 +207,7 @@ async function remove(node) {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 </template>

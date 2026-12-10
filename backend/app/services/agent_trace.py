@@ -97,6 +97,8 @@ def engine_meta(engine: str) -> tuple[str, str]:
         from . import llm
 
         return engine or "llm", llm.model_name()
+    if (engine or "").lower() in ("mock", "test"):
+        return "mock", "模拟引擎"
     return engine or "fallback", "规则引擎"
 
 

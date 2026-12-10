@@ -5,7 +5,7 @@ import { useNotice } from "@/composables/ui.js";
 
 const { notice, show, clear } = useNotice();
 const items = ref([]);
-const stats = ref({ open: 0, mastered: 0 });
+const stats = ref({ open: 0, mastered: 0, due: 0 });
 const total = ref(0);
 const page = ref(1);
 const pageSize = 12;
@@ -16,6 +16,7 @@ const busyId = ref(null);
 const errorMessage = ref("");
 
 const tabs = computed(() => [
+  { key: "due", label: "今日复习", count: stats.value.due || 0 },
   { key: "open", label: "待攻克", count: stats.value.open },
   { key: "mastered", label: "已掌握", count: stats.value.mastered },
   { key: "all", label: "全部", count: stats.value.open + stats.value.mastered },
@@ -40,7 +41,7 @@ async function load(nextPage = 1) {
       page_size: pageSize,
     });
     items.value = data.items || [];
-    stats.value = data.stats || { open: 0, mastered: 0 };
+    stats.value = data.stats || { open: 0, mastered: 0, due: 0 };
     total.value = Number(data.total) || 0;
     page.value = Number(data.page) || nextPage;
   } catch (error) {

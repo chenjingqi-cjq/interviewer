@@ -167,22 +167,31 @@ def default_admin_credentials() -> tuple[str, str, bool]:
 
 
 def ensure_default_account(conn: Connection) -> int | None:
-    """首次启动（users 为空）时创建默认账号，并把既有无归属数据迁移给它。
+    """首次启动（users 为空）时创建默认管理员账号，并把既有无归属数据迁移给它。
 
-    local 账号角色固定为 admin：新建时写入 admin；既有的 local 若非 admin
-    则在迁移阶段升级为 admin，保证运营后台始终可用。
+    只在用户表为空时创建 admin；既有同名账号不会被自动提权，避免抢注用户名后
+    通过重启获得管理员权限。
     """
     username, password, generated = default_admin_credentials()
     existing = conn.execute(
         "SELECT id, role FROM users WHERE username = ?", (username,)
     ).fetchone()
     if existing is not None:
+        # 不能按用户名把既有账号静默提权：否则任何人抢注配置里的管理员用户名，
+        # 重启后就能拿到 admin。需要提权时由现有管理员在后台显式操作。
         if existing["role"] != "admin":
-            conn.execute(
-                "UPDATE users SET role = 'admin' WHERE id = ?", (existing["id"],)
+            logger.warning(
+                "default_admin_not_elevated username=%s role=%s "
+                "如需管理员权限，请用现有管理员账号在后台调整角色",
+                username,
+                existing["role"],
             )
         return int(existing["id"])
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+        logger.warning(
+            "default_admin_skipped username=%s 用户表非空，未自动创建管理员",
+            username,
+        )
         return None
 
     from .services.auth import hash_password
@@ -477,12 +486,14 @@ _DEFAULT_SYS_DICTS = [
     ("setting", "max_interviews_per_day", "每人每日面试上限", "10", 3),
 ]
 
-# 默认定时任务：报告补偿每小时，数据统计与过期清理每天，训练提醒每小时。
+# 默认定时任务：报告补偿每小时，数据统计与过期清理每天，训练提醒每小时，
+# 反馈超时扫描每天（超过 7 天未处理的用户反馈提醒管理员）。
 _DEFAULT_SCHEDULED_JOBS = [
     ("报告补偿", "report_compensation", 60),
     ("数据统计", "data_stats", 1440),
     ("过期清理", "expiry_cleanup", 1440),
     ("训练提醒", "reminder", 60),
+    ("反馈超时扫描", "feedback_sla", 1440),
 ]
 
 
@@ -518,10 +529,14 @@ def _seed_sys_dicts(conn: Connection) -> None:
 
 
 def _seed_scheduled_jobs(conn: Connection) -> None:
-    if conn.execute("SELECT COUNT(*) FROM scheduled_jobs").fetchone()[0]:
-        return
+    """按 job_type 幂等补齐默认任务：老库升级后也能拿到新增任务。"""
     now = datetime.now().isoformat(timespec="seconds")
     for name, job_type, interval_minutes in _DEFAULT_SCHEDULED_JOBS:
+        exists = conn.execute(
+            "SELECT 1 FROM scheduled_jobs WHERE job_type = ?", (job_type,)
+        ).fetchone()
+        if exists:
+            continue
         conn.execute(
             "INSERT INTO scheduled_jobs (name, job_type, enabled, interval_minutes, "
             "last_run_at, last_result, created_at) VALUES (?, ?, 1, ?, NULL, NULL, ?)",
@@ -583,6 +598,36 @@ def ensure_question_code_schema(conn: Connection) -> None:
         conn.execute("ALTER TABLE questions ADD COLUMN `code_text` LONGTEXT NULL")
 
 
+def _has_index(conn: Connection, table: str, name: str) -> bool:
+    return any(
+        row["Key_name"] == name
+        for row in conn.execute(f"SHOW INDEX FROM `{table}`").fetchall()
+    )
+
+
+def ensure_query_indexes(conn: Connection) -> None:
+    """补齐按用户查询的索引，并为训练计划加唯一约束。"""
+    if not _has_index(conn, "resumes", "idx_resumes_user"):
+        conn.execute("CREATE INDEX idx_resumes_user ON resumes (user_id)")
+    if not _has_index(conn, "batches", "idx_batches_user"):
+        conn.execute(
+            "CREATE INDEX idx_batches_user ON batches (user_id, created_at)"
+        )
+    if not _has_index(conn, "training_plans", "uk_training_plan_item"):
+        # 历史并发可能已写入重复计划：保留最早一条，再加唯一键。
+        conn.execute(
+            "DELETE t1 FROM training_plans t1 JOIN training_plans t2 "
+            "ON t1.interview_id = t2.interview_id "
+            "AND t1.day_index = t2.day_index "
+            "AND LEFT(t1.knowledge_point, 191) = LEFT(t2.knowledge_point, 191) "
+            "AND t1.id > t2.id"
+        )
+        conn.execute(
+            "ALTER TABLE training_plans ADD UNIQUE KEY "
+            "uk_training_plan_item (interview_id, knowledge_point(191), day_index)"
+        )
+
+
 def init_db() -> None:
     """建表 + 内置角色 + 模板版本快照；DDL 全是 IF NOT EXISTS，可反复启动。"""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -592,6 +637,7 @@ def init_db() -> None:
         conn.executescript(SCHEMA_SQL)
         ensure_position_source_schema(conn)
         ensure_question_code_schema(conn)
+        ensure_query_indexes(conn)
         _ensure_builtin_roles(conn)
         ensure_template_version_snapshots(conn)
         conn.commit()

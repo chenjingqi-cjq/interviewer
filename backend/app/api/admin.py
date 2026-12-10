@@ -416,6 +416,16 @@ def update_user(
                 "UPDATE sessions SET revoked = 1 WHERE user_id = ?", (user_id,)
             )
 
+        # 角色/状态变更属于高风险操作，必须落审计。
+        write_audit(
+            admin["id"],
+            "user_update",
+            "user",
+            user_id,
+            {"status": status, "role": role},
+            conn=conn,
+        )
+
         row = conn.execute(
             "SELECT * FROM users WHERE id = ?", (user_id,)
         ).fetchone()

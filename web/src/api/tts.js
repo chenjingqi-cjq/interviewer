@@ -9,6 +9,27 @@ import { getToken } from "./token.js";
 let statusCache = null;
 let statusPromise = null;
 
+// 统一超时：TTS 状态或合成请求悬挂时，播报链路必须能回退，不能一直等。
+function withTimeout(signal, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("timeout", "TimeoutError")),
+    ms,
+  );
+  const onAbort = () => controller.abort(signal.reason);
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup() {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 function authHeaders(extra = {}) {
   const token = getToken();
   return token ? { Authorization: `Bearer ${token}`, ...extra } : { ...extra };
@@ -17,7 +38,11 @@ function authHeaders(extra = {}) {
 export function loadTtsStatus(force = false) {
   if (statusCache && !force) return Promise.resolve(statusCache);
   if (statusPromise && !force) return statusPromise;
-  statusPromise = fetch("/api/tts/voices", { headers: authHeaders({ Accept: "application/json" }) })
+  const guard = withTimeout(null, 8000);
+  statusPromise = fetch("/api/tts/voices", {
+    headers: authHeaders({ Accept: "application/json" }),
+    signal: guard.signal,
+  })
     .then(async (response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
@@ -35,6 +60,7 @@ export function loadTtsStatus(force = false) {
       return statusCache;
     })
     .finally(() => {
+      guard.cleanup();
       statusPromise = null;
     });
   return statusPromise;
@@ -49,18 +75,21 @@ export class TtsError extends Error {
 }
 
 export async function synthesizeSpeech(text, { voice, rate = 1, signal } = {}) {
+  const guard = withTimeout(signal, 30000);
   let response;
   try {
     response = await fetch("/api/tts/synthesize", {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json", Accept: "audio/mpeg" }),
       body: JSON.stringify({ text, voice: voice || null, rate }),
-      signal,
+      signal: guard.signal,
     });
   } catch (error) {
-    if (error && error.name === "AbortError") throw error;
+    guard.cleanup();
+    if (signal && signal.aborted) throw error;
     throw new TtsError("语音合成网络异常", "TTS_NETWORK");
   }
+  guard.cleanup();
   if (!response.ok) {
     let code = "TTS_UNAVAILABLE";
     try {

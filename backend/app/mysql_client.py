@@ -293,6 +293,9 @@ def connect() -> Connection:
     session = raw.cursor()
     # 默认 REPEATABLE READ 会让同一会话内的重复读拿到旧快照，调度器的 CAS 抢占依赖读到最新值。
     session.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+    # 应用写入的是本地时间字符串，训练到期判定却用 CURDATE()；会话时区统一到 +08:00，
+    # 避免容器/MySQL 默认 UTC 时在 00:00-08:00 区间把当天任务判成未到期。
+    session.execute("SET SESSION time_zone = '+08:00'")
     # 对应原 SQLite 的 busy_timeout：锁等待 30 秒后报错，而不是长时间挂住请求。
     session.execute("SET SESSION innodb_lock_wait_timeout = 30")
     session.close()

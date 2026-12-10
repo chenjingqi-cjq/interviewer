@@ -1334,6 +1334,7 @@ def build_report(
     questions: list[dict],
     context: dict | None = None,
     language: str = "zh",
+    use_llm: bool = True,
 ) -> dict:
     answered = [q for q in questions if q.get("answer_score") is not None]
     answered_count = len(answered)
@@ -1425,6 +1426,10 @@ def build_report(
         "engine": "fallback",
         "extra": extra,
     }
+
+    if not use_llm:
+        # 详情页等读路径需要即时补算时只走规则引擎，避免请求内调用 LLM。
+        return result
 
     if is_en:
         user_prompt = (

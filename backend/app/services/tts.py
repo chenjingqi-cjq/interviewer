@@ -153,7 +153,8 @@ def list_voices() -> list[dict]:
             continue
         seen.add(voice_id)
         label, gender = labels.get(voice_id, (voice_id, "neutral"))
-        result.append({"id": voice_id, "label": label, "gender": gender, "lang": "zh-CN"})
+        lang = "en-US" if voice_id.lower().startswith("en-") else "zh-CN"
+        result.append({"id": voice_id, "label": label, "gender": gender, "lang": lang})
     return result
 
 
@@ -168,7 +169,15 @@ def _cache_dir() -> Path:
 
 def _prune(directory: Path, limit: int = 800) -> None:
     try:
-        files = sorted(directory.glob("*.mp3"), key=lambda item: item.stat().st_mtime)
+        # mock/test 模式写 .wav，不能只清 .mp3，否则缓存目录会无限增长。
+        files = sorted(
+            (
+                item
+                for item in directory.iterdir()
+                if item.suffix in {".mp3", ".wav"} and not item.name.startswith(".")
+            ),
+            key=lambda item: item.stat().st_mtime,
+        )
         for item in files[: max(0, len(files) - limit)]:
             item.unlink(missing_ok=True)
     except OSError:
@@ -183,12 +192,23 @@ def synthesize_cached(text: str, voice: str | None = None, rate=1.0) -> tuple[by
     mode = provider()
     if not is_configured():
         raise TtsUnavailable("missing_TTS_PROVIDER")
+    # 缓存键必须覆盖完整文本：截断只影响合成长度，不能影响命中，否则长文本同前缀会串音。
+    full_digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     body = body[: max_chars()]
     rate_value = _rate_value(rate)
     voice_id = resolve_voice(voice)
-    key = hashlib.sha256(
-        f"{mode}|{voice_id}|{rate_value:.2f}|{body}".encode("utf-8")
-    ).hexdigest()
+    scope = "|".join(
+        [
+            mode,
+            os.getenv("TTS_MODEL", ""),
+            os.getenv("TTS_BASE_URL", ""),
+            voice_id,
+            f"{rate_value:.2f}",
+            body,
+            full_digest,
+        ]
+    )
+    key = hashlib.sha256(scope.encode("utf-8")).hexdigest()
     suffix = ".wav" if mode in {"mock", "test"} else ".mp3"
     directory = _cache_dir()
     path = directory / f"{key}{suffix}"
@@ -197,11 +217,17 @@ def synthesize_cached(text: str, voice: str | None = None, rate=1.0) -> tuple[by
 
     audio, mime = _synthesize(mode, body, voice_id, rate_value)
     if audio:
+        # 先写临时文件再原子替换，避免并发请求读到写了一半的音频。
+        temp_path = directory / f".{key}.{os.getpid()}.tmp"
         try:
-            path.write_bytes(audio)
+            temp_path.write_bytes(audio)
+            os.replace(temp_path, path)
             _prune(directory)
         except OSError:
-            pass
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     return audio, mime, False
 
 

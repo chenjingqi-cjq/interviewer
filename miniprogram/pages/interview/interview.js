@@ -64,6 +64,7 @@ Page({
   },
 
   onUnload: function () {
+    this.unloaded = true;
     tts.stop();
     this.cancelRecording();
   },
@@ -285,13 +286,16 @@ Page({
 
   handleRecordStop: function (res) {
     const that = this;
+    // 离开页面时 cancelRecording 会触发 stop，这里不能再把放弃的录音提交为答案。
+    if (this.unloaded) return;
     if (!res || !res.tempFilePath) {
       this.setData({ recognizing: false });
       return;
     }
     request
-      .upload('/api/asr/transcribe', res.tempFilePath, {}, { name: 'file' })
+      .upload('/api/asr/transcribe', res.tempFilePath, {}, { name: 'file', timeout: 120000 })
       .then(function (data) {
+        if (that.unloaded) return;
         const text = String((data && data.text) || '').trim();
         if (!text) {
           throw new Error('没有识别到内容，请再说一次');
@@ -332,7 +336,8 @@ Page({
     const that = this;
     this.setData({ submitting: true });
     request
-      .post('/api/interviews/' + this.interviewId + '/answers', { answer: text })
+      // 服务端评分可能调用 LLM（最长 30s），客户端超时必须高于服务端。
+      .post('/api/interviews/' + this.interviewId + '/answers', { answer: text }, { timeout: 60000 })
       .then(function (result) {
         const feedback = result && result.score !== undefined
           ? {

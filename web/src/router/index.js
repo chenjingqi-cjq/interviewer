@@ -24,6 +24,7 @@ const routes = [
   { path: "/report/sample", name: "reportSample", component: () => import("@/views/ReportView.vue"), meta: { nav: "", public: true, sample: true, candidate: true, title: "示例报告" } },
   { path: "/report/:id?", name: "report", component: () => import("@/views/ReportView.vue"), meta: { nav: "new", candidate: true } },
   { path: "/coverage", name: "coverage", component: () => import("@/views/CoverageView.vue"), meta: { nav: "", public: true } },
+  { path: "/catalog/:id?", name: "catalog", component: () => import("@/views/CatalogView.vue"), meta: { nav: "", public: true, title: "岗位题目样例" } },
   { path: "/feedback-wall", name: "feedbackWall", component: () => import("@/views/FeedbackWallView.vue"), meta: { nav: "", public: true } },
   { path: "/changelog", name: "changelog", component: () => import("@/views/ChangelogView.vue"), meta: { nav: "", public: true } },
   { path: "/share/:token?", name: "share", component: () => import("@/views/ShareView.vue"), meta: { nav: "", public: true } },
@@ -32,8 +33,10 @@ const routes = [
   { path: "/batches/:id", name: "batchDetail", component: () => import("@/views/BatchesView.vue"), meta: { nav: "batch" } },
   { path: "/history", name: "history", component: () => import("@/views/HistoryView.vue"), meta: { nav: "history" } },
   { path: "/growth", name: "growth", component: () => import("@/views/GrowthView.vue"), meta: { nav: "", candidate: true, title: "成长" } },
+  { path: "/skills", name: "skills", component: () => import("@/views/SkillsView.vue"), meta: { nav: "", candidate: true, title: "技能画像" } },
   { path: "/wrong-book", name: "wrongBook", component: () => import("@/views/WrongBookView.vue"), meta: { nav: "wrong" } },
   { path: "/weekly", name: "weekly", component: () => import("@/views/WeeklyReportView.vue"), meta: { nav: "weekly" } },
+  { path: "/classes", name: "classes", component: () => import("@/views/ClassesView.vue"), meta: { nav: "", candidate: true, title: "班级" } },
   { path: "/admin/:tab?", name: "admin", component: () => import("@/views/AdminView.vue"), meta: { nav: "admin", admin: true } },
   { path: "/:pathMatch(.*)*", name: "notFound", component: () => import("@/views/NotFoundView.vue"), meta: { nav: "", public: true } },
 ];
@@ -43,6 +46,14 @@ export const router = createRouter({
   routes,
   scrollBehavior: (to, from, saved) => saved || { top: 0 },
 });
+
+// 任意接口返回 401 时，http 层会广播该事件；必须在内存里同步清空登录态，
+// 否则守卫仍认为已登录，会把用户从登录页弹回业务页。
+if (typeof window !== "undefined") {
+  window.addEventListener("auth-unauthorized", () => {
+    useAuthStore().clearLocalSession();
+  });
+}
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore();

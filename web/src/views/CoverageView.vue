@@ -191,7 +191,7 @@ function cellTitle(row, def) {
     </template>
 
     <div class="actions coverage-footer">
-      <RouterLink to="/" class="btn btn-ghost btn-small">返回首页</RouterLink>
+      <RouterLink to="/catalog" class="btn btn-secondary btn-small">看岗位题目样例</RouterLink>
       <RouterLink to="/feedback-wall" class="btn btn-ghost btn-small">看看用户反馈墙</RouterLink>
     </div>
   </div>

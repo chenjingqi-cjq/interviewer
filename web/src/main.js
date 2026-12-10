@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 import App from "./App.vue";
 import router from "./router/index.js";
 import { initI18n } from "./i18n/index.js";
+import { listenSubscriptionRotation } from "./utils/push.js";
 import "./styles/global.css";
 import "./styles/rehearsal.css";
 
@@ -13,3 +14,5 @@ app.use(router);
 app.mount("#app");
 // 挂载后再启动中文/英文 DOM 翻译，保证页面节点已存在。
 initI18n();
+// 监听推送订阅轮换，及时把新订阅同步给服务端。
+listenSubscriptionRotation();

@@ -9,6 +9,15 @@ import { useInterviewMedia, describeMediaError, recognitionSupported } from "@/c
 import { detectServerAsr } from "@/composables/useServerAsr.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
 import { useNotice } from "@/composables/ui.js";
+import {
+  applyPreferredSpeakerToContext,
+  getPreferredMicId,
+  getPreferredSpeakerId,
+  listAudioDevices,
+  micConstraints,
+  setPreferredMicId,
+  setPreferredSpeakerId,
+} from "@/utils/audioDevices.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 
 const route = useRoute();
@@ -72,6 +81,27 @@ const caps = reactive({
   browserCores: 0,
   browserMemoryLabel: "未知",
 });
+const audioDevices = reactive({
+  inputs: [],
+  outputs: [],
+  outputSelectable: true,
+});
+
+async function refreshAudioDevices() {
+  const data = await listAudioDevices();
+  audioDevices.inputs = data.inputs;
+  audioDevices.outputs = data.outputs;
+  audioDevices.outputSelectable = data.outputSelectable;
+}
+
+function chooseMic(deviceId) {
+  setPreferredMicId(deviceId);
+  if (env.running) startCheck();
+}
+
+function chooseSpeaker(deviceId) {
+  setPreferredSpeakerId(deviceId);
+}
 const env = reactive({
   running: false,
   brightness: null,
@@ -120,7 +150,10 @@ function goHistory() {
   router.push("/history");
 }
 
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   clear();
   if (!id.value) {
     phase.value = "notfound";
@@ -129,12 +162,14 @@ async function load() {
   }
   phase.value = "loading";
   const ok = await ensureConsents();
+  if (seq !== loadSeq) return;
   if (!ok) {
     router.back();
     return;
   }
   try {
     const interview = await getInterview(id.value);
+    if (seq !== loadSeq) return;
     if (interview.status === "finished") {
       router.replace(`/report/${id.value}`);
       return;
@@ -142,6 +177,7 @@ async function load() {
     data.value = interview;
     checkBrowserCaps();
     checkDevices();
+    refreshAudioDevices();
     runSpeedTest();
     phase.value = "ready";
     track("prepare_start", { mode: interview.mode });
@@ -149,6 +185,7 @@ async function load() {
       startCheck();
     }
   } catch (error) {
+    if (seq !== loadSeq) return;
     if (error.status === 404) {
       phase.value = "notfound";
       errorMessage.value = error.message || "面试不存在或已被删除。";
@@ -164,6 +201,7 @@ watch(id, () => {
   load();
 });
 onMounted(() => {
+  navigator.mediaDevices?.addEventListener?.("devicechange", refreshAudioDevices);
   detectServerAsr().then((ok) => {
     serverAsrReady.value = ok;
     if (ok && !recognitionSupported) quickAnswerMode.value = "voice";
@@ -175,6 +213,7 @@ onMounted(() => {
   load();
 });
 onUnmounted(() => {
+  navigator.mediaDevices?.removeEventListener?.("devicechange", refreshAudioDevices);
   if (id.value && data.value && !interviewStarted) {
     track("prepare_abandon", { mode: data.value.mode });
   }
@@ -366,13 +405,17 @@ async function startCheck() {
   try {
     checkStream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 } },
-      audio: true,
+      audio: micConstraints(),
     });
   } catch (error) {
+    if (error && error.name === "OverconstrainedError" && getPreferredMicId()) {
+      setPreferredMicId("");
+    }
     env.statusText = describeMediaError(error);
     env.running = false;
     return;
   }
+  refreshAudioDevices();
   const canvas = document.createElement("canvas");
   canvas.width = 160;
   canvas.height = 120;
@@ -414,11 +457,12 @@ async function startCheck() {
     videoEl.play().catch(() => {});
     env.videoStarted = true;
   }
-  setTimeout(() => startTrialRecording(videoEl), 2000);
+  // 延迟启动录音也要纳入 trialTimer，否则 2 秒内切设备/重开检测会残留一条录音流。
+  trialTimer = setTimeout(() => startTrialRecording(videoEl), 2000);
 }
 
-/* ---------------- 扬声器自检（播放一段 1 秒静音正弦） ---------------- */
-function testSpeaker() {
+/* ---------------- 扬声器自检（播放一段 1 秒正弦音） ---------------- */
+async function testSpeaker() {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) {
     show("当前浏览器不支持音频播放自检。", "warning");
@@ -426,6 +470,7 @@ function testSpeaker() {
   }
   try {
     const ctx = new AudioCtx();
+    await applyPreferredSpeakerToContext(ctx);
     const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
     oscillator.frequency.value = 440;
@@ -536,7 +581,7 @@ function skipToInterview() {
       <div class="page-head">
         <div>
           <h1>面试准备</h1>
-          <p class="page-sub">开始前先确认设备与环境，检测项全部本机完成，不会上传画面。</p>
+          <p class="page-sub">先检查设备和网络。检测都在本机完成，画面不会上传。</p>
         </div>
       </div>
 
@@ -544,7 +589,7 @@ function skipToInterview() {
         <div class="card-head">
           <div>
             <h2 class="card-title">面试信息</h2>
-            <p class="muted">确认岗位与题量无误后再开始。</p>
+            <p class="muted">确认岗位和题量，没问题就开始。</p>
           </div>
         </div>
         <dl class="info-list">
@@ -564,7 +609,7 @@ function skipToInterview() {
         <div class="card-head">
           <div>
             <h2 class="card-title">设备与环境检测</h2>
-            <p class="muted">画面、声音仅在本机用于检测，不会保存或上传。</p>
+            <p class="muted">画面和声音只在本机检测，不保存，也不上传。</p>
           </div>
           <button type="button" class="btn btn-ghost btn-small" @click="deviceOpen = !deviceOpen">
             {{ deviceOpen ? "收起检测" : "展开检测" }}
@@ -584,10 +629,33 @@ function skipToInterview() {
             <div class="device-status" :class="`status-${caps.microphone}`">
               {{ caps.microphone === "ok" ? "正常" : caps.microphone === "missing" ? "未检测到" : "未知" }}
             </div>
+            <select
+              class="device-select"
+              aria-label="选择麦克风"
+              :value="getPreferredMicId()"
+              @change="chooseMic($event.target.value)"
+            >
+              <option value="">系统默认麦克风</option>
+              <option v-for="(item, index) in audioDevices.inputs" :key="item.deviceId" :value="item.deviceId">
+                {{ item.label || `麦克风 ${index + 1}` }}
+              </option>
+            </select>
           </div>
           <div class="device-item">
             <div class="device-name">扬声器</div>
             <div class="device-status" :class="`status-${caps.speaker}`">{{ caps.speakerLabel }}</div>
+            <select
+              class="device-select"
+              aria-label="选择扬声器"
+              :value="getPreferredSpeakerId()"
+              :disabled="!audioDevices.outputSelectable"
+              @change="chooseSpeaker($event.target.value)"
+            >
+              <option value="">{{ audioDevices.outputSelectable ? "系统默认扬声器" : "当前浏览器不支持选择扬声器" }}</option>
+              <option v-for="(item, index) in audioDevices.outputs" :key="item.deviceId" :value="item.deviceId">
+                {{ item.label || `扬声器 ${index + 1}` }}
+              </option>
+            </select>
             <button type="button" class="btn btn-ghost btn-small" @click="testSpeaker">播放测试音</button>
           </div>
           <div class="device-item">
@@ -598,6 +666,7 @@ function skipToInterview() {
             <span class="muted">CPU {{ caps.browserCores }} 核 · 内存 {{ caps.browserMemoryLabel }}</span>
           </div>
         </div>
+        <p class="field-hint">语音作答、实时语音和服务端识别用所选麦克风；浏览器自带语音识别由系统默认设备决定。面试官语音（服务端合成）和测试音走所选扬声器；浏览器朗读由系统默认设备决定。</p>
 
         <div v-if="env.running || env.videoStarted" class="env-preview-wrap">
           <video id="env-preview" class="camera-preview" autoplay playsinline muted></video>
@@ -646,7 +715,7 @@ function skipToInterview() {
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" :disabled="!canStart" @click="startInterview">{{ settings.speech_input ? "进入语音模拟面试" : "进入模拟面试" }}</button>
+        <button type="button" class="btn btn-primary" :disabled="!canStart" @click="startInterview">{{ settings.speech_input ? "开始语音面试" : "开始面试" }}</button>
         <button type="button" class="btn btn-secondary" @click="skipToInterview">跳过检测，直接开始</button>
         <router-link class="btn btn-ghost" to="/history">返回历史记录</router-link>
       </div>

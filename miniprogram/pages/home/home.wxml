@@ -18,7 +18,7 @@
   </view>
 
   <view class="stats">
-    <view class="stat-card">
+    <view class="stat-card" bindtap="goInterviews">
       <view class="stat-value">{{stats.finished}}</view>
       <view class="stat-label">已完成面试</view>
     </view>
@@ -26,9 +26,20 @@
       <view class="stat-value">{{stats.resumes}}</view>
       <view class="stat-label">简历数</view>
     </view>
-    <view class="stat-card">
+    <view class="stat-card" data-tab="plan" bindtap="goTraining">
       <view class="stat-value">{{stats.pending}}</view>
       <view class="stat-label">待完成训练</view>
+    </view>
+  </view>
+
+  <view class="quick-grid">
+    <view class="quick-item" data-tab="weekly" bindtap="goTraining">
+      <view class="quick-title">本周训练</view>
+      <view class="quick-sub">分数变化与薄弱技能</view>
+    </view>
+    <view class="quick-item" data-tab="wrong" bindtap="goTraining">
+      <view class="quick-title">错题本</view>
+      <view class="quick-sub">到期错题集中复习</view>
     </view>
   </view>
 

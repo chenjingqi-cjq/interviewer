@@ -59,6 +59,7 @@ reload();
 
 /* ---- 新增 / 编辑弹窗 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   name: "",
@@ -94,6 +95,7 @@ function openEdit(r) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const name = String(form.name || "").trim();
   if (!name) {
     showError({ message: "请填写规则名称" });
@@ -133,6 +135,7 @@ async function save() {
   const payload = { name, dimension_weights: weights.value };
   if (gradeRanges.value !== undefined) payload.grade_ranges = gradeRanges.value;
   if (reportModules.value !== undefined) payload.report_modules = reportModules.value;
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminScoring(editing.value.id, payload);
@@ -145,6 +148,8 @@ async function save() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -225,7 +230,7 @@ async function activate(r) {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 </template>

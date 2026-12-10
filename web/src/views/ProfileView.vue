@@ -98,7 +98,7 @@ const running = ref(null);
 const isBusy = computed(() => running.value !== null);
 async function runAction(key, fn) {
   if (running.value) {
-    show("上一个操作还在处理中，请等它完成后再操作。", "warning");
+    show("上一步还没完成，稍等一下。", "warning");
     return;
   }
   running.value = key;
@@ -476,9 +476,10 @@ function scrollToProfileSection(id) {
     <div class="page-head">
       <div>
         <h1>个人中心</h1>
-        <p class="page-sub">管理账号资料、登录设备、授权与数据。</p>
+        <p class="page-sub">账号、登录设备、授权和数据都在这儿。</p>
       </div>
       <div class="actions">
+        <router-link class="btn btn-secondary" to="/classes">班级 / 训练营</router-link>
         <router-link class="btn btn-secondary" to="/home">返回首页</router-link>
       </div>
     </div>
@@ -500,7 +501,7 @@ function scrollToProfileSection(id) {
       <div class="card-head">
         <div>
           <h2 class="card-title">账号资料</h2>
-          <p class="muted">昵称可随时修改；手机号与账号类型仅作展示。</p>
+          <p class="muted">昵称随时能改。手机号和账号类型只作展示。</p>
         </div>
       </div>
       <div class="profile-identity">
@@ -539,7 +540,7 @@ function scrollToProfileSection(id) {
             {{ btnLabel("nickname", "保存", "保存中…") }}
           </button>
         </div>
-        <p class="field-hint">昵称用于顶栏与报告展示，不会影响账号登录。</p>
+        <p class="field-hint">昵称会显示在顶栏和报告里，不影响登录。</p>
       </div>
     </div>
 
@@ -548,7 +549,7 @@ function scrollToProfileSection(id) {
       <div class="card-head">
         <div>
           <h2 class="card-title">简历管理</h2>
-          <p class="muted">删除简历会同时移除对应筛选与面试记录。</p>
+          <p class="muted">删简历时，对应的筛选报告和面试记录也会删掉。</p>
         </div>
       </div>
       <LoadingBlock v-if="resumesLoading" text="加载中…" />
@@ -580,7 +581,7 @@ function scrollToProfileSection(id) {
       <div class="card-head">
         <div>
           <h2 class="card-title">登录设备</h2>
-          <p class="muted">可远程退出其他设备；退出当前设备前请确认。</p>
+          <p class="muted">可以远程退出其他设备。退出当前设备前先确认。</p>
         </div>
       </div>
       <LoadingBlock v-if="sessionsLoading" text="加载中…" />
@@ -689,7 +690,7 @@ function scrollToProfileSection(id) {
       <div class="card-head">
         <div>
           <h2 class="card-title">意见反馈</h2>
-          <p class="muted">提交功能建议或使用问题，我们会据此持续改进。</p>
+          <p class="muted">说说哪里不好用，或者你想要什么功能。</p>
         </div>
       </div>
       <form class="feedback-form" novalidate @submit.prevent="submitFeedbackForm">

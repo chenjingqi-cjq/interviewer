@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ..db import dumps, loads
 
 OPEN = "open"
 MASTERED = "mastered"
+DUE = "due"
 VALID_STATUS = {OPEN, MASTERED}
+# 错题复习间隔：答错 1 次→1 天，2 次→3 天，3 次→7 天，4 次以上→14 天。
+REVIEW_INTERVALS = (1, 3, 7, 14)
 # 低于该分数的题进入错题本；与“待提升”口径保持一致。
 WRONG_SCORE_THRESHOLD = 60
+
+
+def _due_at(wrong_count: int) -> str:
+    index = max(0, min(len(REVIEW_INTERVALS) - 1, int(wrong_count or 1) - 1))
+    return (datetime.now() + timedelta(days=REVIEW_INTERVALS[index])).isoformat(
+        timespec="seconds"
+    )
 
 _PUNCT_RE = re.compile(r"[\s，。？！、；：「」『』“”\"'（）()\[\]{}<>《》\-—_/\\|·,.:;!?]")
 
@@ -55,8 +65,8 @@ def upsert_from_questions(
             conn.execute(
                 "INSERT INTO wrong_questions (user_id, question_hash, question_text, "
                 "category, skill_tags_json, source_interview_id, source_question_idx, "
-                "wrong_count, last_score, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'open', ?, ?)",
+                "wrong_count, last_score, status, review_due_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'open', ?, ?, ?)",
                 (
                     user_id,
                     question_hash,
@@ -66,6 +76,7 @@ def upsert_from_questions(
                     interview_id,
                     source_idx,
                     int(score),
+                    _due_at(1),
                     now,
                     now,
                 ),
@@ -80,7 +91,8 @@ def upsert_from_questions(
         conn.execute(
             "UPDATE wrong_questions SET question_text = ?, category = ?, "
             "skill_tags_json = ?, source_interview_id = ?, source_question_idx = ?, "
-            "wrong_count = ?, last_score = ?, status = ?, updated_at = ? WHERE id = ?",
+            "wrong_count = ?, last_score = ?, status = ?, review_due_at = ?, "
+            "updated_at = ? WHERE id = ?",
             (
                 text,
                 category,
@@ -90,6 +102,7 @@ def upsert_from_questions(
                 wrong_count,
                 int(score),
                 status,
+                _due_at(wrong_count),
                 now,
                 int(existing["id"]),
             ),
@@ -109,6 +122,7 @@ def _row_dict(row) -> dict:
         "wrong_count": int(row["wrong_count"] or 1),
         "last_score": row["last_score"],
         "status": row["status"],
+        "review_due_at": row["review_due_at"] if "review_due_at" in row.keys() else None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -126,7 +140,10 @@ def list_items(
     page_size = max(1, min(100, int(page_size or 20)))
     where = ["user_id = ?"]
     params: list = [user_id]
-    if status in VALID_STATUS:
+    if status == DUE:
+        where.append("status = 'open' AND (review_due_at IS NULL OR review_due_at <= ?)")
+        params.append(_now())
+    elif status in VALID_STATUS:
         where.append("status = ?")
         params.append(status)
     if query.strip():
@@ -137,9 +154,14 @@ def list_items(
     total = conn.execute(
         f"SELECT COUNT(*) AS n FROM wrong_questions WHERE {clause}", tuple(params)
     ).fetchone()["n"]
+    order = (
+        "review_due_at ASC, wrong_count DESC"
+        if status == DUE
+        else "wrong_count DESC, updated_at DESC"
+    )
     rows = conn.execute(
         f"SELECT * FROM wrong_questions WHERE {clause} "
-        "ORDER BY wrong_count DESC, updated_at DESC LIMIT ? OFFSET ?",
+        f"ORDER BY {order} LIMIT ? OFFSET ?",
         tuple(params + [page_size, (page - 1) * page_size]),
     ).fetchall()
     stats = {
@@ -150,6 +172,11 @@ def list_items(
         "mastered": conn.execute(
             "SELECT COUNT(*) AS n FROM wrong_questions WHERE user_id = ? AND status = 'mastered'",
             (user_id,),
+        ).fetchone()["n"],
+        "due": conn.execute(
+            "SELECT COUNT(*) AS n FROM wrong_questions WHERE user_id = ? AND status = 'open' "
+            "AND (review_due_at IS NULL OR review_due_at <= ?)",
+            (user_id, _now()),
         ).fetchone()["n"],
     }
     return {
@@ -171,8 +198,8 @@ def set_status(conn, user_id: int, item_id: int, status: str) -> dict | None:
     if row is None:
         return None
     conn.execute(
-        "UPDATE wrong_questions SET status = ?, updated_at = ? WHERE id = ?",
-        (status, _now(), item_id),
+        "UPDATE wrong_questions SET status = ?, review_due_at = ?, updated_at = ? WHERE id = ?",
+        (status, None if status == MASTERED else _due_at(1), _now(), item_id),
     )
     updated = conn.execute(
         "SELECT * FROM wrong_questions WHERE id = ?", (item_id,)

@@ -1,0 +1,285 @@
+{
+  "coverage_statement": "The questions and scoring points for these 10 roles are practice samples compiled from public occupational standards, job posts and interview reports. They are not official company questions and do not represent any employer's hiring criteria. Each question is labeled by source type; model-generated questions are reviewed by a human. Question feedback is handled within 7 days, and the outcome is posted on the feedback wall or sent in-app.",
+  "jobs": {
+    "product-manager": {
+      "summary": "Covers requirement judgment, metric breakdown and cross-team execution. For product roles with 1 to 5 years of experience.",
+      "domain": "Internet product",
+      "industry": "IT & internet",
+      "skills": ["Requirements analysis", "Product metrics", "Project delivery", "User research"],
+      "questions": {
+        "pm-1": {
+          "text": "Walk me through one feature you led. Who had which problem, and how did the feature solve it?",
+          "points": ["Name the target user and scenario", "Give a measurable goal or result", "Separate your work from the team's"],
+          "evidence": ["You point to a specific group, where the need occurs and what they use today.", "You mention key metrics or business results before and after launch, not just completion.", "You describe the decisions, trade-offs and pushes you personally made."]
+        },
+        "pm-2": {
+          "text": "A core metric drops 15% after launch. How do you investigate?",
+          "points": ["Check definitions and scope first", "Break down and list hypotheses", "Propose verification and stop-loss"],
+          "evidence": ["Tracking, metric definitions, time window and affected users.", "By channel, version, user segment or funnel step, with testable hypotheses.", "What to verify first, when to check results and whether to roll back."]
+        },
+        "pm-3": {
+          "text": "Engineering says this requirement cannot be built. How do you move it forward?",
+          "points": ["Understand the constraint first", "Offer a reduced or alternative option", "Align priority and decision owner"],
+          "evidence": ["Ask whether it is timeline, technical approach or a dependency, without applying pressure.", "Narrow the scope, ship in phases or switch the implementation path.", "Escalate the trade-off to the business owner and record the decision."]
+        },
+        "pm-4": {
+          "text": "How do you decide whether a requirement is worth building?",
+          "points": ["Weigh value and cost together", "Cite evidence", "Explain trade-offs and review"],
+          "evidence": ["User value and business return, plus engineering, operations and maintenance cost.", "Data, interviews, support tickets or competitor facts, not just a feeling.", "How you prioritized and how you would verify the judgment after launch."]
+        }
+      }
+    },
+    "backend-engineer": {
+      "summary": "Covers API design, incident debugging and database fundamentals. For backend roles with 1 to 5 years of experience.",
+      "domain": "Backend development",
+      "industry": "IT & internet",
+      "skills": ["API design", "Databases", "Incident debugging", "Concurrency"],
+      "questions": {
+        "be-1": {
+          "text": "Tell me about debugging a production API timeout. How did you find the cause?",
+          "points": ["Start with monitoring and segments", "Show a clear process of elimination", "State the root cause and follow-up"],
+          "evidence": ["Logs, latency distribution, dependencies or slow queries.", "What you verified first and which causes you ruled out.", "The cause plus index, cache, rate limit or timeout changes."]
+        },
+        "be-2": {
+          "text": "Design a short-link service. How do you keep codes unique and handle high read and write traffic?",
+          "points": ["A workable code generation scheme", "Account for cache and storage", "Cover edge cases and scale"],
+          "evidence": ["Auto-increment mapping, hashing or random with collision retry, and the trade-offs.", "Cache hits, expiry policy and database read/write splitting.", "Concurrency conflicts, hot links, stats and scaling."]
+        },
+        "be-3": {
+          "text": "When do database indexes stop being used, and how do you verify it?",
+          "points": ["List common cases", "Verify with the execution plan", "Describe the fix"],
+          "evidence": ["Functions on columns, implicit type conversion, leading wildcards or composite index order.", "Use EXPLAIN to check index usage and rows scanned.", "Rewrite the query, adjust the index or normalize column types."]
+        },
+        "be-4": {
+          "text": "After a release, APIs return many 500s. In what order do you stop the bleeding?",
+          "points": ["Stop the impact first", "Sync information and scope", "Prevent recurrence"],
+          "evidence": ["Roll back or turn off the switch before deep debugging.", "Tell stakeholders and assess affected users and data.", "Canary releases, alerts, regression tests or a release checklist."]
+        }
+      }
+    },
+    "frontend-engineer": {
+      "summary": "Covers component design, performance and interaction details. For frontend roles with 1 to 5 years of experience.",
+      "domain": "Frontend development",
+      "industry": "IT & internet",
+      "skills": ["Component design", "Performance", "Tooling", "Accessibility"],
+      "questions": {
+        "fe-1": {
+          "text": "Describe a complex page you built. How did you split components and manage state?",
+          "points": ["Clear split criteria", "Reasonable state ownership", "Consider maintenance cost"],
+          "evidence": ["By responsibility, reuse or data boundary, not just visual blocks.", "Which state stays local, which is lifted or global, and why.", "Reuse, testing, type constraints or future extension."]
+        },
+        "fe-2": {
+          "text": "First screen loads slowly. Which metrics and areas do you check?",
+          "points": ["Define metrics first", "Locate the bottleneck in layers", "Propose concrete fixes"],
+          "evidence": ["LCP, first render or time to interactive, with measurable values.", "Separate network, asset size, render blocking and API latency.", "Code splitting, lazy loading, image compression, caching or request merging."]
+        },
+        "fe-3": {
+          "text": "How do you build a modal that works with a keyboard and screen readers?",
+          "points": ["Complete focus management", "Proper semantics and hints", "Handle edge cases"],
+          "evidence": ["Move focus in on open, return it on close, trap Tab inside.", "dialog role, title association and Esc to close.", "Scroll lock, background not focusable and reduced motion."]
+        },
+        "fe-4": {
+          "text": "The design conflicts with the existing component library. What do you do?",
+          "points": ["Find the source of the conflict", "Offer an executable option", "Drive to a decision"],
+          "evidence": ["A design system update, a scenario difference or a misunderstanding.", "Reuse, extend tokens or override locally, and state the impact.", "Align with design and other frontend engineers, then update the guideline."]
+        }
+      }
+    },
+    "data-analyst": {
+      "summary": "Covers metric definitions, root-cause analysis and communication. For analyst roles with 1 to 5 years of experience.",
+      "domain": "Data analysis",
+      "industry": "IT & internet",
+      "skills": ["Metric systems", "SQL", "Experiment analysis", "Business communication"],
+      "questions": {
+        "da-1": {
+          "text": "Conversion from one channel suddenly drops. How do you find the cause?",
+          "points": ["Validate the data first", "Break down by dimensions", "Turn the cause into action"],
+          "evidence": ["Tracking, definitions, time window and data delay.", "Channel, device, region, new vs returning users or funnel step.", "A verification or fix the team can execute."]
+        },
+        "da-2": {
+          "text": "Explain sample size and significance in A/B tests. How do you avoid false conclusions?",
+          "points": ["Explain the core concepts", "Name common pitfalls", "Set an experiment standard"],
+          "evidence": ["Minimum detectable effect, confidence level and statistical power.", "Peeking early, multiple comparisons or sample contamination.", "Fix metrics and sample size first, then judge at the planned end date."]
+        },
+        "da-3": {
+          "text": "The business asks for an engagement metric. How do you define it?",
+          "points": ["Clarify the use case", "Define a computable formula", "State the limitations"],
+          "evidence": ["Performance review, monitoring or experiment evaluation.", "Numerator, denominator, time window and deduplication rules.", "Gaming, silent users or definition changes."]
+        },
+        "da-4": {
+          "text": "The business team challenges your conclusion. How do you respond?",
+          "points": ["Confirm the objection", "Respond with evidence", "Keep shared conclusions"],
+          "evidence": ["Is it about data, method or the conclusion itself?", "Show definitions, sample and verification, and run extra analysis if needed.", "Write down what you agree on and mark the boundaries of uncertainty."]
+        }
+      }
+    },
+    "algorithm-engineer": {
+      "summary": "Covers modeling, evaluation and production rollout. For algorithm roles with 1 to 5 years of experience.",
+      "domain": "Algorithms and models",
+      "industry": "IT & internet",
+      "skills": ["Model training", "Feature engineering", "Evaluation", "Deployment"],
+      "questions": {
+        "al-1": {
+          "text": "Describe a model you trained. What were the data, features, evaluation and production results?",
+          "points": ["Explain data and features", "Credible evaluation", "Compare production results"],
+          "evidence": ["Sample source, size, label definition and key features.", "Offline split, baseline comparison and why you chose the metric.", "Business metrics before and after, or online experiment results."]
+        },
+        "al-2": {
+          "text": "Offline metrics look good but production results are worse. What could cause that?",
+          "points": ["Check data distribution differences", "Check feature availability", "Verification and monitoring"],
+          "evidence": ["Time, population or feature definitions between training and production.", "Feature delay, leakage or missing values online.", "Online A/B, shadow traffic or monitoring metrics."]
+        },
+        "al-3": {
+          "text": "How do you handle class imbalance, and how do you verify the result?",
+          "points": ["Justify the method", "Choose suitable metrics", "Account for business cost"],
+          "evidence": ["Resampling, weighting or a different loss, and why.", "Recall, precision, F1 or AUC, not accuracy alone.", "The different cost of false positives and false negatives."]
+        },
+        "al-4": {
+          "text": "The business wants the new model live in two weeks. What if that is not enough time?",
+          "points": ["Scope the delivery", "Offer an alternative path", "Communicate risk"],
+          "evidence": ["Separate the minimum version from later iterations.", "Rules fallback, reuse an existing model or a small-traffic test.", "State the expected effect and rollback plan so the business can decide."]
+        }
+      }
+    },
+    "operations-specialist": {
+      "summary": "Covers campaign goals, retention actions and budget allocation. For operations roles with 1 to 4 years of experience.",
+      "domain": "User operations",
+      "industry": "IT & internet",
+      "skills": ["Campaign planning", "Retention", "Data analysis", "Content operations"],
+      "questions": {
+        "op-1": {
+          "text": "Describe a campaign you ran. What were the goal, execution and final result?",
+          "points": ["Clear and measurable goal", "Execution details", "Results and review"],
+          "evidence": ["Sign-ups, conversion or retention with concrete numbers.", "Channels, timeline, assets and team division.", "Actual data, gap analysis and what you would change next time."]
+        },
+        "op-2": {
+          "text": "Next-day retention for new users is low. What do you do?",
+          "points": ["Locate the drop-off", "Segment the response", "Define verification"],
+          "evidence": ["Break down by channel, first-day behavior or key path.", "Guidance, incentives or content for different groups.", "A small-traffic experiment to compare retention."]
+        },
+        "op-3": {
+          "text": "With a budget of 5,000 CNY, how would you design a user acquisition campaign?",
+          "points": ["Sensible budget split", "Match goal and audience", "Risk control"],
+          "evidence": ["Prizes, channels and production costs.", "Low-cost but precise channels and hooks.", "Anti-fraud, compliance and result tracking."]
+        },
+        "op-4": {
+          "text": "Negative sentiment appears after launch. How do you handle it?",
+          "points": ["Contain the impact", "Unify the external message", "Offer compensation and fixes"],
+          "evidence": ["Pause the disputed part and keep evidence and records.", "Align with PR and support so there is one story.", "Compensation plus rule changes going forward."]
+        }
+      }
+    },
+    "sales-representative": {
+      "summary": "Covers client follow-up, objection handling and target breakdown. For sales roles with 1 to 5 years of experience.",
+      "domain": "Sales",
+      "industry": "Other",
+      "skills": ["Prospecting", "Needs discovery", "Objection handling", "Target management"],
+      "questions": {
+        "sa-1": {
+          "text": "Walk me through a deal from lead to close. What were the key milestones?",
+          "points": ["Clear lead source", "Repeatable milestones", "Result and cycle"],
+          "evidence": ["Where the client came from and why they had a need.", "First call, solution confirmation, decision chain and buying signals.", "Deal size, sales cycle and the key actions that moved it."]
+        },
+        "sa-2": {
+          "text": "The client says you are too expensive. How do you respond?",
+          "points": ["Clarify the comparison", "Return to value, not discounts", "Offer options"],
+          "evidence": ["What they compare against and which cost they care about.", "Use cases or data to show return on investment.", "Installments, a smaller scope or added services instead of a direct price cut."]
+        },
+        "sa-3": {
+          "text": "You are 40% short of the quarterly target with three weeks left. How do you break it down?",
+          "points": ["Review current opportunities", "Add new leads", "Set a review cadence"],
+          "evidence": ["Rank open deals by probability and value.", "Short-term lead sources and expected conversion.", "Review progress weekly or daily and adjust focus."]
+        },
+        "sa-4": {
+          "text": "You have not closed a deal for two months. How do you adjust?",
+          "points": ["Diagnose first", "Take concrete action", "Reset mindset and rhythm"],
+          "evidence": ["Lead volume, conversion rate, product or personal pitch.", "More visits, review with top performers or ask a manager to join calls.", "Set smaller goals and keep reviewing."]
+        }
+      }
+    },
+    "hr-recruiter": {
+      "summary": "Covers candidate assessment, process progress and collaboration. For recruiting roles with 1 to 4 years of experience.",
+      "domain": "Human resources",
+      "industry": "Other",
+      "skills": ["Sourcing", "Interview assessment", "Process management", "Collaboration"],
+      "questions": {
+        "hr-1": {
+          "text": "A role has had no suitable candidate for two weeks. How do you move it forward?",
+          "points": ["Check the requirement itself", "Analyze funnel data", "Take concrete action"],
+          "evidence": ["Whether the profile, salary and level match the market.", "Where the drop is: outreach, replies, interviews or pass rate.", "Change channels, relax non-core criteria or adjust the pitch."]
+        },
+        "hr-2": {
+          "text": "How do you judge fit without only matching keywords?",
+          "points": ["Ask about real experience", "Separate ability from packaging", "Anchor on core requirements"],
+          "evidence": ["Have candidates describe projects, decisions and results.", "Use detail questions to confirm hands-on work.", "Judge against must-haves and trainable gaps."]
+        },
+        "hr-3": {
+          "text": "The hiring manager disagrees with your judgment. How do you handle it?",
+          "points": ["Align on criteria first", "Communicate with evidence", "Respect the decision and review"],
+          "evidence": ["Clarify where your understanding of the core requirements differs.", "Use interview notes, candidate cases or market data.", "Clarify who decides and calibrate with outcomes later."]
+        },
+        "hr-4": {
+          "text": "The candidate no-show rate is high. What would you improve?",
+          "points": ["Analyze causes", "Improve touchpoints", "Build a follow-up mechanism"],
+          "evidence": ["Long process, poor experience, salary expectations or competing offers.", "Confirm earlier, shorten the process and share more role context.", "Set reminder points and record no-show reasons."]
+        }
+      }
+    },
+    "financial-analyst": {
+      "summary": "Covers business analysis, cash flow judgment and budget communication. For finance roles with 1 to 5 years of experience.",
+      "domain": "Finance",
+      "industry": "Finance",
+      "skills": ["Business analysis", "Budgeting", "Cash flow", "Business communication"],
+      "questions": {
+        "fa-1": {
+          "text": "Describe a monthly business review you did. How were the conclusions implemented?",
+          "points": ["Clear analysis framework", "Conclusions tied to the business", "Track implementation"],
+          "evidence": ["Revenue, cost, expenses or productivity.", "Explain anomalies and give executable suggestions.", "Whether suggestions were adopted and what changed."]
+        },
+        "fa-2": {
+          "text": "Revenue grows but cash flow worsens. Which accounts do you check?",
+          "points": ["Receivables and collections", "Inventory and prepayments", "Operating cash flow structure"],
+          "evidence": ["Receivable turnover, aging and bad-debt provisions.", "Inventory turnover, prepaid items and capital tied up.", "Operating, investing and financing cash flow."]
+        },
+        "fa-3": {
+          "text": "How do you build a three-year financial forecast for a new business?",
+          "points": ["Traceable assumptions", "Statements tie together", "Scenario analysis"],
+          "evidence": ["Key assumptions such as users, ARPU and cost ratio, with sources.", "Profit, cash flow and balance sheet stay consistent.", "Best, base and worst cases."]
+        },
+        "fa-4": {
+          "text": "The business team questions your budget definitions. How do you communicate?",
+          "points": ["Explain the definitions first", "Understand their concern", "Record a written agreement"],
+          "evidence": ["Cost ownership, allocation rules and reporting period.", "Whether they care about cost control or fair evaluation.", "Document the adjusted definitions and impact."]
+        }
+      }
+    },
+    "qa-engineer": {
+      "summary": "Covers test case design, defect diagnosis and release decisions. For QA roles with 1 to 5 years of experience.",
+      "domain": "Quality assurance",
+      "industry": "IT & internet",
+      "skills": ["Test design", "Defect management", "Test automation", "Risk judgment"],
+      "questions": {
+        "qa-1": {
+          "text": "How would you design test cases for a payment flow?",
+          "points": ["Cover the main flow and exceptions", "Cover boundaries and states", "Check data consistency"],
+          "evidence": ["Successful payment, failure, timeout, duplicate submission and refunds.", "Amount boundaries, concurrency and order state transitions.", "Reconciliation, idempotency and rollback verification."]
+        },
+        "qa-2": {
+          "text": "A bug appears only sometimes in production. How do you reproduce and locate it?",
+          "points": ["Collect context first", "Narrow the reproduction conditions", "Verify the root cause"],
+          "evidence": ["Logs, request parameters, device and user path.", "Time, user, data or concurrency step by step.", "Prove the hypothesis with logs or unit tests before fixing."]
+        },
+        "qa-3": {
+          "text": "Automation coverage is high but missed defects are frequent. What could be wrong?",
+          "points": ["Coverage is not effectiveness", "Check where cases come from", "Add monitoring and regression"],
+          "evidence": ["Only main flows are covered or assertions are too weak.", "Whether they are derived from real risks and production defects.", "Use production monitoring, tracking and defect reviews to close gaps."]
+        },
+        "qa-4": {
+          "text": "One day before release there are still three high-priority bugs. How do you decide?",
+          "points": ["Assess the impact", "Recommend a release option", "Record the decision"],
+          "evidence": ["Rank by users affected, money and data risk.", "Delay, canary release or ship behind a flag.", "Sync the risk and conclusion with product and engineering leads."]
+        }
+      }
+    }
+  }
+}

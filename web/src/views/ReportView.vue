@@ -1,12 +1,14 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import {
+  createNextRound,
   createShare,
   downloadReportPdf,
   fetchRecordingBlob,
   finishInterview,
   getInterview,
+  getInterviewRounds,
   getReport,
   getReportStatus,
   getWeeklyReport,
@@ -36,6 +38,7 @@ import AigcBadge from "@/components/AigcBadge.vue";
 import AlertBox from "@/components/ui/AlertBox.vue";
 
 const route = useRoute();
+const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
 const { notice, show, clear, showError } = useNotice();
@@ -57,11 +60,58 @@ const interview = ref(null);
 const interviewError = ref("");
 const recordingIndexes = ref(new Set());
 
+/* ---------------- 多轮面试 ---------------- */
+const roundInfo = ref(null);
+const roundBusy = ref(false);
+const roundCurrent = computed(() => {
+  if (!roundInfo.value || !Array.isArray(roundInfo.value.items)) return null;
+  return roundInfo.value.items.find((item) => item.id === Number(id.value)) || null;
+});
+const hasNextRound = computed(
+  () =>
+    Boolean(roundInfo.value && roundInfo.value.total > 1 && roundCurrent.value) &&
+    roundCurrent.value.round_index < roundInfo.value.total,
+);
+const nextRoundLabel = computed(() => {
+  if (!hasNextRound.value) return "";
+  return roundInfo.value.items[roundCurrent.value.round_index]?.round_label || "";
+});
+function roundLabelText(label) {
+  if (!isEnglishReport.value) return label || "";
+  const map = {
+    "HR 面": "HR round",
+    业务面: "Hiring manager round",
+    终面: "Final round",
+  };
+  return map[label] || label || "";
+}
+async function loadRounds() {
+  if (isSample.value || !id.value) return;
+  try {
+    roundInfo.value = await getInterviewRounds(id.value);
+  } catch (_error) {
+    roundInfo.value = null;
+  }
+}
+async function startNextRound() {
+  if (roundBusy.value || !hasNextRound.value) return;
+  roundBusy.value = true;
+  try {
+    const created = await createNextRound(id.value);
+    const nextId = created.interview_id || (created.interview && created.interview.id);
+    if (nextId) router.push(`/prepare/${nextId}`);
+  } catch (error) {
+    showError(error);
+  } finally {
+    roundBusy.value = false;
+  }
+}
+
 /* 同一时刻只放行一个会改写本场数据的操作 */
 const reportBusy = ref(false);
 function beginAction() {
   if (reportBusy.value) {
-    show("上一个操作还在处理中，请等它完成后再操作。", "warning");
+    show("上一步还没完成，稍等一下。", "warning");
     return false;
   }
   reportBusy.value = true;
@@ -284,7 +334,10 @@ async function load() {
   phase.value = "ready";
 }
 
-watch(id, () => load());
+watch(id, () => {
+  load();
+  loadRounds();
+});
 // 示例报告是本地固定数据，切换语言时直接换一份样例。
 watch(
   () => localeState.locale,
@@ -296,6 +349,7 @@ onMounted(() => {
   if (isSample.value) track("sample_report_view", { page: "report_sample" });
   if (isQuick.value) dwellStart = Date.now();
   load();
+  loadRounds();
   loadNextEntries();
   window.addEventListener("scroll", onReportScroll, { passive: true });
   syncActiveSection();
@@ -402,6 +456,9 @@ const regen = computed(() => (report.value && report.value.regenerate) || {});
 function engineLabel(engine) {
   if (engine === "llm") {
     return isEnglishReport.value ? "LLM generated" : "LLM 生成";
+  }
+  if (engine === "mock") {
+    return isEnglishReport.value ? "Mock engine" : "模拟引擎";
   }
   return isEnglishReport.value ? "Rules engine" : "规则引擎";
 }
@@ -577,7 +634,7 @@ function rewriteText(question) {
   const items = improvementItemsOf(question.feedback);
   if (items.length) return items[0].text;
   if (question.feedback && question.feedback.summary) return question.feedback.summary;
-  return "先给结论，再用一个具体例子支撑，最后补一句可验证的结果。";
+  return "先给结论，再举一个具体例子，最后补结果。";
 }
 
 const jobMatch = computed(() => (report.value && report.value.job_match && typeof report.value.job_match === "object") ? report.value.job_match : {});
@@ -1090,7 +1147,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
     <template v-else-if="phase === 'generating'">
       <div class="empty-state">
         <div class="empty-title">报告生成中</div>
-        <p class="empty-text">AI 正在分析你的作答并生成报告，页面会自动刷新。</p>
+        <p class="empty-text">正在分析你的回答，报告好了页面会自动刷新。</p>
         <div class="admin-progress report-progress">
           <div class="admin-progress-bar" :style="{ width: progressOf(status) + '%' }"></div>
         </div>
@@ -1127,7 +1184,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
       <div v-if="isSample" class="sample-strip">
         <span class="pill pill-signal">示例报告 · 已脱敏</span>
-        <p class="sample-desc">这是一份真实结构的示例报告，你可直接浏览，也可用自己的简历练一场。</p>
+        <p class="sample-desc">这是一份示例报告，结构跟真实报告一样。可以直接看，也可以用自己的简历练一场。</p>
       </div>
 
       <div v-if="auth.isGuest && !isSample" class="guest-save-bar">
@@ -1135,11 +1192,43 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <router-link class="guest-save-link" :to="{ path: '/login', query: { next: route.fullPath } }">登录 / 注册保存</router-link>
       </div>
 
+      <div v-if="roundInfo && roundInfo.total > 1" class="card round-card">
+        <div class="round-card-head">
+          <div>
+            <h2 class="card-title">{{ isEnglishReport ? "Multi-round interview" : "多轮面试" }}</h2>
+            <p class="muted">
+              {{ isEnglishReport
+                ? `Round ${roundCurrent?.round_index || 1} of ${roundInfo.total} · ${roundLabelText(roundCurrent?.round_label)}`
+                : `第 ${roundCurrent?.round_index || 1} / ${roundInfo.total} 轮 · ${roundCurrent?.round_label || ""}` }}
+            </p>
+          </div>
+          <span class="badge badge-neutral">{{ roundInfo.completed }} / {{ roundInfo.total }}</span>
+        </div>
+        <ol class="round-list">
+          <li v-for="item in roundInfo.items" :key="item.id" :class="{ current: item.is_current }">
+            <span class="round-name">{{ roundLabelText(item.round_label) }}</span>
+            <span class="round-state">
+              {{ item.total_score !== null ? `${item.total_score} 分` : (isEnglishReport ? "Not finished" : "未完成") }}
+            </span>
+          </li>
+        </ol>
+        <div class="round-actions">
+          <button v-if="hasNextRound" type="button" class="btn btn-primary" :disabled="roundBusy" @click="startNextRound">
+            {{ roundBusy
+              ? (isEnglishReport ? "Creating..." : "正在创建…")
+              : (isEnglishReport ? `Start ${roundLabelText(nextRoundLabel)}` : `进入${roundLabelText(nextRoundLabel)}`) }}
+          </button>
+          <p v-else class="muted">
+            {{ isEnglishReport ? "All rounds are done. Compare the scores above." : "三轮已完成，可以对照各轮得分看变化。" }}
+          </p>
+        </div>
+      </div>
+
       <div v-if="shareOpen" class="card share-card">
         <div class="card-head">
           <div>
             <h2 class="card-title">分享报告</h2>
-            <p class="muted">生成只读链接与二维码，对方无需登录即可查看脱敏报告。</p>
+            <p class="muted">生成链接和二维码。对方不用登录就能看，报告里不含简历原文和回答全文。</p>
           </div>
           <button type="button" class="btn btn-ghost btn-small" @click="shareOpen = false">收起</button>
         </div>
@@ -1152,7 +1241,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
               <button type="button" class="btn btn-secondary btn-small" @click="copyShareLink">复制链接</button>
             </div>
             <p class="field-hint">{{ shareExpiryText }}</p>
-            <p class="field-hint">分享内容已脱敏：不含简历原文与作答全文，仅展示分数、维度、建议与知识点。</p>
+            <p class="field-hint">分享内容不含简历原文和回答全文，只展示分数、维度、建议和知识点。</p>
             <button type="button" class="btn btn-danger btn-small" :disabled="reportBusy" @click="onRevokeShare">撤销分享</button>
           </div>
         </div>
@@ -1203,26 +1292,26 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
             </div>
           </div>
 
-          <p class="hero-note">{{ regen.reason || "报告生成后 7 天内可重新生成 1 次，旧版本保留可追溯。" }}</p>
+          <p class="hero-note">{{ regen.reason || "报告生成后 7 天内可以重生成 1 次，旧版本会保留。" }}</p>
         </div>
       </section>
 
       <section class="evidence-top">
         <div class="sec-head">
           <h2>先看这三句</h2>
-          <p class="sec-note">你的原话，和一句点评；点开回到那一题。</p>
+          <p class="sec-note">你的原话，加一句点评。点开回到那一题。</p>
         </div>
         <div v-if="topEvidence.length" class="evidence-top-grid">
           <article v-for="item in topEvidence" :key="`${item.idx}-${item.advice}`" class="evidence-top-card">
             <div class="evidence-top-index">第 {{ item.idx }} 题</div>
             <p class="evidence-top-advice">{{ item.advice }}</p>
-            <blockquote class="evidence-top-quote">{{ item.quote }}</blockquote>
+            <blockquote class="evidence-top-quote" data-no-i18n>{{ item.quote }}</blockquote>
             <button type="button" class="evidence-top-link" @click="jumpToEvidence(item.idx, item.timeMs)">
               {{ item.timeMs !== null && item.timeMs !== undefined ? `看视频 ${formatClock(item.timeMs)}` : "回到那一题" }} →
             </button>
           </article>
         </div>
-        <p v-else class="hero-evidence-empty">这场暂无可用原话证据，先看下方能力账本。</p>
+        <p v-else class="hero-evidence-empty">这场没有可用的原话证据，先看下面的能力维度。</p>
       </section>
 
       <section class="dim-block">
@@ -1242,7 +1331,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
       <section v-if="coverage.length" class="card coverage-card">
         <h2>本场考察矩阵</h2>
-        <p class="sec-note">按面试计划核对能力维度覆盖；应变追问由追问链路单独覆盖。</p>
+        <p class="sec-note">按面试计划核对维度覆盖；追问单独计入应变能力。</p>
         <div class="coverage-grid">
           <div
             v-for="row in coverage"
@@ -1265,14 +1354,14 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
       </section>
 
       <section v-if="agentTrace.length && (!isQuick || advancedOpen)" class="card agent-trace-card">
-        <h2>本场 Agent 决策轨迹</h2>
-        <p class="sec-note">从简历画像到报告生成，每个角色的工具调用与引擎来源都可追溯。</p>
+        <h2>本场生成过程</h2>
+        <p class="sec-note">这份报告是怎么生成的：下面按顺序列出每一步和用的引擎。</p>
         <ol class="agent-trace-list">
           <li v-for="item in agentTrace" :key="item.id" class="agent-trace-item">
             <div class="agent-trace-head">
               <span class="agent-role">{{ item.role }}</span>
               <span class="agent-engine" :class="{ 'is-fallback': item.engine !== 'llm' }">
-                {{ item.engine === "llm" ? `LLM · ${item.model || "在线模型"}` : "规则引擎" }}
+                {{ item.engine === "llm" ? `LLM · ${item.model || "在线模型"}` : item.engine === "mock" ? "模拟引擎 · mock" : "规则引擎" }}
               </span>
               <span v-if="item.question_idx" class="agent-q">Q{{ item.question_idx }}</span>
             </div>
@@ -1288,7 +1377,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <div class="sec-head qa-head">
           <div>
             <h2>逐题复盘</h2>
-            <p class="sec-note">点击题目展开：先看你当时的回答，再看证据、参考答案与可以直接照抄的改法。</p>
+            <p class="sec-note">点开题目：先看你的回答，再看证据、参考答案和能直接照着说的改法。</p>
           </div>
           <div v-if="hasReplayHint" class="qa-head-actions">
             <p class="muted">共 {{ recordingIndexes.size }} 题留有作答录像。</p>
@@ -1307,7 +1396,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
             >
               <summary>
                 <span class="q-no">Q{{ question.idx }}</span>
-                <span class="qa-summary-text">{{ question.text }}</span>
+                <span class="qa-summary-text" data-no-i18n>{{ question.text }}</span>
                 <span class="qa-summary-score" :class="{ 'is-low': isLowScore(question.answer_score) }">
                   <template v-if="question.skipped"><span class="badge badge-neutral">已跳过 · 0 分</span></template>
                   <template v-else-if="question.answer_score !== null && question.answer_score !== undefined">{{ question.answer_score }}<small>分</small></template>
@@ -1324,12 +1413,12 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
                 <div class="q-block">
                   <p class="mono-label">题目</p>
-                  <p class="q-text">{{ question.text }}</p>
+                  <p class="q-text" data-no-i18n>{{ question.text }}</p>
                 </div>
 
                 <div class="answer-block">
                   <p class="mono-label">你当时的回答</p>
-                  <p class="answer-text">{{ question.answer_text && String(question.answer_text).trim() ? question.answer_text : "未作答" }}</p>
+                  <p class="answer-text" data-no-i18n>{{ question.answer_text && String(question.answer_text).trim() ? question.answer_text : "未作答" }}</p>
                 </div>
 
                 <div v-if="retakeHistoryOf(question).length" class="retake-block">
@@ -1349,7 +1438,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                       <p class="retake-tip">{{ firstImprovement(question.feedback) || "暂无反馈" }}</p>
                     </div>
                   </div>
-                  <p class="field-hint">重答后反馈会更新；对比分数与建议，重点看是否补上量化、结构和岗位关键词。</p>
+                  <p class="field-hint">重答后反馈会更新。对比分数和建议，重点看有没有补上数字、结构和岗位关键词。</p>
                 </div>
 
                 <template v-if="question.answer_score !== null && question.answer_score !== undefined">
@@ -1360,7 +1449,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                   </div>
                   <div class="q-block evidence-block">
                     <p class="mono-label is-signal">问题 / 证据</p>
-                    <p class="evidence-note">以下建议对应你回答中的具体表述，证据引用自你的原话。</p>
+                    <p class="evidence-note">这些建议对应你回答里的具体句子，证据就是你的原话。</p>
                     <template v-if="!improvementItemsOf(question.feedback).length">
                       <p v-if="!listOf(question.feedback && question.feedback.improvements).length" class="muted">暂无反馈</p>
                       <ul v-else class="feedback-list improvements"><li v-for="(item, i) in listOf(question.feedback && question.feedback.improvements)" :key="i">{{ item }}</li></ul>
@@ -1368,7 +1457,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                     <div v-else class="evidence-list">
                       <div v-for="(item, i) in improvementItemsOf(question.feedback)" :key="i" class="evidence-item">
                         <p class="evidence-text">{{ item.text }}</p>
-                        <blockquote v-if="item.evidence" class="evidence-quote">引用你的原话：{{ item.evidence }}</blockquote>
+                        <blockquote v-if="item.evidence" class="evidence-quote" data-no-i18n>引用你的原话：{{ item.evidence }}</blockquote>
                         <button
                           v-if="item.time_ms !== null && item.time_ms !== undefined"
                           type="button"
@@ -1439,7 +1528,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                       <p class="qa-text"><b>R 结果：</b>{{ references[String(question.idx)].star.result || "" }}</p>
                     </details>
                     <p class="field-hint">{{ references[String(question.idx)].disclaimer || "" }}</p>
-                    <p class="field-hint">通用行业框架，非标准答案，请结合你的真实经历改写。</p>
+                    <p class="field-hint">这是通用框架，不是标准答案。按你的经历改。</p>
                   </div>
                 </template>
                 <div class="fix-block">
@@ -1490,7 +1579,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
         <div class="card-head">
           <div>
             <h2 class="card-title">岗位匹配与能力差距</h2>
-            <p class="muted">按 JD 技能项与简历标签对比，缺口会给出可执行的补齐建议。</p>
+            <p class="muted">对照 JD 技能和简历标签，缺什么、怎么补。</p>
           </div>
         </div>
         <template v-if="jobMatch.score === undefined || jobMatch.score === null">
@@ -1632,7 +1721,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
               <span>{{ item.name }}</span>
               <span class="badge badge-neutral">{{ item.count }} 次</span>
             </div>
-            <p v-if="item.quote" class="field-hint">当时原话：「{{ item.quote }}」</p>
+            <p v-if="item.quote" class="field-hint" data-no-i18n>当时原话：「{{ item.quote }}」</p>
           </div>
         </div>
       </div>
@@ -1757,7 +1846,9 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
           本报告由{{ engineDetail }}于 {{ formatDate(report.created_at) }} 生成，版本第 {{ report.version || 1 }} 版。AI 总评、改进建议、追问、参考答案与训练计划均由算法或 AI 生成，仅用于练习参考，不构成录用结论；请结合真实经历修改后再使用。
         </p>
         <p v-if="report.engine !== 'llm'" class="muted">
-          评分来源：规则引擎按关键词、结构与证据规则估算，用于练习参考，不等同于模型精度。
+          {{ report.engine === "mock"
+            ? "评分来源：模拟引擎返回固定样例，用于联调与演示，不代表真实评分精度。"
+            : "评分来源：规则引擎按关键词、结构与证据规则估算，用于练习参考，不等同于模型精度。" }}
         </p>
       </section>
 
@@ -3468,6 +3559,9 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   border-radius: 0;
   background: transparent;
   overflow: visible;
+  /* 逐题列表较长时，屏幕外题目延后渲染，减少首屏布局与绘制开销。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
 }
 
 .report-page .qa-detail + .qa-detail {
@@ -5327,5 +5421,59 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
 .report-page .feedback-list.improvements li::before {
   background: var(--accent-3);
+}
+
+/* 多轮面试汇总 */
+.report-page .round-card {
+  margin: 14px 0;
+  padding: 16px;
+}
+
+.report-page .round-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.report-page .round-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-page .round-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.report-page .round-list li.current {
+  border-color: var(--accent);
+}
+
+.report-page .round-name {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.report-page .round-state {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.report-page .round-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 </style>

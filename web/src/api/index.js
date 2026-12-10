@@ -163,7 +163,7 @@ export function autocompletePositions(q, limit = 15) {
 /* ---------------- 简历诊断 ---------------- */
 
 export function diagnoseResume(resumeId, payload = null) {
-  const options = { method: "POST" };
+  const options = { method: "POST", timeout: 180000 };
   if (payload) {
     options.body = payload;
   }
@@ -229,7 +229,8 @@ export function submitFeedback(payload) {
 }
 
 export function uploadResume(formData) {
-  return request("/api/resumes", { method: "POST", body: formData });
+  // 大文件解析 + 可能的 LLM 结构化，给足超时但必须有上限。
+  return request("/api/resumes", { method: "POST", body: formData, timeout: 180000 });
 }
 
 export function listResumes(page = 1, pageSize = 20) {
@@ -252,15 +253,80 @@ export function screenResume(resumeId, payload) {
   return request(`/api/resumes/${resumeId}/screen`, {
     method: "POST",
     body: payload,
+    timeout: 180000,
   });
 }
 
 export function createInterview(payload) {
-  return request("/api/interviews", { method: "POST", body: payload });
+  return request("/api/interviews", { method: "POST", body: payload, timeout: 180000 });
 }
 
 export function previewInterview(payload) {
-  return request("/api/interviews/preview", { method: "POST", body: payload });
+  return request("/api/interviews/preview", {
+    method: "POST",
+    body: payload,
+    timeout: 120000,
+  });
+}
+
+/* ---------------- 班级 / 训练营 ---------------- */
+
+export function listClasses() {
+  return request("/api/classes");
+}
+
+export function createClass(payload) {
+  return request("/api/classes", { method: "POST", body: payload });
+}
+
+export function getClass(classId) {
+  return request(`/api/classes/${classId}`);
+}
+
+export function joinClass(code) {
+  return request("/api/classes/join", { method: "POST", body: { code } });
+}
+
+export function removeClassMember(classId, memberId) {
+  return request(`/api/classes/${classId}/members/${memberId}`, { method: "DELETE" });
+}
+
+export function getClassReport(classId) {
+  return request(`/api/classes/${classId}/report`);
+}
+
+/* ---------------- Web Push ---------------- */
+
+export function getPushConfig() {
+  return request("/api/push/config", { skipAuthRedirect: true });
+}
+
+export function getPushStatus() {
+  return request("/api/push/status");
+}
+
+export function subscribePush(payload) {
+  return request("/api/push/subscribe", { method: "POST", body: payload });
+}
+
+export function unsubscribePush(endpoint) {
+  return request("/api/push/unsubscribe", { method: "POST", body: { endpoint } });
+}
+
+export function sendTestPush() {
+  return request("/api/push/test", { method: "POST" });
+}
+
+export function createNextRound(interviewId) {
+  return request(`/api/interviews/${interviewId}/next-round`, { method: "POST" });
+}
+
+export function getInterviewRounds(interviewId) {
+  return request(`/api/interviews/${interviewId}/rounds`);
+}
+
+export function getPracticeStreak() {
+  return request("/api/interviews/insights/streak");
 }
 
 export function regenerateReport(interviewId) {
@@ -299,8 +365,10 @@ export function getInterview(interviewId) {
   return request(`/api/interviews/${interviewId}`);
 }
 
-export function retakeInterview(interviewId) {
-  return request(`/api/interviews/${interviewId}/retake`, { method: "POST" });
+export function retakeInterview(interviewId, payload = null) {
+  const options = { method: "POST" };
+  if (payload) options.body = payload;
+  return request(`/api/interviews/${interviewId}/retake`, options);
 }
 
 export function createShare(interviewId) {
@@ -331,8 +399,10 @@ export function finishInterview(interviewId, payload = null) {
   return request(`/api/interviews/${interviewId}/finish`, options);
 }
 
-export function skipInterview(interviewId) {
-  return request(`/api/interviews/${interviewId}/skip`, { method: "POST" });
+export function skipInterview(interviewId, payload = null) {
+  const options = { method: "POST" };
+  if (payload) options.body = payload;
+  return request(`/api/interviews/${interviewId}/skip`, options);
 }
 
 export function clearInterviews() {
@@ -390,6 +460,11 @@ export function getGrowth(jobTitle = "", limit = 10) {
     params.set("job_title", jobTitle);
   }
   return request(`/api/interviews/insights/growth?${params.toString()}`);
+}
+
+/** 跨岗位技能画像：按岗位聚合六维，再汇总共性短板。 */
+export function getSkillProfile() {
+  return request("/api/interviews/insights/skill-profile");
 }
 
 export function getReport(interviewId) {
@@ -1091,6 +1166,19 @@ export function getCoverage() {
 // 仅返回已授权脱敏反馈，响应不包含联系方式与用户标识。
 export function getFeedbackWall() {
   return request("/api/public/feedback-wall", { skipAuthRedirect: true });
+}
+
+// 岗位题目与评分点公开样例：只读，含来源分级与反馈处理时效。
+export function getCatalogJobs(lang = "") {
+  const query = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+  return request(`/api/catalog/jobs${query}`, { skipAuthRedirect: true });
+}
+
+export function getCatalogJob(jobId, lang = "") {
+  const query = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+  return request(`/api/catalog/jobs/${encodeURIComponent(jobId)}${query}`, {
+    skipAuthRedirect: true,
+  });
 }
 
 /* ---------------- 错题本 ---------------- */

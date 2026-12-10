@@ -18,6 +18,7 @@ import {
 import { CUSTOM_JOB, jobTitleOptions, SCREENING_STORAGE_KEY, VOICE_LABELS } from "@/utils/labels.js";
 import { fetchJdSuggestions, resolveJdItem } from "@/utils/positionSearch.js";
 import { loadVoices, splitSpeechText, speakWithBrowser, cleanSpeechText } from "@/utils/speech.js";
+import { applyPreferredSpeaker } from "@/utils/audioDevices.js";
 import { loadTtsStatus, synthesizeSpeech } from "@/api/tts.js";
 import { PERSONA_OPTIONS, personaOf } from "@/utils/personas.js";
 import AutocompleteSelect from "@/components/ui/AutocompleteSelect.vue";
@@ -37,11 +38,11 @@ const ALL_JOB_VALUES = JOB_TITLE_OPTIONS.flatMap((group) => group.jobs.map((job)
 const VOICE_OPTIONS = Object.entries(VOICE_LABELS).map(([value, label]) => ({ value, label }));
 
 const MODE_PRESETS = {
-  quick: { count: 5, duration: 10, hint: "快速模式：5 道核心题，适合时间有限的初筛练习。" },
-  standard: { count: 8, duration: 20, hint: "标准模式：8 道题，覆盖动机、项目、技术、协作与问题解决。" },
-  deep: { count: 12, duration: 35, hint: "深度模式：12 道题，覆盖面更广，适合完整模拟。" },
-  practice: { count: 6, duration: 10, hint: "专项练习：自定义题量（5–12）与时长（10 / 20 / 35 分钟）。" },
-  stress: { count: 8, duration: 20, hint: "压力面试：困难题为主，弱项会触发连续追问。" },
+  quick: { count: 5, duration: 10, hint: "快速：5 道核心题，约 10 分钟。" },
+  standard: { count: 8, duration: 20, hint: "标准：8 道题，问动机、项目、技术、协作和解决问题。" },
+  deep: { count: 12, duration: 35, hint: "深度：12 道题，接近完整面试。" },
+  practice: { count: 6, duration: 10, hint: "专项：自己选题量（5–12）和时长（10/20/35 分钟）。" },
+  stress: { count: 8, duration: 20, hint: "压力面试：难题为主，答不好会连续追问。" },
 };
 const DIFFICULTY_LABELS = { adaptive: "自适应", basic: "初级", mid: "中级", hard: "高级" };
 const DEFAULT_NOTICE_ITEMS = [
@@ -208,6 +209,9 @@ async function onUpload() {
   formData.append("jd_text", form.value.jdText.trim());
   await uploadBusy.run(async () => {
     clear();
+    // 新文件开始解析即清掉上一份结果，避免失败后仍用旧简历发起面试。
+    uploaded.value = null;
+    previewReady.value = false;
     try {
       const data = await uploadResume(formData);
       uploaded.value = data;
@@ -331,6 +335,9 @@ async function removeTemplate(template) {
 /* ---------------- 面试配置 ---------------- */
 const mode = ref("standard");
 const difficulty = ref("adaptive");
+// 单轮 / 三轮（HR → 业务 → 终面）。轮次标签固定，切换产品语言只影响显示。
+const roundPlan = ref("single");
+const ROUND_LABELS = ["HR 面", "业务面", "终面"];
 const practiceCount = ref("6");
 const practiceDuration = ref("10");
 // 产品英文模式下默认直接开英文面试；用户手动改过语言后不再跟随。
@@ -462,8 +469,11 @@ function playPreviewBlob(blob, seq) {
     audio.onpause = () => {
       if (!audio.ended) finish(false);
     };
-    const played = audio.play();
-    if (played && typeof played.catch === "function") played.catch(() => finish(false));
+    applyPreferredSpeaker(audio).finally(() => {
+      if (previewAudio !== audio) return;
+      const played = audio.play();
+      if (played && typeof played.catch === "function") played.catch(() => finish(false));
+    });
   });
 }
 
@@ -521,6 +531,23 @@ const videoRecording = ref(false);
 const strictTiming = ref(true);
 const speechInput = ref(true);
 const dualAssessment = ref(false);
+const panel = ref(false);
+// 简历项目深挖：选一个项目，把项目名写进 focus_knowledge，让出题与追问围绕它展开。
+const projectFocus = ref("");
+const projectOptions = computed(() =>
+  listOf(parsed.value.projects)
+    .map((item) => {
+      const text = typeof item === "string"
+        ? item
+        : (item && (item.name || item.title || item.summary || item.description)) || "";
+      return { value: String(text).slice(0, 80), label: String(text).slice(0, 40) };
+    })
+    .filter((item) => item.value),
+);
+function onProjectFocus() {
+  focusKnowledge.value = projectFocus.value;
+  schedulePreview();
+}
 const noticeConfirm = ref(false);
 const noticeItems = ref(DEFAULT_NOTICE_ITEMS);
 
@@ -538,6 +565,7 @@ function collectSettings() {
     strict_timing: strictTiming.value,
     speech_input: speechInput.value,
     dual_assessment: dualAssessment.value,
+    panel: panel.value,
     prep_seconds: Number(prepSeconds.value),
     answer_seconds: Number(answerSeconds.value),
     followup_seconds: Number(followupSeconds.value),
@@ -561,6 +589,9 @@ function buildPayload(confirmNotice) {
   };
   if (focusKnowledge.value) {
     payload.focus_knowledge = focusKnowledge.value;
+  }
+  if (roundPlan.value === "three") {
+    payload.round_plan = [...ROUND_LABELS];
   }
   return payload;
 }
@@ -710,7 +741,7 @@ onBeforeUnmount(() => {
     <div class="page-head">
       <div>
         <h1>新建面试</h1>
-        <p class="page-sub">上传简历并填写岗位 JD，AI 会先给出量化筛选结论，再开始一对一模拟面试。</p>
+        <p class="page-sub">上传简历、填岗位 JD，先看匹配结论，再进模拟面试。</p>
       </div>
     </div>
 
@@ -771,7 +802,7 @@ onBeforeUnmount(() => {
               </datalist>
             </p>
             <p v-if="quotaText" class="field-hint quota-hint" :class="{ 'quota-warn': quotaWarn }">{{ quotaText }}</p>
-            <p class="field-hint">面试题库按岗位方向匹配：IT 类题库与水生医学类题库相互独立。</p>
+            <p class="field-hint">题库按岗位方向分开：IT 和水生医学各用各的题。</p>
           </div>
         </div>
 
@@ -783,7 +814,7 @@ onBeforeUnmount(() => {
               {{ pack.name }} · {{ pack.industry }}（{{ pack.style }}）
             </option>
           </select>
-          <p class="field-hint">公司画像为公开面经常见风格，不是公司官方标准；用于调整出题重点与追问风格。</p>
+          <p class="field-hint">公司风格参考公开面经，不是官方标准，只用来调整出题和追问。</p>
         </div>
 
         <div v-if="focusKnowledge" class="focus-tag">
@@ -805,7 +836,7 @@ onBeforeUnmount(() => {
             />
           </div>
           <textarea id="jd-text" v-model="form.jdText" rows="8" placeholder="粘贴岗位描述，说明职责、必备技能与经验要求" @input="hasResult && schedulePreview()"></textarea>
-          <p class="field-hint">筛选报告与面试题目都会使用这份 JD；留空仍可直接开始面试。</p>
+          <p class="field-hint">筛选和出题都用这份 JD；不填也能开始。</p>
         </div>
 
         <div class="actions">
@@ -901,6 +932,18 @@ onBeforeUnmount(() => {
             <p class="field-hint">{{ currentModePreset.hint }}</p>
           </div>
           <div class="field">
+            <label class="label" for="interview-rounds">面试轮次</label>
+            <select id="interview-rounds" v-model="roundPlan" @change="schedulePreview">
+              <option value="single">单轮面试</option>
+              <option value="three">三轮：HR 面 → 业务面 → 终面</option>
+            </select>
+            <p class="field-hint">
+              {{ roundPlan === "three"
+                ? "按轮次拆分考察重点；每轮结束后可进入下一轮，报告按轮次汇总。"
+                : "一场完成，适合快速练习。" }}
+            </p>
+          </div>
+          <div class="field">
             <label class="label" for="interview-language">面试语言</label>
             <select id="interview-language" v-model="language" @change="onLanguageChange">
               <option value="zh">中文</option>
@@ -925,6 +968,14 @@ onBeforeUnmount(() => {
             <select id="practice-count" v-model="practiceCount" @change="schedulePreview">
               <option v-for="n in 8" :key="n" :value="String(n + 4)">{{ n + 4 }} 题</option>
             </select>
+          </div>
+          <div v-if="projectOptions.length" class="field">
+            <label class="label" for="project-focus">简历项目深挖</label>
+            <select id="project-focus" v-model="projectFocus" @change="onProjectFocus">
+              <option value="">不指定</option>
+              <option v-for="item in projectOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+            </select>
+            <p class="field-hint">选中后，出题与追问会围绕这个项目展开背景、个人动作与结果验证。</p>
           </div>
           <div v-if="isPractice" class="field">
             <label class="label" for="practice-duration">专项时长</label>
@@ -990,6 +1041,7 @@ onBeforeUnmount(() => {
           <label class="check-row"><input type="checkbox" v-model="strictTiming" @change="schedulePreview"> <span>严格计时（超时自动提交）</span></label>
           <label class="check-row"><input type="checkbox" v-model="speechInput" @change="schedulePreview"> <span>语音问答（麦克风作答）</span></label>
           <label class="check-row"><input type="checkbox" v-model="dualAssessment" @change="schedulePreview"> <span>技术双考核（口述思路 + 代码文本）</span></label>
+          <label class="check-row"><input type="checkbox" v-model="panel" @change="schedulePreview"> <span>双面试官（主问 + 交叉追问）</span></label>
         </div>
         <p class="field-hint">开启技术双考核后，技术题与场景设计题会额外要求提交代码文本；评分按思路 60% + 代码 40% 计算，代码只做结构与边界评估，不联网运行。开启视频录制后，作答录像会上传到本服务器保存并在本机留存副本，保留 <span>{{ ui.videoRetentionLabel }}</span>后自动清理；关闭严格计时后，超时只提醒、不自动提交。开启语音问答后，作答时可点麦克风说话，识别结果自动填入回答框，需要允许浏览器使用麦克风。</p>
       </div>
@@ -1070,14 +1122,14 @@ onBeforeUnmount(() => {
             </details>
           </template>
         </div>
-        <p class="field-hint">预览与创建使用同一套题目规划；确认后才创建面试记录。</p>
+        <p class="field-hint">预览和正式面试用同一套题；确认后才创建记录。</p>
       </div>
 
       <div class="actions" style="margin-top: 20px;">
         <button type="button" class="btn btn-primary" :disabled="screenBusy.busy.value" @click="onScreen">{{ screenBusy.busy.value ? "生成中…" : "生成筛选报告" }}</button>
         <button type="button" class="btn btn-secondary" :disabled="!interviewEnabled || interviewBusy.busy.value" @click="onInterview">{{ interviewBusy.busy.value ? "创建中…" : "确认并开始面试" }}</button>
       </div>
-      <p class="field-hint" style="margin-top: 10px;">筛选与面试都会使用上方填写的岗位名称与 JD，可在提交前修改。</p>
+      <p class="field-hint" style="margin-top: 10px;">筛选和面试都用上面的岗位和 JD，提交前还能改。</p>
     </div>
   </section>
 </template>

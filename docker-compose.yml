@@ -41,6 +41,8 @@ services:
       MYSQL_HOST: mysql
       MYSQL_PORT: "3306"
       MYSQLDUMP_PATH: /usr/bin/mysqldump
+      # 每日限次、连续天数、统计按中国时区切日，避免容器默认 UTC 造成跨日错误。
+      TZ: Asia/Shanghai
     volumes:
       # 仅保存录像、上传文件与 SQL 备份；SQLite 不作为运行时数据库。
       - app_data:/app/backend/data

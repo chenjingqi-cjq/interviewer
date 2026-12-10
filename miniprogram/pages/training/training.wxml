@@ -1,0 +1,149 @@
+<view class="container">
+  <view class="page-head">
+    <view>
+      <view class="kicker">TRAINING</view>
+      <view class="page-title">训练</view>
+    </view>
+    <view class="muted">与 Web 端同步</view>
+  </view>
+
+  <view class="tabs">
+    <view
+      wx:for="{{tabs}}"
+      wx:key="key"
+      class="tab {{tab === item.key ? 'active' : ''}}"
+      data-key="{{item.key}}"
+      bindtap="switchTab"
+    >{{item.name}}</view>
+  </view>
+
+  <view class="loading" wx:if="{{loading}}">正在加载训练数据…</view>
+  <view class="card error-card" wx:elif="{{error}}">
+    <view class="error-text">{{error}}</view>
+    <button class="btn btn-ghost retry-btn" bindtap="retry">重新加载</button>
+  </view>
+
+  <block wx:else>
+    <!-- 本周报告 -->
+    <block wx:if="{{tab === 'weekly'}}">
+      <block wx:if="{{weekly}}">
+        <view class="stats">
+          <view class="stat-card">
+            <text class="stat-value">{{weekly.current.interviews || 0}}</text>
+            <text class="stat-label">完成面试</text>
+          </view>
+          <view class="stat-card">
+            <text class="stat-value">{{weekly.current.avg_score == null ? '—' : weekly.current.avg_score}}</text>
+            <text class="stat-label">平均分</text>
+          </view>
+          <view class="stat-card">
+            <text class="stat-value">{{weekly.training.done}}/{{weekly.training.total}}</text>
+            <text class="stat-label">训练完成</text>
+          </view>
+          <view class="stat-card">
+            <text class="stat-value">{{weekly.wrong_open}}</text>
+            <text class="stat-label">待攻克</text>
+          </view>
+        </view>
+
+        <view class="card">
+          <view class="section-head">
+            <text class="section-title">六维变化</text>
+            <text class="muted">本周 vs 上周</text>
+          </view>
+          <view class="dim-row" wx:for="{{dimensions}}" wx:key="key">
+            <text class="dim-name">{{item.label}}</text>
+            <text class="dim-value">{{item.current}}</text>
+            <text class="dim-delta {{item.deltaTone}}">{{item.deltaText}}</text>
+          </view>
+          <view class="muted" wx:if="{{!dimensions.length}}">最近 7 天还没有完成的面试。</view>
+        </view>
+
+        <view class="card">
+          <view class="card-title">最该补的技能</view>
+          <view class="weak-row" wx:for="{{weakSkills}}" wx:key="name">
+            <text class="weak-name">{{item.name}}</text>
+            <text class="weak-score">{{item.score}} 分</text>
+          </view>
+          <view class="muted" wx:if="{{!weakSkills.length}}">本周没有明显薄弱技能。</view>
+        </view>
+      </block>
+      <view class="card" wx:else>
+        <view class="empty">本周报告加载失败，可下拉刷新或稍后再试。</view>
+      </view>
+    </block>
+
+    <!-- 训练计划 -->
+    <block wx:elif="{{tab === 'plan'}}">
+      <view class="card" wx:if="{{plan}}">
+        <view class="section-head">
+          <text class="section-title">今日任务</text>
+          <text class="muted">{{plan.pending}} 项未完成</text>
+        </view>
+        <view class="task-row" wx:for="{{today}}" wx:key="id">
+          <view class="task-main">
+            <text class="task-text">{{item.task_text}}</text>
+            <text class="muted">{{item.knowledge_point}} · 第 {{item.day_index}} 天</text>
+          </view>
+          <button
+            class="btn btn-ghost task-btn"
+            data-id="{{item.id}}"
+            bindtap="completeTask"
+            disabled="{{completingId === item.id}}"
+          >打卡</button>
+        </view>
+        <view class="empty" wx:if="{{!today.length}}">今天没有到期任务，可以先去错题本复习。</view>
+      </view>
+
+      <view class="card" wx:for="{{groups}}" wx:key="knowledge_point" wx:for-item="group">
+        <view class="card-title">{{group.knowledge_point}}</view>
+        <view class="task-row {{day.done ? 'done' : ''}}" wx:for="{{group.days}}" wx:key="id" wx:for-item="day">
+          <view class="task-main">
+            <text class="task-text">{{day.task_text}}</text>
+            <text class="muted">第 {{day.day_index}} 天{{day.done ? ' · 已完成' : ''}}</text>
+          </view>
+          <button
+            class="btn btn-ghost task-btn"
+            wx:if="{{!day.done}}"
+            data-id="{{day.id}}"
+            bindtap="completeTask"
+            disabled="{{completingId === day.id}}"
+          >打卡</button>
+          <text class="tag tag-pass" wx:else>已完成</text>
+        </view>
+      </view>
+
+      <view class="card" wx:if="{{plan && !groups.length}}">
+        <view class="empty">完成一场面试后会自动生成 7 天训练计划。</view>
+      </view>
+      <view class="card" wx:if="{{!plan}}">
+        <view class="empty">训练计划加载失败，可下拉刷新重试。</view>
+      </view>
+    </block>
+
+    <!-- 错题本 -->
+    <block wx:else>
+      <view class="card">
+        <view class="section-head">
+          <text class="section-title">今日复习</text>
+          <text class="muted">{{wrongStats.due || 0}} 题到期</text>
+        </view>
+        <view class="wrong-item" wx:for="{{wrongItems}}" wx:key="id">
+          <view class="wrong-main">
+            <text class="wrong-text">{{item.question_text}}</text>
+            <view class="wrong-meta">
+              <text class="tag">{{item.category}}</text>
+              <text class="muted">上次 {{item.last_score}} 分 · 累计错 {{item.wrong_count}} 次</text>
+            </view>
+          </view>
+          <button class="btn btn-ghost task-btn" data-id="{{item.id}}" bindtap="markMastered">掌握</button>
+        </view>
+        <view class="empty" wx:if="{{!wrongItems.length}}">今天没有到期错题，去练一场保持手感。</view>
+      </view>
+    </block>
+
+    <view class="actions">
+      <button class="btn btn-outline" bindtap="goHome">返回首页</button>
+    </view>
+  </block>
+</view>

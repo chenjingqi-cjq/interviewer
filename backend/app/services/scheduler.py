@@ -8,13 +8,19 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from ..db import db_session, dumps
+from . import push as push_service
 from . import retention
+from .training import DUE_CLAUSE
 
 logger = logging.getLogger("app.scheduler")
 
 CHECK_INTERVAL_SECONDS = 30
+# 执行权租约：任务运行期间即使超过 interval，也不会被下一个 tick 并发重跑。
+LEASE_MINUTES = 10
 REPORT_GENERATING_TIMEOUT_MINUTES = 10
 REMINDER_IDLE_DAYS = 3
+# 对外承诺：用户反馈 7 天内处理；超时后每天提醒管理员一次。
+FEEDBACK_SLA_DAYS = 7
 
 _stop_event = threading.Event()
 _started = False
@@ -41,7 +47,9 @@ def _job_report_compensation() -> dict:
         ]
         for report_id in ids:
             conn.execute(
-                "UPDATE reports SET status = 'failed' WHERE id = ?", (report_id,)
+                "UPDATE reports SET status = 'failed' WHERE id = ? "
+                "AND status = 'generating'",
+                (report_id,),
             )
     return {"failed_count": len(ids), "report_ids": ids[:20]}
 
@@ -89,12 +97,13 @@ def _job_reminder() -> dict:
     ).isoformat(timespec="seconds")
     day_start = f"{date.today().isoformat()}T00:00:00"
     notified = 0
+    push_targets = []
     with db_session() as conn:
         user_ids = [
             int(row[0])
             for row in conn.execute(
                 "SELECT DISTINCT user_id FROM training_plans "
-                "WHERE status != 2 AND user_id IS NOT NULL"
+                f"WHERE status != 2 AND user_id IS NOT NULL AND {DUE_CLAUSE}"
             ).fetchall()
         ]
         for user_id in user_ids:
@@ -102,6 +111,14 @@ def _job_reminder() -> dict:
                 "SELECT MAX(created_at) FROM interviews WHERE user_id = ?",
                 (user_id,),
             ).fetchone()[0]
+            last_done = conn.execute(
+                "SELECT MAX(done_at) FROM training_plans "
+                "WHERE user_id = ? AND status = 2",
+                (user_id,),
+            ).fetchone()[0]
+            # 打卡完成也算练习，避免用户天天训练却因没开新面试被误提醒。
+            recent = [item for item in (last_practice, last_done) if item]
+            last_practice = max(recent) if recent else None
             if last_practice and last_practice >= idle_cutoff:
                 continue
             exists = conn.execute(
@@ -114,7 +131,7 @@ def _job_reminder() -> dict:
             pending = int(
                 conn.execute(
                     "SELECT COUNT(*) FROM training_plans "
-                    "WHERE user_id = ? AND status != 2",
+                    f"WHERE user_id = ? AND status != 2 AND {DUE_CLAUSE}",
                     (user_id,),
                 ).fetchone()[0]
             )
@@ -129,7 +146,68 @@ def _job_reminder() -> dict:
                 ),
             )
             notified += 1
-    return {"notified": notified}
+            push_targets.append((user_id, pending))
+    # 站内通知已落库，再尝试桌面推送；未订阅或推送失败不影响站内消息。
+    pushed = 0
+    for user_id, pending in push_targets:
+        try:
+            result = push_service.send_to_user(
+                user_id,
+                "该回来练习了",
+                f"你已 {REMINDER_IDLE_DAYS} 天未练习，还有 {pending} 个训练任务待完成。",
+                "/#/home",
+            )
+            if result.get("sent"):
+                pushed += 1
+        except Exception:
+            logger.exception("push_reminder_failed user_id=%s", user_id)
+    return {"notified": notified, "pushed": pushed}
+
+
+def _job_feedback_sla() -> dict:
+    """扫描超过 7 天仍未处理的用户反馈，每天提醒管理员一次。"""
+    now = _now()
+    cutoff = (
+        datetime.now() - timedelta(days=FEEDBACK_SLA_DAYS)
+    ).isoformat(timespec="seconds")
+    day_start = f"{date.today().isoformat()}T00:00:00"
+    notified = 0
+    with db_session() as conn:
+        overdue = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE status = 'pending' "
+                "AND created_at < ?",
+                (cutoff,),
+            ).fetchone()[0]
+        )
+        if not overdue:
+            return {"overdue": 0, "notified": 0}
+        admin_ids = [
+            int(row[0])
+            for row in conn.execute(
+                "SELECT id FROM users WHERE role = 'admin' ORDER BY id"
+            ).fetchall()
+        ]
+        for user_id in admin_ids:
+            exists = conn.execute(
+                "SELECT 1 FROM notifications WHERE user_id = ? "
+                "AND type = 'feedback_sla' AND created_at >= ? LIMIT 1",
+                (user_id, day_start),
+            ).fetchone()
+            if exists is not None:
+                continue
+            conn.execute(
+                "INSERT INTO notifications (user_id, type, title, body, link, "
+                "is_read, created_at) VALUES (?, 'feedback_sla', ?, ?, '#/admin', 0, ?)",
+                (
+                    user_id,
+                    "有用户反馈超过 7 天未处理",
+                    f"当前有 {overdue} 条反馈已超过 {FEEDBACK_SLA_DAYS} 天处理时限。",
+                    now,
+                ),
+            )
+            notified += 1
+    return {"overdue": overdue, "notified": notified}
 
 
 JOB_HANDLERS = {
@@ -137,6 +215,7 @@ JOB_HANDLERS = {
     "data_stats": _job_data_stats,
     "expiry_cleanup": _job_expiry_cleanup,
     "reminder": _job_reminder,
+    "feedback_sla": _job_feedback_sla,
 }
 
 
@@ -197,13 +276,17 @@ def _due_jobs() -> list[tuple[int, str | None, str | None]]:
     for row in rows:
         last_run_at = row["last_run_at"]
         token = row["claim_token"]
-        if not last_run_at:
-            due.append((int(row["id"]), None, token))
+        last_run = None
+        if last_run_at:
+            try:
+                last_run = datetime.fromisoformat(last_run_at)
+            except ValueError:
+                last_run = None
+        # 已有执行权且仍在租约内：即使任务运行超过 interval，也不让下一个 tick 重跑。
+        if token and last_run is not None and now - last_run < timedelta(minutes=LEASE_MINUTES):
             continue
-        try:
-            last_run = datetime.fromisoformat(last_run_at)
-        except ValueError:
-            due.append((int(row["id"]), last_run_at, token))
+        if last_run is None:
+            due.append((int(row["id"]), None, token))
             continue
         if now - last_run >= timedelta(minutes=int(row["interval_minutes"])):
             due.append((int(row["id"]), last_run_at, token))
@@ -211,13 +294,18 @@ def _due_jobs() -> list[tuple[int, str | None, str | None]]:
 
 
 def _claim_job(job_id: int, expected_last_run: str | None, expected_token: str | None) -> bool:
-    """CAS 抢占执行权：多实例并发时只有一个能拿到，避免任务重复执行。"""
+    """CAS 抢占执行权：多实例并发时只有一个能拿到，避免任务重复执行。
+
+    抢占成功同时把 last_run_at 前移到现在，形成执行租约：任务运行超过一个检查间隔时，
+    下一个 tick 也不会再次抢到同一任务。
+    """
     token = uuid.uuid4().hex
     with db_session() as conn:
         cursor = conn.execute(
-            "UPDATE scheduled_jobs SET claim_token = ? WHERE id = ? AND enabled = 1 "
+            "UPDATE scheduled_jobs SET claim_token = ?, last_run_at = ? "
+            "WHERE id = ? AND enabled = 1 "
             "AND COALESCE(last_run_at, '') = ? AND COALESCE(claim_token, '') = ?",
-            (token, job_id, expected_last_run or "", expected_token or ""),
+            (token, _now(), job_id, expected_last_run or "", expected_token or ""),
         )
         return cursor.rowcount == 1
 

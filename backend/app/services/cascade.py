@@ -14,6 +14,8 @@ INTERVIEW_CHILD_TABLES = (
     "training_plans",
     "shares",
     "ai_call_logs",
+    "interview_agent_traces",
+    "question_feedback",
 )
 # 孤儿录像的宽限期：上传落盘与写元数据之间、以及进程崩溃后重启之间都要留时间。
 ORPHAN_FILE_GRACE = timedelta(hours=6)

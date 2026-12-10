@@ -104,6 +104,7 @@ function reviewActions(q) {
 
 /* ---- 新增 / 编辑 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   text: "",
@@ -149,6 +150,7 @@ function openEdit(q) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const text = form.text.trim();
   if (!text) {
     showError({ message: "请填写题干" });
@@ -167,6 +169,7 @@ async function save() {
   const kp = String(form.knowledge_point_id).trim();
   if (kp) payload.knowledge_point_id = Number(kp);
   if (form.domain.trim()) payload.domain = form.domain.trim();
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminQuestion(editing.value.id, payload);
@@ -179,6 +182,8 @@ async function save() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -458,7 +463,7 @@ async function exportCsv() {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 

@@ -63,6 +63,7 @@ function parseJsonField(raw, label, { expectObject = false } = {}) {
 
 /* ---- 新增 / 编辑弹窗 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   name: "",
@@ -115,6 +116,7 @@ function openEdit(t) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const name = String(form.name || "").trim();
   if (!name) {
     showError({ message: "请填写模板名称" });
@@ -138,6 +140,7 @@ async function save() {
   if (weights.value !== undefined) {
     payload.dimension_weights = weights.value;
   }
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminTemplate(editing.value.id, payload);
@@ -150,6 +153,8 @@ async function save() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -362,7 +367,7 @@ async function loadPreview() {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 

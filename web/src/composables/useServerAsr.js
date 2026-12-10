@@ -6,6 +6,7 @@
  */
 import { ref } from "vue";
 import { getAsrStatus, transcribeAudio } from "@/api/asr.js";
+import { getMicStream } from "@/utils/audioDevices.js";
 
 let statusPromise = null;
 
@@ -67,8 +68,9 @@ async function toWavBlob(blob) {
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
   const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!AudioCtor || !OfflineCtor) return { blob, name: "answer.webm" };
+  let context = null;
   try {
-    const context = new AudioCtor();
+    context = new AudioCtor();
     const decoded = await context.decodeAudioData(await blob.arrayBuffer());
     const rate = 16000;
     const frames = Math.max(1, Math.ceil(decoded.duration * rate));
@@ -78,10 +80,18 @@ async function toWavBlob(blob) {
     source.connect(offline.destination);
     source.start();
     const rendered = await offline.startRendering();
-    context.close();
     return { blob: encodeWav(rendered.getChannelData(0), rate), name: "answer.wav" };
   } catch (_error) {
     return { blob, name: "answer.webm" };
+  } finally {
+    // 解码失败也要释放 AudioContext，浏览器同时可用的上下文数量有限。
+    if (context) {
+      try {
+        await context.close();
+      } catch (_error) {
+        // 已关闭或尚未创建完成时忽略。
+      }
+    }
   }
 }
 
@@ -95,6 +105,7 @@ export function useServerAsr() {
   let recorder = null;
   let chunks = [];
   let stream = null;
+  let starting = false;
 
   async function detect(force = false) {
     checking.value = true;
@@ -114,20 +125,31 @@ export function useServerAsr() {
   }
 
   async function start() {
-    if (recording.value) return;
-    error.value = "";
-    if (!available.value) await detect();
-    if (!available.value) throw new Error("服务端语音识别未配置");
-    if (!canRecord()) throw new Error("当前浏览器不支持录音");
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimeType = pickMimeType();
-    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    chunks = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data && event.data.size) chunks.push(event.data);
-    };
-    recorder.start();
-    recording.value = true;
+    // recording 在 await 之后才置位；用 starting 挡住快速双击造成的重复录音流。
+    if (recording.value || starting) return;
+    starting = true;
+    try {
+      error.value = "";
+      if (!available.value) await detect();
+      if (!available.value) throw new Error("服务端语音识别未配置");
+      if (!canRecord()) throw new Error("当前浏览器不支持录音");
+      stream = await getMicStream({ channelCount: 1 });
+      const mimeType = pickMimeType();
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      chunks = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size) chunks.push(event.data);
+      };
+      recorder.start();
+      recording.value = true;
+    } catch (err) {
+      recorder = null;
+      chunks = [];
+      stopTracks();
+      throw err;
+    } finally {
+      starting = false;
+    }
   }
 
   function cancel() {

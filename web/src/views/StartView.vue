@@ -103,7 +103,7 @@ async function begin() {
     <div class="start-shell">
       <aside class="start-aside">
         <div class="cue-kicker">开始前</div>
-        <h1 class="start-title">把每一次面试，<br>提前练一遍。</h1>
+        <h1 class="start-title">面试前，<br>先练一遍。</h1>
         <p class="start-lede">不用注册，不用上传简历。先答 5 题，看看哪里没说清。</p>
         <div class="start-steps" aria-label="设置进度">
           <div v-for="n in 3" :key="n" class="start-step" :class="{ on: step === n, done: step > n }">
@@ -185,15 +185,15 @@ async function begin() {
             {{ deviceOpen ? "收起设备说明" : "看看设备要求" }}
           </button>
           <div v-if="deviceOpen" class="device-note">
-            语音作答需要允许浏览器使用麦克风，识别结果仅用于评分，答题主屏不显示文本；也可以随时切回文字作答。这一场不会调用摄像头。
+            语音作答需要允许浏览器使用麦克风。识别结果只用于评分，主屏不显示文本，随时可以切回文字。这一场不会开摄像头。
           </div>
         </div>
 
         <div v-else class="panel-body">
-          <h2>三句话，记住规则</h2>
+          <h2>开始前，记住三条</h2>
           <ol class="rule-list">
             <li><b>先给结论</b><span>不要先铺背景，先回答“你怎么看”。</span></li>
-            <li><b>每题至少 20 字</b><span>写短了系统无法判断，写完整更容易拿到有用反馈。</span></li>
+            <li><b>每题至少 20 字</b><span>写太短，系统判断不了；写完整，反馈更有用。</span></li>
             <li><b>可以跳过</b><span>但跳过计 0 分，报告会标出来。</span></li>
           </ol>
           <label v-if="!auth.isLoggedIn" class="consent-row">
@@ -201,7 +201,7 @@ async function begin() {
             <span>我已阅读并同意<router-link to="/legal/terms" target="_blank">《用户协议》</router-link>与<router-link to="/legal/privacy" target="_blank">《隐私政策》</router-link></span>
           </label>
           <p v-if="localError || error" class="panel-error" role="alert">{{ localError || error }}</p>
-          <p class="panel-note">结束后直接看报告。想保存，再登录。</p>
+          <p class="panel-note">答完直接看报告。要保存记录，再登录。</p>
         </div>
 
         <footer class="panel-foot">

@@ -16,6 +16,12 @@ const DICT = { ...EXTRA_DICT, ...BASE_DICT };
 
 export const LOCALE_STORAGE_KEY = "ai-interviewer:locale";
 export const LOCALE_EVENT = "ai-interviewer:locale-change";
+// 语言注册表：新增语言时在这里登记，并补对应字典与页面级文案。
+// 目前完整交付中文与英文；日语等语言保留位，不做半成品切换。
+export const SUPPORTED_LOCALES = ["zh", "en"];
+export function isSupportedLocale(locale) {
+  return SUPPORTED_LOCALES.includes(locale);
+}
 
 const HAS_CJK = /[\u3400-\u9fff]/;
 const SKIP_TEXT_TAGS = new Set([
@@ -39,6 +45,8 @@ const PATTERNS = [
   [/^约 (\d+) 分钟$/, "about $1 minutes"],
   [/^(\d+) 分钟$/, "$1 minutes"],
   [/^(\d+) 个字符$/, "$1 characters"],
+  [/^麦克风 (\d+)$/, "Microphone $1"],
+  [/^扬声器 (\d+)$/, "Speaker $1"],
   [/^已用 (\d{2}:\d{2})$/, "Elapsed $1"],
   [/^(\d+) 场$/, "$1 sessions"],
   [/^第 (\d+) 题$/, "Question $1"],
@@ -92,6 +100,8 @@ const PATTERNS = [
   [/^作答 (\d+) 次 · 变化$/, "Answered $1 times · Change"],
   [/^作答 (\d+) 次$/, "Answered $1 times"],
   [/^(\d+) 次$/, "$1 times"],
+  [/^(\d+) 维能力雷达图$/, "$1-dimension skill radar"],
+  [/^当前音色：(.+)$/, "Voice: $1"],
   [/^（(\d+) 场）$/, "($1 sessions)"],
   [/^（(\d+) 题）$/, "($1 questions)"],
   [/^(.+)（(\d+) 场）$/, "$1 ($2 sessions)"],
@@ -116,7 +126,7 @@ const PATTERNS = [
   [/^([+-]?\d+(?:\.\d+)?) vs 上周$/, "$1 vs last week"],
   [/^(\d+) \/ (\d+) 项$/, "$1 / $2 tasks"],
   [/^出现 (\d+) 次$/, "Appeared $1 times"],
-  [/^把「(.+)」相关错题重练一遍。$/, "Redo the wrong answers related to “$1”."],
+  [/^把「(.+)」相关错题重练一遍。$/, 'Redo the wrong answers related to "$1".'],
   [/^完成训练计划里剩下的 (\d+) 项任务。$/, "Finish the remaining $1 tasks in your training plan."],
   [
     /^再练一场，重点看平均分是否高于本周 (\d+) 分。$/,
@@ -138,7 +148,7 @@ const PATTERNS = [
   [/^匹配分 \/ 100$/, "Match score / 100"],
   [/^(.+) · (.+) · 只读脱敏内容$/, "$1 · $2 · Read-only redacted"],
   [/^(\d+) 条关键改进$/, "$1 key improvements"],
-  [/^围绕「(.+)」的知识点巩固任务。$/, "Reinforcement tasks for “$1”."],
+  [/^围绕「(.+)」的知识点巩固任务。$/, 'Reinforcement tasks for "$1".'],
   [/^依据：(.+)$/, "Evidence: $1"],
   [/^协议版本 (.+) · 更新于 (.+) · 登录与使用本产品前请完整阅读$/, "Agreement version $1 · Updated $2 · Please read fully before signing in and using the product"],
   [/^版本 (.+) · 更新于 (.+)$/, "Version $1 · Updated $2"],
@@ -185,7 +195,8 @@ const PATTERNS = [
 
 function readLocale() {
   try {
-    return localStorage.getItem(LOCALE_STORAGE_KEY) === "en" ? "en" : "zh";
+    const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
+    return isSupportedLocale(saved) ? saved : "zh";
   } catch (_error) {
     return "zh";
   }
@@ -236,7 +247,12 @@ function shouldSkip(element) {
   if (!element || SKIP_TEXT_TAGS.has(element.tagName)) {
     return true;
   }
-  return Boolean(element.closest && element.closest(SKIP_SELECTOR));
+  return Boolean(
+    element.closest &&
+      element.closest(
+        `${SKIP_SELECTOR}, [data-no-i18n], [contenteditable="true"], code, pre`,
+      ),
+  );
 }
 
 function translateTextNode(node) {
@@ -281,7 +297,9 @@ function translateElementAttributes(element) {
       store = {};
       attrOriginals.set(element, store);
     }
-    if (store[attr] === undefined) {
+    // 属性值会随状态变化（如显示/隐藏密码）：中文态每次刷新原文，
+    // 否则切回中文会恢复成第一次记录的旧文案。
+    if (HAS_CJK.test(value)) {
       store[attr] = value;
     }
     if (value !== translated) {
@@ -320,6 +338,13 @@ function translateSubtree(root) {
 }
 
 function translateDocument() {
+  // 清理已卸载节点，避免英文模式长会话中 Map 持续增长。
+  for (const node of textOriginals.keys()) {
+    if (!node.isConnected) textOriginals.delete(node);
+  }
+  for (const element of attrOriginals.keys()) {
+    if (!element.isConnected) attrOriginals.delete(element);
+  }
   if (document.body) {
     translateSubtree(document.body);
   }
@@ -371,7 +396,7 @@ function scheduleTranslate() {
 }
 
 export function setLocale(locale) {
-  const next = locale === "en" ? "en" : "zh";
+  const next = isSupportedLocale(locale) ? locale : "zh";
   if (localeState.locale === next) {
     return localeState.locale;
   }
@@ -423,7 +448,7 @@ export function initI18n() {
     if (event.key !== LOCALE_STORAGE_KEY) {
       return;
     }
-    const next = event.newValue === "en" ? "en" : "zh";
+    const next = isSupportedLocale(event.newValue) ? event.newValue : "zh";
     if (next !== localeState.locale) {
       localeState.locale = next;
       applyDocumentLang();

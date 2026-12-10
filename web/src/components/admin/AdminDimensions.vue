@@ -38,6 +38,7 @@ function rangeOf(d) {
 
 /* ---- 新增 / 编辑弹窗 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   name: "",
@@ -63,6 +64,7 @@ function openEdit(d) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const name = String(form.name || "").trim();
   if (!name) {
     showError({ message: "请填写维度名称" });
@@ -85,6 +87,7 @@ async function save() {
     weight_min: weightMin,
     weight_max: weightMax,
   };
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminDimension(editing.value.id, payload);
@@ -97,6 +100,8 @@ async function save() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -194,7 +199,7 @@ async function remove(d) {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 </template>

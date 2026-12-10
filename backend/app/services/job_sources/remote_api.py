@@ -5,8 +5,7 @@
 
 from __future__ import annotations
 
-import requests
-
+from ..url_guard import safe_get
 from .base import NormalizedPosition
 from .file_import import positions_from_rows
 
@@ -41,7 +40,7 @@ def fetch_positions(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
         headers["X-API-Key"] = api_key
-    response = requests.get(
+    response = safe_get(
         url,
         headers=headers,
         params={"limit": limit} if limit else None,

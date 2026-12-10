@@ -254,7 +254,7 @@ function acceptMode(event) {
             class="theme-toggle lang-toggle"
             type="button"
             data-no-i18n
-            :aria-label="localeState.locale === 'en' ? 'Switch to Chinese' : 'Switch to English'"
+            :aria-label="localeState.locale === 'en' ? '中文 · Switch to Chinese' : 'EN · Switch to English'"
             :title="localeState.locale === 'en' ? 'Switch to Chinese' : 'Switch to English'"
             @click="toggleLocale"
           >{{ localeState.locale === "en" ? "中文" : "EN" }}</button>

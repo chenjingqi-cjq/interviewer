@@ -59,8 +59,8 @@ export const useAuthStore = defineStore("auth", {
     },
 
     clearLocalSession() {
-      // 保留游客令牌：游客退出后登录正式账号时仍可认领此前记录。
-      clearSession({ keepGuestToken: true });
+      // 退出登录同时清掉游客令牌：公用电脑上换账号时，不能把上一位游客的记录认领过来。
+      clearSession();
       this.token = "";
       this.user = null;
       this.legal = null;

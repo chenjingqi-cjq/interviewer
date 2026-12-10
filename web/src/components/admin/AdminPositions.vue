@@ -53,6 +53,7 @@ function positionStatusLabel(status) {
 
 /* ---- 新增 / 编辑弹窗 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   title: "",
@@ -91,6 +92,7 @@ function openEdit(p) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const title = form.title.trim();
   if (!title) {
     showError({ message: "请填写岗位名称" });
@@ -107,6 +109,7 @@ async function save() {
     jd_text: form.jd_text,
     skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
   };
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminPosition(editing.value.id, payload);
@@ -119,6 +122,8 @@ async function save() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -351,7 +356,7 @@ async function runSync() {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 

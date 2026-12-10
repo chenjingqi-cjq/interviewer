@@ -52,6 +52,8 @@ TARGETS = {
     "followup_hit_rate": 80,
     "followup_effectiveness": 80,
     "score_consistency_stddev": 6,
+    "score_gap": 10,
+    "strong_above_weak_rate": 80,
     "latency_p95_ms": 8000,
     "trace_completeness": 80,
     "memory_hit_rate": 60,
@@ -109,6 +111,19 @@ CASES = [
     {"id": "aqua_sales", "job": "水产投入品销售", "jd": "负责饲料与渔药产品技术支持", "keywords": ["饲料配方", "渔药", "沟通协调", "团队协作", "学习能力"]},
     {"id": "aqua_quality", "job": "水产品质检员", "jd": "负责药残检测与质量体系管理", "keywords": ["渔药", "休药期", "水质检测", "生物安全", "药敏试验"]},
     {"id": "aqua_research", "job": "水产科研助理", "jd": "负责实验设计、数据统计与论文整理", "keywords": ["生物统计", "PCR", "细胞培养", "学习能力", "病原检测"]},
+    # 非技术岗位与管理类补充：覆盖 52 组，避免评测只偏 IT / 水生医学。
+    {"id": "hr", "job": "人力资源专员", "jd": "负责招聘、绩效与员工关系", "keywords": ["招聘", "绩效", "员工关系", "沟通协调", "团队协作"]},
+    {"id": "finance", "job": "财务分析师", "jd": "负责预算、报表与成本分析", "keywords": ["财务分析", "预算", "报表", "成本", "数据分析"]},
+    {"id": "marketing", "job": "市场专员", "jd": "负责品牌推广、活动策划与数据复盘", "keywords": ["市场推广", "活动策划", "品牌", "数据分析", "沟通协调"]},
+    {"id": "sales", "job": "销售经理", "jd": "负责客户开发、商务谈判与业绩达成", "keywords": ["客户开发", "商务谈判", "业绩", "沟通协调", "团队协作"]},
+    {"id": "operations", "job": "运营专员", "jd": "负责用户增长、活动运营与转化分析", "keywords": ["用户增长", "活动运营", "数据分析", "转化率", "沟通协调"]},
+    {"id": "supply_chain", "job": "供应链专员", "jd": "负责采购、库存与供应商管理", "keywords": ["采购", "库存", "供应商管理", "物流", "成本"]},
+    {"id": "manufacturing", "job": "生产主管", "jd": "负责生产计划、质量管理与班组协作", "keywords": ["生产计划", "质量管理", "精益", "团队协作", "解决问题"]},
+    {"id": "education", "job": "课程顾问", "jd": "负责课程咨询、续报与客户服务", "keywords": ["课程咨询", "销售", "沟通协调", "续报", "客户服务"]},
+    {"id": "healthcare", "job": "医药代表", "jd": "负责产品知识传递、客户拜访与合规", "keywords": ["产品知识", "客户拜访", "合规", "沟通协调", "销售"]},
+    {"id": "customer_service", "job": "客服主管", "jd": "负责客诉处理、服务流程与团队管理", "keywords": ["客诉", "服务流程", "团队管理", "沟通协调", "解决问题"]},
+    {"id": "design", "job": "UI 设计师", "jd": "负责交互设计、视觉规范与用户研究", "keywords": ["交互设计", "视觉规范", "用户研究", "团队协作", "沟通能力"]},
+    {"id": "legal", "job": "法务专员", "jd": "负责合同审查、合规与法律检索", "keywords": ["合同审查", "合规", "法律检索", "沟通协调", "风险管理"]},
 ]
 
 _PUNCT = " \t\r\n，。？！、；：“”‘’（）()【】[]<>《》-—_/\\|·,.:;!?"
@@ -259,6 +274,7 @@ def _evaluate_case(case: dict, services) -> dict:
 
     fallback_calls = 0 if _is_model_engine(engine) else 1
     latencies, consistency = [], []
+    strong_scores, weak_scores = [], []
     triggered = expected_followups = hits = effective = 0
 
     for question in questions:
@@ -291,6 +307,8 @@ def _evaluate_case(case: dict, services) -> dict:
         strong = interviewer.evaluate_answer(question, _strong_answer(question), "standard")
         if not _is_model_engine(strong.get("engine")):
             fallback_calls += 1
+        strong_scores.append(float(strong.get("score") or 0))
+        weak_scores.append(float(scores[-1]))
 
     plan_categories = question_bank.plan_for(len(questions))
     report = interviewer.build_report(
@@ -333,6 +351,14 @@ def _evaluate_case(case: dict, services) -> dict:
             "score_consistency_stddev": round(
                 sum(consistency) / len(consistency), 2
             ) if consistency else 0.0,
+            # 区分度：强答案与弱答案的平均分差，以及强答案得分更高的比例。
+            "score_gap": round(
+                _mean(strong_scores) - _mean(weak_scores), 2
+            ) if strong_scores and weak_scores else 0.0,
+            "strong_above_weak_rate": _percent(
+                sum(1 for s, w in zip(strong_scores, weak_scores) if s > w),
+                len(strong_scores),
+            ),
             "fallback_rate": _percent(fallback_calls, total_calls),
             "latency_p95_ms": round(_p95(latencies) or 0.0, 1),
             "trace_completeness": trace_score,
@@ -356,6 +382,8 @@ def _build_report(results: list[dict], mode: str, llm_available: bool) -> dict:
         "followup_hit_rate",
         "followup_effectiveness",
         "score_consistency_stddev",
+        "score_gap",
+        "strong_above_weak_rate",
         "fallback_rate",
         "trace_completeness",
         "memory_hit_rate",

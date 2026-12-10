@@ -61,6 +61,11 @@ Page({
     });
   },
 
+  goTraining: function (event) {
+    const tab = (event && event.currentTarget && event.currentTarget.dataset.tab) || 'weekly';
+    wx.navigateTo({ url: '/pages/training/training?tab=' + tab });
+  },
+
   logout: function () {
     wx.showModal({
       title: '退出登录',

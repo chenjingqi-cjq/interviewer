@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from ..db import RECORDINGS_DIR, db_session, recording_file
 from ..models import error_response
-from .auth import current_user
+from .auth import av_capture_revoked, current_user
 
 router = APIRouter(prefix="/api/interviews", tags=["interviews"])
 
@@ -35,7 +35,8 @@ def _ext_from_mime(mime: str) -> str:
 def _get_owned_interview(conn, interview_id: int, user_id: int):
     """返回面试行；不存在或不属于当前用户返回 None（统一 404，避免枚举）。"""
     return conn.execute(
-        "SELECT id, user_id FROM interviews WHERE id = ? AND user_id = ?",
+        "SELECT id, user_id, status, question_total FROM interviews "
+        "WHERE id = ? AND user_id = ?",
         (interview_id, user_id),
     ).fetchone()
 
@@ -63,9 +64,31 @@ async def upload_recording(
     if question_index < 0:
         return error_response("INVALID_ARGUMENT", "题目序号无效", 422)
     with db_session() as conn:
-        if not _get_owned_interview(conn, interview_id, user["id"]):
+        owned = _get_owned_interview(conn, interview_id, user["id"])
+        if not owned:
             return error_response("NOT_FOUND", "面试不存在或无权访问", 404)
+        if owned["status"] != "ongoing":
+            # 面试结束后不允许再覆盖录像，避免报告里的回放被事后替换。
+            return error_response("INTERVIEW_FINISHED", "面试已结束，无法再上传录像", 409)
+        if av_capture_revoked(conn, user["id"]):
+            return error_response(
+                "CONSENT_REVOKED", "已撤回音视频采集授权，无法上传录像", 403
+            )
+        total = int(owned["question_total"] or 0)
+        if total and question_index >= total:
+            return error_response("INVALID_ARGUMENT", "题目序号超出本场范围", 422)
 
+    duration = int(duration or 0)
+    if duration < 0 or duration > 6 * 3600:
+        return error_response("INVALID_ARGUMENT", "录像时长超出范围", 422)
+    transcript = (transcript or "").strip()[:2000]
+
+    if file.size is not None and file.size > MAX_RECORDING_SIZE:
+        return error_response(
+            "PAYLOAD_TOO_LARGE",
+            f"录像超过 {MAX_RECORDING_SIZE // 1024 // 1024}MB 限制",
+            413,
+        )
     content = await file.read()
     if not content:
         return error_response("INVALID_ARGUMENT", "录像文件为空", 422)
@@ -94,6 +117,23 @@ async def upload_recording(
 
     now = datetime.now().isoformat(timespec="seconds")
     with db_session() as conn:
+        # 落盘期间面试可能已被结束：写元数据前再校验一次，避免覆盖已结束场次。
+        owned = _get_owned_interview(conn, interview_id, user["id"])
+        if not owned or owned["status"] != "ongoing":
+            final_path.unlink(missing_ok=True)
+            return error_response(
+                "INTERVIEW_FINISHED", "面试已结束，无法再上传录像", 409
+            )
+        if av_capture_revoked(conn, user["id"]):
+            final_path.unlink(missing_ok=True)
+            return error_response(
+                "CONSENT_REVOKED", "已撤回音视频采集授权，无法上传录像", 403
+            )
+        old = conn.execute(
+            "SELECT file_path FROM recordings WHERE interview_id = ? "
+            "AND question_index = ?",
+            (interview_id, question_index),
+        ).fetchone()
         conn.execute(
             "INSERT INTO recordings (user_id, interview_id, question_index, file_path, "
             "mime, size_bytes, duration, transcript, created_at, updated_at) "
@@ -116,6 +156,12 @@ async def upload_recording(
             ),
         )
         conn.commit()
+        # 换 MIME 重传会改变扩展名，旧文件已无引用，立即删除避免残留。
+        if old is not None and old["file_path"] and old["file_path"] != stored_path:
+            try:
+                recording_file(old["file_path"]).unlink(missing_ok=True)
+            except OSError:
+                pass
         row = conn.execute(
             "SELECT * FROM recordings WHERE interview_id = ? AND question_index = ?",
             (interview_id, question_index),
