@@ -24,7 +24,7 @@ const STEPS = [
     key: "upload",
     icon: "upload",
     title: "上传简历做完整面试",
-    desc: "上传简历后生成完整的六维报告与训练计划。",
+    desc: "上传简历，做一场完整面试，拿到六维报告和训练计划。",
     to: "/upload",
   },
 ];
@@ -85,8 +85,8 @@ function dismiss() {
   <div v-if="visible" class="onboarding-checklist card">
     <div class="checklist-head">
       <div>
-        <h2 class="card-title">第一次来，从这里开始</h2>
-        <p class="muted">先看样例长什么样，再用真实简历做一场完整面试。</p>
+        <h2 class="card-title">第一次来？先看这两步</h2>
+        <p class="muted">先看示例报告，再用自己的简历练一场。</p>
       </div>
       <button type="button" class="btn btn-ghost btn-small" @click="dismiss">忽略</button>
     </div>

@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS `resumes` (
     `parsed_json` LONGTEXT NOT NULL,
     `created_at` VARCHAR(32) NOT NULL,
     `domain` VARCHAR(255)  DEFAULT 'it',
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    KEY `idx_resumes_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `screenings` (
@@ -136,6 +137,7 @@ CREATE TABLE IF NOT EXISTS `interviews` (
     `finished_at` VARCHAR(32),
     `last_active_at` VARCHAR(32),
     `domain` VARCHAR(255)  DEFAULT 'it',
+    `round_group` VARCHAR(64) DEFAULT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_interviews_resume` (`resume_id`),
     UNIQUE KEY `idx_interviews_client_token` (`user_id`, `client_token`)
@@ -237,6 +239,22 @@ PREPARE questions_follow_up2_gap_stmt FROM @questions_follow_up2_gap_ddl;
 EXECUTE questions_follow_up2_gap_stmt;
 DEALLOCATE PREPARE questions_follow_up2_gap_stmt;
 
+-- 兼容既有库：多轮面试分组标识。已有列时走空操作，启动可重复执行。
+SET @interviews_round_group_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `interviews` ADD COLUMN `round_group` VARCHAR(64) DEFAULT NULL',
+        'SET @interviews_round_group_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'interviews'
+      AND COLUMN_NAME = 'round_group'
+);
+PREPARE interviews_round_group_stmt FROM @interviews_round_group_ddl;
+EXECUTE interviews_round_group_stmt;
+DEALLOCATE PREPARE interviews_round_group_stmt;
+
 CREATE TABLE IF NOT EXISTS `reports` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
     `interview_id` BIGINT NOT NULL,
@@ -303,7 +321,8 @@ CREATE TABLE IF NOT EXISTS `training_plans` (
     `done_at` VARCHAR(32),
     `created_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`),
-    KEY `idx_training_plans_interview` (`interview_id`)
+    KEY `idx_training_plans_interview` (`interview_id`),
+    UNIQUE KEY `uk_training_plan_item` (`interview_id`, `knowledge_point`(191), `day_index`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `wrong_questions` (
@@ -318,12 +337,29 @@ CREATE TABLE IF NOT EXISTS `wrong_questions` (
     `wrong_count` BIGINT NOT NULL DEFAULT 1,
     `last_score` BIGINT,
     `status` VARCHAR(32) NOT NULL DEFAULT 'open',
+    `review_due_at` VARCHAR(32) DEFAULT NULL,
     `created_at` VARCHAR(32) NOT NULL,
     `updated_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_wrong_user_hash` (`user_id`, `question_hash`),
     KEY `idx_wrong_user_status` (`user_id`, `status`, `updated_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 兼容既有库：错题复习到期时间（1/3/7/14 天间隔）。
+SET @wrong_review_due_ddl := (
+    SELECT IF(
+        COUNT(*) = 0,
+        'ALTER TABLE `wrong_questions` ADD COLUMN `review_due_at` VARCHAR(32) DEFAULT NULL',
+        'SET @wrong_review_due_noop = 1'
+    )
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'wrong_questions'
+      AND COLUMN_NAME = 'review_due_at'
+);
+PREPARE wrong_review_due_stmt FROM @wrong_review_due_ddl;
+EXECUTE wrong_review_due_stmt;
+DEALLOCATE PREPARE wrong_review_due_stmt;
 
 CREATE TABLE IF NOT EXISTS `batches` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
@@ -340,7 +376,8 @@ CREATE TABLE IF NOT EXISTS `batches` (
     `engine` VARCHAR(255) NOT NULL DEFAULT 'fallback',
     `created_at` VARCHAR(32) NOT NULL,
     `finished_at` VARCHAR(32),
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    KEY `idx_batches_user` (`user_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `batch_items` (
@@ -419,6 +456,39 @@ CREATE TABLE IF NOT EXISTS `resume_analysis` (
     `created_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_resume_analysis_resume` (`resume_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `classes` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(128) NOT NULL,
+    `owner_id` BIGINT NOT NULL,
+    `created_at` VARCHAR(32) NOT NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_classes_owner` (`owner_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `class_members` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `class_id` BIGINT NOT NULL,
+    `user_id` BIGINT NOT NULL,
+    `created_at` VARCHAR(32) NOT NULL,
+    UNIQUE KEY `uk_class_member` (`class_id`, `user_id`),
+    KEY `idx_class_members_user` (`user_id`),
+    PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `push_subscriptions` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT NOT NULL,
+    `endpoint` VARCHAR(512) NOT NULL,
+    `p256dh` VARCHAR(255) NOT NULL,
+    `auth` VARCHAR(255) NOT NULL,
+    `created_at` VARCHAR(32) NOT NULL,
+    `updated_at` VARCHAR(32) NOT NULL,
+    `last_reminded_at` VARCHAR(32),
+    UNIQUE KEY `uk_push_endpoint` (`endpoint`),
+    KEY `idx_push_user` (`user_id`),
+    PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `notifications` (
@@ -825,6 +895,18 @@ CREATE TABLE IF NOT EXISTS `interview_agent_traces` (
     `created_at` VARCHAR(32) NOT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_agent_traces_interview` (`interview_id`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 开放 API 用量：按调用方与日期累计次数，用于配额校验与后续计费对账。
+CREATE TABLE IF NOT EXISTS `agent_usage` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `identity` VARCHAR(64) NOT NULL,
+    `day` VARCHAR(10) NOT NULL,
+    `calls` BIGINT NOT NULL DEFAULT 0,
+    `updated_at` VARCHAR(32) NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_agent_usage` (`identity`, `day`),
+    KEY `idx_agent_usage_day` (`day`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 跨场次智能体记忆：沉淀知识点掌握度、错误模式与上次原话，供下一场出题复用。

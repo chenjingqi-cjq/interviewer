@@ -17,13 +17,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import re
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
 from ..db import db_session, loads
@@ -31,6 +32,7 @@ from ..services import ai_log, analytics, asr, llm, tts
 from ..services.auth import resolve_session
 
 router = APIRouter(tags=["voice"])
+logger = logging.getLogger("app.voice_ws")
 
 MAX_AUDIO_BYTES = 16 * 1024 * 1024
 MAX_ANSWER_CHARS = 4000
@@ -470,9 +472,62 @@ async def _stream_turn(
     await run_in_threadpool(_log_turn, session, answer, full, engine, latency_ms)
 
 
+async def _stream_server_turn(
+    websocket: WebSocket,
+    lock: asyncio.Lock,
+    session: VoiceSession,
+    state: dict,
+    turn_id: str,
+    pcm: bytes,
+) -> None:
+    """服务端 PCM 上行：先转写再流式回复；整个过程在后台任务中，不阻塞消息循环。"""
+    try:
+        result = await run_in_threadpool(asr.transcribe_pcm, pcm, session.sample_rate)
+    except asr.AsrUnavailable:
+        await _send(websocket, lock, {
+            "type": "error", "code": "ASR_UNAVAILABLE",
+            "message": "服务端语音识别不可用，请切换到浏览器识别",
+            "fallback": "browser", "recoverable": True,
+        })
+        return
+    except Exception:
+        logger.exception("server_asr_failed")
+        await _send(websocket, lock, {
+            "type": "error", "code": "ASR_FAILED",
+            "message": "语音识别失败，请再说一次", "recoverable": True,
+        })
+        return
+    text = (result.text or "").strip()
+    if not text:
+        await _send(websocket, lock, {
+            "type": "error", "code": "EMPTY_ANSWER",
+            "message": "没有识别到回答，请再说一次", "recoverable": True,
+        })
+        return
+    await _send(websocket, lock, {
+        "type": "asr.final", "text": text,
+        "engine": result.engine, "turn_id": turn_id,
+    })
+    await _stream_turn(websocket, lock, session, state, turn_id, text)
+
+
 @router.websocket("/api/voice/ws")
-async def voice_ws(websocket: WebSocket, token: str = Query(default="")) -> None:
-    await websocket.accept()
+async def voice_ws(websocket: WebSocket) -> None:
+    # token 放在 WebSocket 子协议里，避免落在 URL / 访问日志中；保留旧 query 兼容不必要，
+    # 前端已同步改为子协议携带。
+    protocols = [
+        item.strip()
+        for item in (websocket.headers.get("sec-websocket-protocol") or "").split(",")
+        if item.strip()
+    ]
+    token = ""
+    for item in protocols:
+        if item.startswith("bearer."):
+            token = item[len("bearer."):]
+            break
+    await websocket.accept(
+        subprotocol="teae-v1" if "teae-v1" in protocols else None
+    )
     lock = asyncio.Lock()
 
     user = await run_in_threadpool(_resolve_user, token)
@@ -564,6 +619,9 @@ async def voice_ws(websocket: WebSocket, token: str = Query(default="")) -> None
                         "recoverable": True,
                     })
                     continue
+                # 上一轮仍在转写/生成回复时丢弃新音频，避免两段回答混在一起。
+                if state["task"] is not None and not state["task"].done():
+                    continue
                 if len(state["audio"]) + len(chunk) > MAX_AUDIO_BYTES:
                     state["audio"].clear()
                     await _send(websocket, lock, {
@@ -596,6 +654,10 @@ async def voice_ws(websocket: WebSocket, token: str = Query(default="")) -> None
                 if text:
                     await _send(websocket, lock, {"type": "asr.partial", "text": text})
             elif kind == "asr.final":
+                # 上一轮回复尚未结束时的迟到转写不属于新一轮，直接丢弃，避免串到下一题。
+                task = state.get("task")
+                if task is not None and not task.done():
+                    continue
                 text = str(data.get("text") or "").strip()[:MAX_ANSWER_CHARS]
                 if text:
                     state["answer"] = (
@@ -615,25 +677,20 @@ async def voice_ws(websocket: WebSocket, token: str = Query(default="")) -> None
                     continue
                 answer = state["answer"].strip()
                 if session.asr_mode == "server" and state["audio"]:
+                    # 转写放到后台任务里：消息循环继续处理 interrupt/ping，用户能立即打断，
+                    # 也不会在转写期间继续累积上一轮音频。
                     pcm = bytes(state["audio"])
                     state["audio"].clear()
-                    try:
-                        result = await run_in_threadpool(
-                            asr.transcribe_pcm, pcm, session.sample_rate
+                    state["answer"] = ""
+                    state["turn"] += 1
+                    turn_id = f"t{state['turn']}"
+                    state["turn_id"] = turn_id
+                    state["task"] = asyncio.create_task(
+                        _stream_server_turn(
+                            websocket, lock, session, state, turn_id, pcm
                         )
-                    except asr.AsrUnavailable:
-                        await _send(websocket, lock, {
-                            "type": "error", "code": "ASR_UNAVAILABLE",
-                            "message": "服务端语音识别不可用，请切换到浏览器识别",
-                            "fallback": "browser", "recoverable": True,
-                        })
-                        continue
-                    if result.text:
-                        answer = result.text
-                        await _send(websocket, lock, {
-                            "type": "asr.final", "text": result.text,
-                            "engine": result.engine, "turn_id": state["turn"] + 1,
-                        })
+                    )
+                    continue
                 if not answer:
                     await _send(websocket, lock, {
                         "type": "error", "code": "EMPTY_ANSWER",

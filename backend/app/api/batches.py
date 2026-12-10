@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import threading
 from datetime import datetime
 
@@ -19,6 +20,7 @@ from ..services.screening import screen_resume
 from .auth import current_user
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
+logger = logging.getLogger("app.batches")
 
 MAX_BATCH_FILES = 20
 
@@ -62,7 +64,15 @@ def _item_dict(row) -> dict:
     }
 
 
-def _process_batch(batch_id: int) -> None:
+def _csv_safe(value) -> str:
+    """Excel 打开 CSV 时，以公式字符开头的单元格可能被执行；前置单引号中和。"""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _run_batch(batch_id: int) -> None:
     """后台线程：串行筛选批次内待处理简历。"""
     with db_session() as conn:
         batch = conn.execute(
@@ -155,6 +165,23 @@ def _process_batch(batch_id: int) -> None:
             "UPDATE batches SET status = 'finished', finished_at = ? WHERE id = ?",
             (_now(), batch_id),
         )
+
+
+def _process_batch(batch_id: int) -> None:
+    """线程入口：任何未捕获异常都要把批次收敛为 finished，避免永久 running。"""
+    try:
+        _run_batch(batch_id)
+    except Exception:
+        logger.exception("batch_process_failed batch=%s", batch_id)
+        try:
+            with db_session() as conn:
+                conn.execute(
+                    "UPDATE batches SET status = 'finished', finished_at = ? "
+                    "WHERE id = ? AND status = 'running'",
+                    (_now(), batch_id),
+                )
+        except Exception:
+            logger.exception("batch_status_recover_failed batch=%s", batch_id)
 
 
 @router.post("")
@@ -284,6 +311,17 @@ def export_batch_csv(batch_id: int, user: dict = Depends(current_user)):
             "CASE status WHEN 'done' THEN 0 ELSE 1 END, score DESC, id ASC",
             (batch_id,),
         ).fetchall()
+        # 一次取回本批次全部筛选结果，避免导出时每行新建连接（N+1）。
+        screening_ids = [int(item["screening_id"]) for item in items if item["screening_id"]]
+        screening_map = {}
+        if screening_ids:
+            placeholders = ",".join("?" for _ in screening_ids)
+            screening_rows = conn.execute(
+                "SELECT id, matched_skills, missing_skills FROM screenings "
+                f"WHERE id IN ({placeholders})",
+                screening_ids,
+            ).fetchall()
+            screening_map = {int(row["id"]): row for row in screening_rows}
 
     verdict_labels = {"pass": "通过", "hold": "待定", "reject": "不通过"}
     buffer = io.StringIO()
@@ -294,27 +332,22 @@ def export_batch_csv(batch_id: int, user: dict = Depends(current_user)):
     rank = 0
     for item in items:
         matched = missing = ""
-        if item["screening_id"]:
-            with db_session() as conn:
-                screening = conn.execute(
-                    "SELECT matched_skills, missing_skills FROM screenings WHERE id = ?",
-                    (item["screening_id"],),
-                ).fetchone()
-            if screening:
-                matched = "、".join(loads(screening["matched_skills"], []) or [])
-                missing = "、".join(loads(screening["missing_skills"], []) or [])
+        screening = screening_map.get(int(item["screening_id"])) if item["screening_id"] else None
+        if screening:
+            matched = "、".join(loads(screening["matched_skills"], []) or [])
+            missing = "、".join(loads(screening["missing_skills"], []) or [])
         if item["status"] == "done":
             rank += 1
         writer.writerow(
             [
                 rank if item["status"] == "done" else "",
-                item["filename"],
+                _csv_safe(item["filename"]),
                 item["score"] if item["score"] is not None else "",
-                verdict_labels.get(item["verdict"] or "", item["verdict"] or ""),
-                matched,
-                missing,
-                item["summary"],
-                item["error"] or "",
+                _csv_safe(verdict_labels.get(item["verdict"] or "", item["verdict"] or "")),
+                _csv_safe(matched),
+                _csv_safe(missing),
+                _csv_safe(item["summary"]),
+                _csv_safe(item["error"] or ""),
             ]
         )
 

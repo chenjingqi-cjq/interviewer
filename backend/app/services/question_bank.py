@@ -1118,6 +1118,67 @@ def _repair_skill_coverage(
     return picked
 
 
+def _user_learning_profile(user_id: int | None) -> dict:
+    """读取用户最近 5 场报告与错题标签，供自适应难度与个性化题序使用。
+
+    只做轻量聚合：最近均分决定难度偏移，低分知识点与错题标签决定优先顺序。
+    查询失败时返回空画像，不影响正常抽题。
+    """
+    empty = {"avg": None, "weak_tags": []}
+    if not user_id:
+        return empty
+    try:
+        with db_session() as conn:
+            rows = conn.execute(
+                "SELECT r.total_score, r.extra_json FROM interviews i "
+                "JOIN reports r ON r.interview_id = i.id AND r.is_current = 1 "
+                "WHERE i.user_id = ? AND r.status = 'ready' "
+                "ORDER BY i.created_at DESC, i.id DESC LIMIT 5",
+                (user_id,),
+            ).fetchall()
+            scores = [float(row["total_score"] or 0) for row in rows]
+            weak: dict[str, int] = {}
+            for row in rows:
+                extra = loads(row["extra_json"], {}) or {}
+                for item in extra.get("knowledge_points") or []:
+                    name = str(item.get("name") or "").strip()
+                    score = int(item.get("score") or 0)
+                    if name and score < 65:
+                        weak[name] = weak.get(name, 0) + 1
+            wrong_rows = conn.execute(
+                "SELECT skill_tags_json FROM wrong_questions "
+                "WHERE user_id = ? AND status = 'open' ORDER BY wrong_count DESC LIMIT 20",
+                (user_id,),
+            ).fetchall()
+            for row in wrong_rows:
+                for tag in loads(row["skill_tags_json"], []) or []:
+                    text = str(tag).strip()
+                    if text:
+                        weak[text] = weak.get(text, 0) + 1
+    except Exception:
+        return empty
+    ranked = sorted(weak.items(), key=lambda item: (-item[1], item[0]))[:5]
+    return {
+        "avg": round(sum(scores) / len(scores)) if scores else None,
+        "weak_tags": [name for name, _count in ranked],
+    }
+
+
+def _personalized_order(picked: list[dict], weak_tags: list[str]) -> list[dict]:
+    """个性化题序：自我介绍仍放首位，其余把命中薄弱标签的题提前。"""
+    weak = {tag.casefold() for tag in weak_tags if tag}
+    if not weak:
+        return picked
+
+    def rank(question: dict) -> tuple[int, int]:
+        tags = {str(tag).casefold() for tag in question.get("skill_tags") or []}
+        text = str(question.get("text") or "").casefold()
+        hits = len(weak & tags) + sum(1 for tag in weak if tag in text)
+        return (0 if question.get("category") == "self_intro" else 1, -hits)
+
+    return sorted(picked, key=rank)
+
+
 def pick_questions(
     parsed: dict,
     jd_text: str,
@@ -1137,6 +1198,15 @@ def pick_questions(
     plan = _plan_for(count)
     stress = mode == "stress"
     difficulty = difficulty if difficulty in {"basic", "mid", "hard"} else "adaptive"
+    # 自适应难度偏移：最近均分高时更早出进阶题，均分低时多留基础题。
+    profile = _user_learning_profile(user_id)
+    level_offset = 0
+    if difficulty == "adaptive" and profile["avg"] is not None:
+        if profile["avg"] >= 82:
+            level_offset = 1
+        elif profile["avg"] <= 60:
+            level_offset = -1
+    levels = ("basic", "mid", "hard")
 
     # 优先使用已审核通过的题库题目，数量不足时回退静态题库补齐。
     db_pool = _bank_questions(domain)
@@ -1191,9 +1261,10 @@ def pick_questions(
         elif difficulty != "adaptive":
             desired = difficulty
         else:
-            # 自适应：由浅入深，前期基础题、中段中级题、后期高阶题。
+            # 自适应：由浅入深，并按个人最近表现整体上调或下调一档。
             ratio = position / max(1, count - 1)
-            desired = "basic" if ratio < 0.34 else ("mid" if ratio < 0.67 else "hard")
+            level = 0 if ratio < 0.34 else (1 if ratio < 0.67 else 2)
+            desired = levels[max(0, min(2, level + level_offset))]
         question = None
         focused = False
         if focus_pool:
@@ -1261,7 +1332,7 @@ def pick_questions(
     )
     if stress:
         _stress_wrap(picked)
-    return picked
+    return _personalized_order(picked, profile["weak_tags"])
 
 
 def pick_replacement(

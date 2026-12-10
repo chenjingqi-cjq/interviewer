@@ -241,7 +241,7 @@ onMounted(() => {
           <div>
             <h1>成长</h1>
             <p class="sub">
-              按岗位汇总最近 10 场已完成面试，看分数走势、六维变化和仍需补齐的薄弱点。
+              把最近 10 场同岗位面试放在一起，看分数走势和还没补上的点。
             </p>
           </div>
           <div v-if="jobOptions.length" class="job-picker">
@@ -284,6 +284,9 @@ onMounted(() => {
         <router-link class="btn btn-ghost btn-small" to="/wrong-book" @click="track('entry_click', { source: 'growth_wrong' })">
           {{ english ? "Wrong answers" : "错题本" }}{{ wrongOpen != null ? (english ? ` (${wrongOpen} questions)` : `（${wrongOpen} 题）`) : "" }}
         </router-link>
+        <router-link class="btn btn-ghost btn-small" to="/skills" @click="track('entry_click', { source: 'growth_skills' })">
+          {{ english ? "Cross-role profile" : "跨岗位画像" }}
+        </router-link>
       </div>
 
       <div v-if="loading" class="empty">正在汇总成长数据…</div>
@@ -296,7 +299,7 @@ onMounted(() => {
             {{ selectedJob ? (english ? `No completed interviews for "${selectedJob}" yet` : `「${selectedJob}」还没有已完成的面试`) : (english ? "No interviews to review yet" : "还没有可复盘的面试") }}
           </p>
           <p class="muted">
-            完成至少一场面试后，这里会汇总分数走势、六维变化与薄弱点。
+            先完成一场面试，这里会有分数走势和薄弱点。
           </p>
           <div class="actions">
             <button
@@ -424,7 +427,7 @@ onMounted(() => {
             <ol v-if="nextFocus.length" class="focus-list">
               <li v-for="(item, index) in nextFocus" :key="index">{{ item }}</li>
             </ol>
-            <p v-else class="muted">暂无明确建议，先再练一场。</p>
+            <p v-else class="muted">还没有明确建议，再练一场看看。</p>
             <div class="actions">
               <button
                 v-if="selectedJob"

@@ -144,6 +144,11 @@ Page({
     wx.navigateTo({ url: '/pages/growth/growth' });
   },
 
+  goTraining: function (event) {
+    const tab = (event && event.currentTarget && event.currentTarget.dataset.tab) || 'weekly';
+    wx.navigateTo({ url: '/pages/training/training?tab=' + tab });
+  },
+
   goInterviews: function () {
     wx.navigateTo({ url: '/pages/interviews/interviews' });
   },

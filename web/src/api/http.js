@@ -13,7 +13,9 @@ const client = axios.create({
   transformResponse: [(value) => value],
   // 由本层统一判定业务错误，不让 axios 对 4xx/5xx 直接抛异常。
   validateStatus: () => true,
-  timeout: 0,
+  // 必须有超时：否则半开连接会让提交/结束等动作的 Promise 永不结束。
+  // 长耗时接口（简历解析、报告生成触发等）在各自调用处覆盖为更大值。
+  timeout: 60000,
 });
 
 export { client };
@@ -21,6 +23,9 @@ export { client };
 function handleUnauthorized() {
   clearToken();
   setUser(null);
+  // Pinia 里的 token/user 是独立副本，只清 localStorage 会让路由守卫误判为仍已登录，
+  // 把用户重新弹回业务页，形成 401 循环。这里通知路由层同步清空内存状态。
+  window.dispatchEvent(new CustomEvent("auth-unauthorized"));
   const current = window.location.hash || "#/home";
   // 登录页与公开分享页不跳转，避免循环重定向。
   if (!current.startsWith("#/login") && !current.startsWith("#/share")) {
@@ -73,9 +78,15 @@ export async function request(path, options = {}) {
       signal,
       ...rest,
     });
-  } catch (_error) {
-    const error = new Error("网络请求失败，请确认后端服务已启动");
-    error.code = "NETWORK_ERROR";
+  } catch (cause) {
+    const timedOut =
+      cause &&
+      (cause.code === "ECONNABORTED" ||
+        /timeout/i.test(String(cause.message || "")));
+    const error = new Error(
+      timedOut ? "请求超时，请检查网络后重试" : "网络请求失败，请确认后端服务已启动",
+    );
+    error.code = timedOut ? "REQUEST_TIMEOUT" : "NETWORK_ERROR";
     throw error;
   }
 

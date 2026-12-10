@@ -9,6 +9,7 @@
  */
 import { ref } from "vue";
 import { getToken } from "@/api/token.js";
+import { applyPreferredSpeaker, getMicStream } from "@/utils/audioDevices.js";
 
 const SILENCE_STOP_MS = 1200;
 const SpeechRecognitionCtor =
@@ -18,8 +19,13 @@ const SpeechRecognitionCtor =
 
 function wsUrl() {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const token = encodeURIComponent(getToken() || "");
-  return `${protocol}//${window.location.host}/api/voice/ws?token=${token}`;
+  return `${protocol}//${window.location.host}/api/voice/ws`;
+}
+
+function wsProtocols() {
+  const token = getToken() || "";
+  // 浏览器 WebSocket 不能自定义 Header；用子协议携带 token，避免落在 URL 与访问日志里。
+  return token ? ["teae-v1", `bearer.${token}`] : ["teae-v1"];
 }
 
 export function useRealtimeVoice() {
@@ -41,9 +47,17 @@ export function useRealtimeVoice() {
   let silenceTimer = null;
   let stopping = false;
   let pcm = null;
+  let pcmStarting = false;
   let pendingResolve = null;
   let pendingReject = null;
   let readyTimer = null;
+  // 断线重连：最多 3 次，指数退避；主动断开不重连。
+  const MAX_RECONNECT = 3;
+  let storedOptions = null;
+  let manualClose = false;
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
+  const reconnecting = ref(false);
   const audioQueue = [];
   let audioPlaying = false;
   let currentAudio = null;
@@ -105,8 +119,11 @@ export function useRealtimeVoice() {
     };
     audio.onended = finish;
     audio.onerror = finish;
-    const played = audio.play();
-    if (played && typeof played.catch === "function") played.catch(finish);
+    applyPreferredSpeaker(audio).finally(() => {
+      if (currentAudio !== audio) return;
+      const played = audio.play();
+      if (played && typeof played.catch === "function") played.catch(finish);
+    });
   }
 
   function enqueueAudio(base64, mime) {
@@ -198,15 +215,33 @@ export function useRealtimeVoice() {
     }
   }
 
-  function connect(options = {}) {
+  function onOnline() {
+    // 网络恢复时立即重连，不等退避计时器。
+    if (manualClose || socket || !storedOptions) return;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    reconnectAttempt = 0;
+    connect(storedOptions, { resetAttempt: false }).catch(() => {});
+  }
+
+  function connect(options = {}, { resetAttempt = true } = {}) {
     disconnect();
+    manualClose = false;
+    storedOptions = { ...options };
+    if (resetAttempt) reconnectAttempt = 0;
+    reconnecting.value = false;
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onOnline);
+    }
     error.value = "";
     reply.value = "";
     finalText.value = "";
     partial.value = "";
     status.value = "connecting";
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(wsUrl());
+      const ws = new WebSocket(wsUrl(), wsProtocols());
       socket = ws;
       pendingResolve = resolve;
       pendingReject = reject;
@@ -251,6 +286,12 @@ export function useRealtimeVoice() {
         }
         if (data.type === "session.ready") {
           connected.value = true;
+          reconnecting.value = false;
+          reconnectAttempt = 0;
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
           status.value = "ready";
           engine.value = data.llm_engine || "";
           ttsEnabled.value = Boolean(data.tts_configured);
@@ -293,16 +334,43 @@ export function useRealtimeVoice() {
           clearTimeout(readyTimer);
           readyTimer = null;
         }
-        if (status.value !== "error") status.value = "idle";
         pendingReject?.(new Error("实时语音连接已关闭"));
         pendingResolve = null;
         pendingReject = null;
         socket = null;
+        if (manualClose) {
+          status.value = "idle";
+          return;
+        }
+        if (reconnectAttempt >= MAX_RECONNECT) {
+          reconnecting.value = false;
+          setError("实时语音连接已断开，请检查网络后重试");
+          return;
+        }
+        reconnectAttempt += 1;
+        reconnecting.value = true;
+        status.value = "reconnecting";
+        error.value = `连接中断，正在重连（${reconnectAttempt}/${MAX_RECONNECT}）`;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (manualClose) return;
+          // 重连不能重置计数，否则 MAX_RECONNECT 永远不会触发。
+          connect(storedOptions || {}, { resetAttempt: false }).catch(() => {});
+        }, Math.min(30000, 800 * 2 ** Math.max(0, reconnectAttempt - 1)));
       };
     });
   }
 
   function disconnect() {
+    manualClose = true;
+    reconnecting.value = false;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onOnline);
+    }
     clearSilenceTimer();
     stopRecognition(true);
     stopPcm(false);
@@ -502,7 +570,8 @@ export function useRealtimeVoice() {
       setError("请先连接实时语音服务");
       return;
     }
-    if (pcm) return;
+    // pcm 在多个 await 之后才赋值，用 starting 防止重复建流与 AudioContext 泄漏。
+    if (pcm || pcmStarting) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setError("当前浏览器不支持麦克风采集");
       return;
@@ -512,45 +581,66 @@ export function useRealtimeVoice() {
       setError("当前浏览器不支持音频处理");
       return;
     }
-    let stream;
+    pcmStarting = true;
+    let stream = null;
+    let ctx = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-      });
+      stream = await getMicStream({ echoCancellation: true, noiseSuppression: true, channelCount: 1 });
+      ctx = new AudioCtx();
+      await ctx.resume();
     } catch (_error) {
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      if (ctx) {
+        try {
+          ctx.close();
+        } catch (_closeError) {
+          // 忽略
+        }
+      }
+      pcmStarting = false;
       setError("麦克风权限被拒绝或设备不可用");
       return;
     }
-    const ctx = new AudioCtx();
-    await ctx.resume();
-    const source = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
-    const step = Math.max(1, ctx.sampleRate / 16000);
-    error.value = "";
-    reply.value = "";
-    finalText.value = "";
-    partial.value = "";
-    interrupted.value = false;
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const step = Math.max(1, ctx.sampleRate / 16000);
+      error.value = "";
+      reply.value = "";
+      finalText.value = "";
+      partial.value = "";
+      interrupted.value = false;
 
-    processor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      const frames = Math.floor(input.length / step);
-      if (!frames) return;
-      const output = new Int16Array(frames);
-      for (let i = 0; i < frames; i += 1) {
-        const start = Math.floor(i * step);
-        const end = Math.min(input.length, Math.floor((i + 1) * step));
-        let sum = 0;
-        for (let j = start; j < end; j += 1) sum += input[j];
-        const average = end > start ? sum / (end - start) : 0;
-        output[i] = Math.max(-1, Math.min(1, average)) * 0x7fff;
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        const frames = Math.floor(input.length / step);
+        if (!frames) return;
+        const output = new Int16Array(frames);
+        for (let i = 0; i < frames; i += 1) {
+          const start = Math.floor(i * step);
+          const end = Math.min(input.length, Math.floor((i + 1) * step));
+          let sum = 0;
+          for (let j = start; j < end; j += 1) sum += input[j];
+          const average = end > start ? sum / (end - start) : 0;
+          output[i] = Math.max(-1, Math.min(1, average)) * 0x7fff;
+        }
+        sendBinary(output.buffer);
+      };
+      source.connect(processor);
+      processor.connect(ctx.destination);
+      pcm = { ctx, stream, source, processor };
+      status.value = "listening";
+    } catch (_error) {
+      stream.getTracks().forEach((track) => track.stop());
+      try {
+        ctx.close();
+      } catch (_closeError) {
+        // 忽略
       }
-      sendBinary(output.buffer);
-    };
-    source.connect(processor);
-    processor.connect(ctx.destination);
-    pcm = { ctx, stream, source, processor };
-    status.value = "listening";
+      setError("麦克风启动失败，请重试");
+    } finally {
+      pcmStarting = false;
+    }
   }
 
   function stopPcm(sendEnd = true) {
@@ -578,6 +668,7 @@ export function useRealtimeVoice() {
   return {
     status,
     connected,
+    reconnecting,
     partial,
     finalText,
     reply,

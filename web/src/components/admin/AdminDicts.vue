@@ -36,6 +36,7 @@ reload();
 
 /* ---- 新增 / 编辑弹窗 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   dict_type: "",
@@ -63,6 +64,7 @@ function openEdit(d) {
   modalOpen.value = true;
 }
 async function save() {
+  if (saving.value) return;
   const dictKey = String(form.dict_key || "").trim();
   const label = String(form.label || "").trim();
   if (!dictKey || !label) {
@@ -76,6 +78,7 @@ async function save() {
     value: String(form.value || "").trim(),
     sort: Number.isNaN(sortValue) ? 0 : sortValue,
   };
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminDict(editing.value.id, { ...base, status: String(form.status || "active") });
@@ -93,6 +96,8 @@ async function save() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 async function remove(d) {
@@ -195,7 +200,7 @@ async function remove(d) {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="save">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 </template>

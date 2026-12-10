@@ -138,6 +138,15 @@ onMounted(async () => {
             <p class="muted">本页为只读分享：不含简历原文与作答全文。</p>
           </div>
         </div>
+        <div class="share-cta">
+          <span>想练同岗位？不用上传简历，先答 5 题看看。</span>
+          <router-link
+            class="btn btn-primary btn-small"
+            :to="{ path: '/start', query: { job: interview.job_title || '' } }"
+          >
+            练同款岗位
+          </router-link>
+        </div>
         <div class="share-dim-grid">
           <div v-for="row in dimensionRows" :key="row.key" class="share-dim-item">
             <span class="share-dim-label">{{ row.label }}</span>
@@ -222,7 +231,7 @@ onMounted(async () => {
                 <ul v-else class="feedback-list improvements">
                   <li v-for="(item, i) in improvementList(q.improvement_items)" :key="i">
                     <span>{{ item.text }}</span>
-                    <blockquote v-if="item.evidence" class="evidence-quote">依据：{{ item.evidence }}</blockquote>
+                    <blockquote v-if="item.evidence" class="evidence-quote" data-no-i18n>依据：{{ item.evidence }}</blockquote>
                     <p v-else class="evidence-missing">建议进一步确认</p>
                   </li>
                 </ul>
@@ -273,6 +282,20 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.share-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .share-dim-grid {

@@ -2596,6 +2596,22 @@ body.a11y-contrast .dropzone {
   font-weight: 700;
 }
 
+.device-select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.device-select:disabled {
+  color: var(--text-soft);
+  cursor: not-allowed;
+}
+
 .device-hint {
   color: var(--text-soft);
   font-size: 12.5px;
@@ -6317,6 +6333,30 @@ textarea:focus {
   }
 }
 
+/* 小屏头部：420px 及以下收紧左右留白与间距，避免右侧按钮贴边溢出。 */
+@media (max-width: 420px) {
+  .app-header .container {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .header-inner {
+    gap: 8px;
+  }
+
+  .header-user {
+    gap: 6px;
+  }
+
+  .app-header .btn-header-cta {
+    padding: 0 10px;
+  }
+
+  .header-login-link {
+    padding: 6px 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -7822,6 +7862,24 @@ body,
   .theme-toggle {
     width: 32px;
     height: 32px;
+  }
+}
+
+/* 键盘可达性：只有键盘聚焦时显示轮廓，鼠标点击不额外加框。 */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 尊重系统「减少动态效果」设置，避免动画与平滑滚动引起不适。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

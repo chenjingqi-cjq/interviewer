@@ -79,6 +79,10 @@ const detailAnalysis = computed(() => {
   const a = detail.value && detail.value.analysis;
   return a && typeof a === "object" ? a : {};
 });
+const detailSourceUrl = computed(() => {
+  const raw = String((detail.value && detail.value.source_url) || "").trim();
+  return /^https?:\/\//i.test(raw) ? raw : "";
+});
 const analysisKeywords = computed(() => listOf(detailAnalysis.value.keywords));
 const analysisAbilities = computed(() => listOf(detailAnalysis.value.core_abilities));
 const analysisRisks = computed(() => listOf(detailAnalysis.value.risks));
@@ -222,8 +226,8 @@ onMounted(() => {
       <template v-else-if="detail">
         <div class="page-head">
           <div>
-            <h1>{{ detail.title || "岗位详情" }}</h1>
-            <p class="page-sub">{{ detailSub }}</p>
+            <h1 data-no-i18n>{{ detail.title || "岗位详情" }}</h1>
+            <p class="page-sub" data-no-i18n>{{ detailSub }}</p>
           </div>
           <div class="actions">
             <router-link class="btn btn-secondary" to="/jobs">返回岗位库</router-link>
@@ -242,7 +246,7 @@ onMounted(() => {
                   （仅用于功能演示，非真实招聘）
                 </span>
                 <template v-if="detail.published_at"> · 发布 {{ detail.published_at }}</template>
-                <a v-if="detail.source_url" :href="detail.source_url" target="_blank" rel="noopener">
+                <a v-if="detailSourceUrl" :href="detailSourceUrl" target="_blank" rel="noopener">
                   查看原始岗位
                 </a>
               </p>
@@ -258,7 +262,7 @@ onMounted(() => {
               <p class="muted">开始面试后，题目与报告都会围绕这份 JD 生成。</p>
             </div>
           </div>
-          <div class="jd-text">
+          <div class="jd-text" data-no-i18n>
             <template v-if="detailJdText">{{ detailJdText }}</template>
             <span v-else class="muted">该岗位暂未提供完整 JD。</span>
           </div>

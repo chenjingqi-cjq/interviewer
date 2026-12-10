@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   listNotifications,
@@ -10,6 +10,13 @@ import { formatDate } from "@/utils/format.js";
 import { localeState } from "@/i18n/index.js";
 import { useUiStore } from "@/stores/ui.js";
 import { useBusyFlag, useNotice } from "@/composables/ui.js";
+import {
+  disable as disablePush,
+  enable as enablePush,
+  pushSupported,
+  status as pushStatus,
+  test as testPush,
+} from "@/utils/push.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
 
 const PAGE_SIZE = 20;
@@ -34,6 +41,47 @@ const page = ref(1);
 const loading = ref(true);
 const loadError = ref("");
 const language = computed(() => (localeState.locale === "en" ? "en" : "zh"));
+
+const push = reactive({
+  supported: pushSupported(),
+  subscribed: false,
+  busy: false,
+});
+async function refreshPush() {
+  const state = await pushStatus();
+  push.supported = state.supported;
+  push.subscribed = state.subscribed;
+}
+async function togglePush() {
+  if (push.busy) return;
+  push.busy = true;
+  try {
+    if (push.subscribed) {
+      await disablePush();
+      show("桌面提醒已关闭", "success");
+    } else {
+      await enablePush();
+      show("桌面提醒已开启", "success");
+    }
+    await refreshPush();
+  } catch (error) {
+    show(error.message || "桌面提醒设置失败", "error");
+  } finally {
+    push.busy = false;
+  }
+}
+async function onTestPush() {
+  if (push.busy) return;
+  push.busy = true;
+  try {
+    await testPush();
+    show("测试通知已发送", "success");
+  } catch (error) {
+    show(error.message || "测试通知发送失败", "error");
+  } finally {
+    push.busy = false;
+  }
+}
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 const summary = computed(() =>
@@ -102,7 +150,10 @@ function goPage(target) {
   }
 }
 
-onMounted(() => load(1));
+onMounted(() => {
+  load(1);
+  refreshPush();
+});
 // 通知标题/正文由服务端按语言返回，切换语言后重新拉取。
 watch(language, () => load(1));
 </script>
@@ -121,6 +172,36 @@ watch(language, () => load(1));
     </div>
 
     <AlertBox :tone="notice.tone" :message="notice.message" />
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">桌面提醒</h2>
+          <p class="muted">训练任务到期或多天未练习时，发一条浏览器通知。只在你开启后生效。</p>
+        </div>
+      </div>
+      <div class="push-row">
+        <span class="push-state">
+          {{ !push.supported ? "当前浏览器不支持桌面提醒" : push.subscribed ? "已开启" : "未开启" }}
+        </span>
+        <button
+          class="btn btn-secondary"
+          type="button"
+          :disabled="push.busy || !push.supported"
+          @click="togglePush"
+        >
+          {{ push.busy ? "处理中…" : push.subscribed ? "关闭提醒" : "开启提醒" }}
+        </button>
+        <button
+          class="btn btn-ghost btn-small"
+          type="button"
+          :disabled="push.busy || !push.subscribed"
+          @click="onTestPush"
+        >
+          发送测试
+        </button>
+      </div>
+    </div>
 
     <div class="card">
       <div class="card-head">
@@ -164,6 +245,19 @@ watch(language, () => load(1));
 </template>
 
 <style scoped>
+.push-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.push-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 @media (max-width: 760px) {
   .page-head {
     flex-direction: column;

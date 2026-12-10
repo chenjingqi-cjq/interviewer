@@ -72,7 +72,7 @@ function request(options) {
       method: method,
       data: opts.data || {},
       header: header,
-      timeout: 15000,
+      timeout: opts.timeout || 15000,
       success: function (res) {
         const status = res.statusCode;
         const body = res.data;
@@ -110,11 +110,16 @@ function request(options) {
         failed.status = status;
         reject(failed);
       },
-      fail: function () {
+      fail: function (err) {
+        // 区分超时与断网：弱网下给出可执行的提示，而不是笼统的失败。
+        const raw = (err && err.errMsg) || '';
+        const message = /timeout/i.test(raw)
+          ? '请求超时，网络较弱，请稍后重试'
+          : '网络异常，请检查网络连接后重试';
         if (!opts.silent) {
-          wx.showToast({ title: '网络异常，请检查后端服务', icon: 'none' });
+          wx.showToast({ title: message, icon: 'none' });
         }
-        const networkError = new Error('网络异常，请检查网络或后端服务');
+        const networkError = new Error(message);
         networkError.code = 'NETWORK_ERROR';
         reject(networkError);
       }
@@ -145,7 +150,7 @@ function upload(url, filePath, formData, options) {
       name: opts.name || 'file',
       formData: formData || {},
       header: header,
-      timeout: 30000,
+      timeout: opts.timeout || 30000,
       success: function (res) {
         let body = res.data;
         try {
