@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import { getWeeklyReport } from "@/api/index.js";
+import { getPracticeStreak, getWeeklyReport } from "@/api/index.js";
 import { localeState } from "@/i18n/index.js";
 import { DIMENSION_LABELS_EN } from "@/utils/labels.js";
 
 const data = ref(null);
+const streak = ref(null);
 const loading = ref(true);
 const errorMessage = ref("");
 const english = computed(() => localeState.locale === "en");
@@ -32,6 +33,11 @@ async function load() {
   errorMessage.value = "";
   try {
     data.value = await getWeeklyReport();
+    try {
+      streak.value = await getPracticeStreak();
+    } catch (_error) {
+      streak.value = null;
+    }
   } catch (error) {
     errorMessage.value = error.message || "本周报告加载失败";
   } finally {
@@ -48,7 +54,7 @@ onMounted(load);
       <header class="page-head">
         <p class="kicker mono">本周训练报告</p>
         <h1>这一周，你练得怎么样？</h1>
-        <p class="sub">只看最近 7 天：练习量、分数变化、最该补的技能，以及训练计划完成度。</p>
+        <p class="sub">最近 7 天的练习量、分数变化、薄弱技能和训练完成情况。</p>
       </header>
 
       <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
@@ -79,11 +85,16 @@ onMounted(load);
             <strong>{{ data.wrong_open }}</strong>
             <span class="stat-hint">错题本</span>
           </div>
+          <div class="stat">
+            <span class="stat-label mono">连续练习</span>
+            <strong>{{ streak ? streak.current : "—" }} 天</strong>
+            <span class="stat-hint">{{ streak ? `最长 ${streak.longest} 天` : "暂无记录" }}</span>
+          </div>
         </div>
 
         <div v-if="!hasData" class="empty-card">
           <p class="empty-title">本周还没有完成的面试</p>
-          <p class="muted">去练一场，下周这里就会有你的分数变化和薄弱技能。</p>
+          <p class="muted">先练一场，下周就能看到分数变化和薄弱技能。</p>
           <router-link class="btn btn-primary btn-large" to="/upload">开始一场面试</router-link>
         </div>
 
@@ -125,7 +136,7 @@ onMounted(load);
 
             <section class="panel">
               <div class="panel-head">
-                <h2>下周只做三件事</h2>
+                <h2>下周先做这几件</h2>
               </div>
               <ol class="next-list">
                 <li v-if="data.weak_skills[0]">把「{{ data.weak_skills[0].name }}」相关错题重练一遍。</li>

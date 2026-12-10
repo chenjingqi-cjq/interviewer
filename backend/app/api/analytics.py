@@ -11,6 +11,7 @@ import time
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from ..db import db_session
 from ..models import error_response
 from ..services import analytics
 from .auth import optional_user
@@ -124,6 +125,18 @@ def report_event(
         user_id = user["id"]
     if anon_id:
         props["anon_id"] = anon_id
+
+    # interview_id 必须属于当前用户，避免伪造他人面试的完成/查看事件污染统计。
+    if payload.interview_id is not None:
+        if user_id is None:
+            return error_response("LOGIN_REQUIRED", "该事件需要登录后上报", 401)
+        with db_session() as conn:
+            owned = conn.execute(
+                "SELECT 1 FROM interviews WHERE id = ? AND user_id = ?",
+                (payload.interview_id, user_id),
+            ).fetchone()
+        if owned is None:
+            return error_response("NOT_FOUND", "面试不存在或无权访问", 404)
 
     analytics.record_event(
         user_id,

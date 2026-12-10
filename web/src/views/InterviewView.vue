@@ -12,6 +12,14 @@ import { ensureConsents } from "@/composables/useConsents.js";
 import { useInterviewMedia } from "@/composables/useInterviewMedia.js";
 import { useRealtimeVoice } from "@/composables/useRealtimeVoice.js";
 import { useServerAsr } from "@/composables/useServerAsr.js";
+import {
+  getMicStream,
+  getPreferredMicId,
+  getPreferredSpeakerId,
+  listAudioDevices,
+  setPreferredMicId,
+  setPreferredSpeakerId,
+} from "@/utils/audioDevices.js";
 import { useUiStore } from "@/stores/ui.js";
 import {
   CATEGORY_NAMES,
@@ -48,6 +56,60 @@ const narration = ref("");
 // 本场语言：决定语音识别语种与题目播报音色。
 const interviewLanguage = ref("zh");
 const asrLang = computed(() => (interviewLanguage.value === "zh" ? "zh-CN" : "en-US"));
+
+const audioDevices = reactive({ inputs: [], outputs: [], outputSelectable: true });
+async function refreshAudioDevices(requestPermission = false) {
+  // 显式点“刷新设备”时申请一次麦克风权限：浏览器授权后才会返回真实设备 id 与名称，
+  // 否则扬声器下拉里只有“系统默认”，用户无法切到耳机等设备。
+  if (requestPermission === true && navigator.mediaDevices?.getUserMedia) {
+    try {
+      const stream = await getMicStream();
+      stream.getTracks().forEach((track) => track.stop());
+    } catch (_error) {
+      show("未获得麦克风权限，设备列表可能只显示系统默认。", "warning");
+    }
+  }
+  const data = await listAudioDevices();
+  audioDevices.inputs = data.inputs;
+  audioDevices.outputs = data.outputs;
+  audioDevices.outputSelectable = data.outputSelectable;
+}
+async function chooseMic(deviceId) {
+  setPreferredMicId(deviceId);
+  // 选了具体麦克风时确认服务端识别是否可用：可用才走“所选设备录音”链路。
+  if (deviceId && !serverAsr.available.value) {
+    serverAsr.detect().catch(() => {});
+  }
+  // 实时语音通道在建连时就确定了上行模式，换麦克风需要按新模式重连。
+  if (realtimeActive.value) {
+    const wasListening = rtStatus.value === "listening";
+    stopSpeechForTransition();
+    disconnectRealtime();
+    nextTick(async () => {
+      if (!speechTarget.value) return;
+      await connectRealtime(speechTarget.value);
+      if (wasListening) beginRealtimeListen();
+    });
+    return;
+  }
+  if (recognizing.value || serverAsr.recording.value) {
+    stopSpeechInput();
+    nextTick(() => startSpeechInput());
+  }
+}
+async function chooseSpeaker(deviceId) {
+  setPreferredSpeakerId(deviceId);
+  if (!audioDevices.outputSelectable) {
+    show("当前浏览器不支持在页面内切换扬声器，请用系统声音设置选择设备。", "warning");
+    return;
+  }
+  if (!deviceId) return;
+  const applied = await media.applySpeakerToCurrentAudio();
+  show(
+    applied ? "已切换扬声器，正在播放的语音已转到新设备。" : "已保存，下一次播报使用该扬声器。",
+    "info",
+  );
+}
 
 const media = useInterviewMedia({
   onNotice: (message, tone, ttl) => show(message, tone || "warning"),
@@ -91,6 +153,8 @@ const waitText = ref(""); // 评分等待提示（含已等待秒数）
 
 /* ---------------- 计时（锚定截止时间，后台节流不说谎） ---------------- */
 let timerHandle = null;
+// 超时自动提交遇到“上一动作未完成”时的重试句柄。
+let autoSubmitRetry = null;
 let timerDeadline = null;
 let timerFired = false;
 let timerPausedRemaining = null;
@@ -170,7 +234,7 @@ function stopWait() {
 /* ---------------- 动作闸门（提交/跳过/结束/重录/追问 串行） ---------------- */
 function beginAction() {
   if (actionInFlight.value) {
-    holdNotice("上一个操作还在处理中，请等它完成后再操作。", "warning", 2500);
+    holdNotice("上一步还没完成，稍等一下。", "warning", 2500);
     return false;
   }
   actionInFlight.value = true;
@@ -225,6 +289,36 @@ const percent = computed(() => (total.value ? clamp(Math.round((answeredCount.va
 const currentQuestion = computed(() => (data.value && data.value.current_question) || null);
 const settings = computed(() => (data.value && data.value.settings) || {});
 const persona = computed(() => personaOf(settings.value.persona || "warm_hr"));
+// 双面试官：主问用当前音色，交叉追问换第二个音色，听感上能区分两个人。
+// 表达力实时信号：本地按作答文本与语音时长估算，每秒刷新一次。
+const nowTick = ref(0);
+let signalTimer = null;
+const FILLER_WORDS = ["嗯", "呃", "啊", "那个", "就是说"];
+const liveSignal = computed(() => {
+  nowTick.value;
+  const delivery = media.getDelivery ? media.getDelivery() : {};
+  const text = String(answerText.value || "");
+  const chars = text.replace(/\s/g, "").length;
+  let fillers = 0;
+  FILLER_WORDS.forEach((word) => {
+    fillers += text.split(word).length - 1;
+  });
+  const spokenMs = Number(delivery.speechMs || 0) + Number(delivery.pauseMs || 0);
+  const elapsed = delivery.active && delivery.startedAt ? Date.now() - delivery.startedAt : 0;
+  const duration = spokenMs || elapsed;
+  const rate = chars && duration > 3000 ? Math.round((chars / duration) * 60000) : null;
+  return {
+    active: Boolean(delivery.active || chars),
+    rate,
+    pauses: Number(delivery.pauseCount || 0),
+    fillers,
+  };
+});
+const panelEnabled = computed(() => settings.value.panel === true);
+const panelSecondVoice = computed(() => {
+  const primary = settings.value.voice || "female_warm";
+  return primary === "male_calm" ? "female_warm" : "male_calm";
+});
 let openingSpoken = false;
 const strictTiming = computed(() => settings.value.strict_timing !== false);
 const jobTitle = computed(() => (data.value && data.value.job_title) || "模拟面试");
@@ -272,6 +366,7 @@ const configChips = computed(() =>
     settings.value.dynamic_followup === false ? "固定题目" : "动态追问",
     strictTiming.value ? "严格计时" : "宽松计时",
     settings.value.video_recording ? "视频录制" : "",
+    panelEnabled.value ? "双面试官" : "",
     voiceSelected.value ? "语音问答" : "",
     realtimeActive.value ? "实时语音" : "",
     DIFFICULTY_LABELS[data.value && data.value.difficulty] || "",
@@ -534,6 +629,7 @@ const rt = useRealtimeVoice();
 const {
   status: rtStatus,
   connected: rtConnected,
+  error: rtError,
   finalText: rtFinalText,
   partial: rtPartial,
   reply: rtReply,
@@ -544,6 +640,8 @@ const {
   disconnect: rtDisconnect,
   startListening: rtStartListening,
   stopListening: rtStopListening,
+  startPcm: rtStartPcm,
+  stopPcm: rtStopPcm,
   finishTurn: rtFinishTurn,
   interrupt: rtInterrupt,
 } = rt;
@@ -554,9 +652,17 @@ let realtimeBase = "";
 let realtimeSubmitting = false;
 let realtimeNoticeShown = false;
 let realtimeTurnSeen = 0;
+// 服务端 PCM 上行时，识别结果要等 turn.end 之后才回传；
+// 这期间不能按状态变化提前提交，否则会拿空答案去评分。
+let pcmTurnPending = false;
 
 const realtimeMode = computed(() =>
   ["quick", "standard"].includes(String((data.value && data.value.mode) || "")),
+);
+// 选了具体麦克风且服务端识别可用时，实时通道改走服务端 PCM 上行，让所选设备真正生效。
+// 浏览器自带 SpeechRecognition 无法指定输入设备，只能由系统默认麦克风采集。
+const realtimeAsrMode = computed(() =>
+  Boolean(getPreferredMicId()) && serverAsr.available.value ? "server" : "browser",
 );
 const realtimeActive = computed(
   () =>
@@ -565,7 +671,7 @@ const realtimeActive = computed(
     !realtimeFailed.value &&
     phase.value === "ready" &&
     Boolean(speechTarget.value) &&
-    Boolean(media.recognitionSupported) &&
+    (Boolean(media.recognitionSupported) || realtimeAsrMode.value === "server") &&
     media.consent().media,
 );
 const realtimeOn = computed(() => realtimeActive.value && rtConnected.value);
@@ -582,24 +688,29 @@ const voiceCorrections = computed(() => (realtimeOn.value ? [] : transcriptCorre
 
 function disconnectRealtime() {
   realtimeInterim.value = "";
+  pcmTurnPending = false;
   rtDisconnect();
 }
 
-function connectRealtime(target) {
+async function connectRealtime(target) {
   if (!target) return;
-  rtConnect({
+  // 建连前确认识别能力：选了麦克风但探测还没回来时先等一次，避免又走系统默认设备。
+  if (getPreferredMicId() && !serverAsr.available.value) {
+    await serverAsr.detect().catch(() => {});
+  }
+  return rtConnect({
     interviewId: Number(id.value) || null,
     questionIndex: target.idx,
     topic: jobTitle.value,
     question: target.text,
-    asrMode: "browser",
+    asrMode: realtimeAsrMode.value,
     mode: "ack",
     ttsVoice: settings.value.voice || "female_warm",
     ttsRate: Number(settings.value.rate) || 1,
     language: interviewLanguage.value,
   }).then(() => {
     if (realtimeActive.value) {
-      voiceHint.value = "实时语音已就绪：直接说话，点麦克风可打断面试官。";
+      voiceHint.value = "可以直接说话。想插话，点麦克风。";
     }
   }).catch(() => {
     realtimeFailed.value = true;
@@ -614,6 +725,23 @@ function beginRealtimeListen() {
   if (rtSpeaking.value) rtInterrupt();
   realtimeBase = (pending.value ? followUpText.value : answerText.value).trim();
   media.markDeliveryStart();
+  // 服务端 PCM 上行：使用用户在设置里选择的麦克风，真正支持耳机等信号源。
+  if (realtimeAsrMode.value === "server") {
+    rtStartPcm().then(() => {
+      if (rtStatus.value === "listening") {
+        media.markDeliverySpeechStart();
+        voiceHint.value = "正在使用所选麦克风收音，说完后点「说完了」提交。";
+        return;
+      }
+      voiceHint.value = "所选麦克风无法启动，已改用浏览器识别（系统默认麦克风）。";
+      rtStartListening({
+        lang: asrLang.value,
+        onSpeechStart: () => media.markDeliverySpeechStart(),
+        onSpeechEnd: () => media.markDeliverySpeechEnd(),
+      });
+    });
+    return;
+  }
   rtStartListening({
     lang: asrLang.value,
     onSpeechStart: () => media.markDeliverySpeechStart(),
@@ -637,6 +765,22 @@ watch(
   },
 );
 
+/** 实时作答结束后的统一提交：浏览器识别与服务端 PCM 共用。 */
+function submitRealtimeAnswer() {
+  const text = (pending.value ? followUpText.value : answerText.value).trim();
+  if (text.length < 20) {
+    show("再多说一点（至少 20 字）再提交。", "warning");
+    return;
+  }
+  if (paused.value || actionInFlight.value || realtimeSubmitting || timerFired) return;
+  realtimeSubmitting = true;
+  const task = pending.value ? onSubmitFollowUp() : onSubmitAnswer();
+  // 提交失败时允许用户再次自动提交，避免一次网络异常后麦克风一直“卡住”。
+  Promise.resolve(task).finally(() => {
+    realtimeSubmitting = false;
+  });
+}
+
 // 实时识别结果追加式同步到答题框，手动续说不会覆盖已说内容。
 watch([rtFinalText, rtPartial], () => {
   if (!realtimeActive.value) return;
@@ -653,19 +797,28 @@ watch([rtFinalText, rtPartial], () => {
 // WS 同时生成一句口语化确认，二者互不阻塞。
 watch(rtStatus, (value, previous) => {
   if (!realtimeActive.value) return;
-  if (previous !== "listening" || value !== "thinking") return;
-  const text = (pending.value ? followUpText.value : answerText.value).trim();
-  if (text.length < 20) {
-    show("回答再补充一点（至少 20 字）再提交。", "warning");
+  if (pcmTurnPending) {
+    // PCM 轮次：服务端若返回“没有识别到内容”，状态会直接回到 ready，此时取消等待。
+    if (value === "ready") {
+      pcmTurnPending = false;
+      if (rtError.value) show(rtError.value, "warning");
+    }
     return;
   }
-  if (paused.value || actionInFlight.value || realtimeSubmitting || timerFired) return;
-  realtimeSubmitting = true;
-  const task = pending.value ? onSubmitFollowUp() : onSubmitAnswer();
-  // 提交失败时允许用户再次自动提交，避免一次网络异常后麦克风一直“卡住”。
-  Promise.resolve(task).finally(() => {
-    realtimeSubmitting = false;
-  });
+  if (previous !== "listening" || value !== "thinking") return;
+  submitRealtimeAnswer();
+});
+
+// PCM 上行的识别结果在 turn.end 之后才回传：拿到最终文本后再提交评分。
+watch(rtFinalText, (value) => {
+  if (!pcmTurnPending || !realtimeActive.value) return;
+  const final = String(value || "").trim();
+  if (!final) return;
+  pcmTurnPending = false;
+  const merged = realtimeBase && final ? `${realtimeBase} ${final}` : realtimeBase || final;
+  if (pending.value) followUpText.value = merged;
+  else answerText.value = merged;
+  submitRealtimeAnswer();
 });
 
 // 服务端未配置 TTS 时，用浏览器播报兜底面试官的这句回应。
@@ -838,10 +991,19 @@ watch(id, () => {
 });
 onMounted(() => {
   window.addEventListener("keydown", handleGlobalKeydown);
+  navigator.mediaDevices?.addEventListener?.("devicechange", refreshAudioDevices);
   serverAsr.detect().catch(() => {});
+  refreshAudioDevices();
+  signalTimer = window.setInterval(() => {
+    nowTick.value += 1;
+  }, 1000);
   load();
 });
-onUnmounted(cleanup);
+onUnmounted(() => {
+  navigator.mediaDevices?.removeEventListener?.("devicechange", refreshAudioDevices);
+  if (signalTimer) window.clearInterval(signalTimer);
+  cleanup();
+});
 
 // 极速体验：题目出现后自动聚焦回答框，减少操作步骤（语音作答时也可直接点麦克风）。
 watch(
@@ -1012,15 +1174,45 @@ function setPaused(next) {
   }
 }
 
+/* 写接口幂等冲突：题目已切换或已提交时，刷新到服务端最新进度而不是报错。 */
+async function refreshAfterConflict(error) {
+  if (
+    !error ||
+    (error.code !== "QUESTION_CHANGED" && error.code !== "QUESTION_ALREADY_ANSWERED")
+  ) {
+    return false;
+  }
+  const fresh = await getInterview(id.value).catch(() => null);
+  if (fresh) applyInterview(fresh, true);
+  stopWait();
+  show("该题已提交或进度已更新，已为你刷新最新状态。", "info");
+  return true;
+}
+
 /* ---------------- 提交 / 跳过 / 结束 / 重录 / 追问 ---------------- */
 async function submitWithTimeout(payload) {
   if (timerFired) return;
-  if (!beginAction()) return;
+  if (!beginAction()) {
+    // 上一动作还没结束：稍后重试，避免超时自动提交被静默丢弃。
+    if (autoSubmitRetry === null) {
+      autoSubmitRetry = window.setTimeout(() => {
+        autoSubmitRetry = null;
+        submitWithTimeout(payload);
+      }, 1000);
+    }
+    return;
+  }
   stopSpeechForTransition();
   timerFired = true;
   clearTimer();
   startWait("作答时间已到，正在自动提交…");
   const outgoing = { ...payload };
+  if (outgoing.question_index === undefined && currentQuestion.value && !("follow_up_answer" in outgoing) && !("follow_up2_answer" in outgoing)) {
+    outgoing.question_index = currentQuestion.value.idx;
+  }
+  if (outgoing.question_index === undefined && pending.value) {
+    outgoing.question_index = pending.value.idx;
+  }
   if (!("follow_up_answer" in outgoing) && !("follow_up2_answer" in outgoing)) {
     const delivery = media.takeDelivery(outgoing.answer || "");
     if (delivery) outgoing.delivery = delivery;
@@ -1045,6 +1237,7 @@ async function submitWithTimeout(payload) {
     announceProgress(fresh, true);
   } catch (error) {
     stopWait();
+    if (await refreshAfterConflict(error)) return;
     show(`自动提交失败：${error.message}`);
     timerFired = false;
   } finally {
@@ -1063,7 +1256,7 @@ async function onSubmitAnswer() {
   timerFired = true;
   startWait("正在提交回答…");
   try {
-    const payload = { answer };
+    const payload = { answer, question_index: currentQuestion.value.idx };
     if (codeRequired.value) payload.code = codeText.value.trim();
     const delivery = media.takeDelivery(answer);
     if (delivery) payload.delivery = delivery;
@@ -1084,6 +1277,7 @@ async function onSubmitAnswer() {
     announceProgress(fresh);
   } catch (error) {
     stopWait();
+    if (await refreshAfterConflict(error)) return;
     showError(error);
     timerFired = false;
   } finally {
@@ -1101,7 +1295,9 @@ async function onSkip() {
   stopSpeechForTransition();
   startWait("正在跳过本题并进入下一题…");
   try {
-    const result = await skipInterview(id.value);
+    const result = await skipInterview(id.value, {
+      question_index: currentQuestion.value ? currentQuestion.value.idx : undefined,
+    });
     media.resetTranscript();
     clearDraft("q", currentQuestion.value.idx);
     if (media.consent().media) {
@@ -1134,6 +1330,7 @@ async function onSkip() {
     announceProgress(fresh);
   } catch (error) {
     stopWait();
+    if (await refreshAfterConflict(error)) return;
     showError(error);
   } finally {
     endAction();
@@ -1173,7 +1370,13 @@ async function onRetake() {
   stopSpeechForTransition();
   startWait("正在回到本题作答状态…");
   try {
-    await retakeInterview(id.value);
+    const retakeTarget = [...questions.value]
+      .reverse()
+      .find((item) => String(item.answer_text || "").trim());
+    await retakeInterview(
+      id.value,
+      retakeTarget ? { question_index: retakeTarget.idx } : null,
+    );
     const fresh = await getInterview(id.value);
     stopWait();
     if (fresh.status === "finished") {
@@ -1184,6 +1387,7 @@ async function onRetake() {
     show("已回到本题，可重新作答。", "info");
   } catch (error) {
     stopWait();
+    if (await refreshAfterConflict(error)) return;
     showError(error);
   } finally {
     endAction();
@@ -1203,8 +1407,8 @@ async function onSubmitFollowUp() {
   try {
     const payload =
       pending.value.round === 2
-        ? { answer: "", follow_up2_answer: answer }
-        : { answer: "", follow_up_answer: answer };
+        ? { answer: "", follow_up2_answer: answer, question_index: pending.value.idx }
+        : { answer: "", follow_up_answer: answer, question_index: pending.value.idx };
     const result = await submitAnswer(id.value, payload);
     setFeedback(result);
     media.resetTranscript();
@@ -1219,6 +1423,7 @@ async function onSubmitFollowUp() {
     announceProgress(fresh);
   } catch (error) {
     stopWait();
+    if (await refreshAfterConflict(error)) return;
     showError(error);
     timerFired = false;
   } finally {
@@ -1301,6 +1506,9 @@ function speakQuestion(text, { withIntro = true, target = speechTarget.value, re
   }
   media.speakText(content, {
     allowBargeIn: replay,
+    voice: panelEnabled.value
+      ? (target && target.followUp ? panelSecondVoice.value : settings.value.voice)
+      : undefined,
     onEnd: () => {
       narration.value = "";
       maybeAutoListen();
@@ -1313,6 +1521,14 @@ function replaySpeech() {
     media.setSpokenKey(speechTarget.value.key);
   }
 }
+function testVoiceSample() {
+  const text =
+    interviewLanguage.value === "zh"
+      ? "你好，我是本场面试官。这是一段音色试听，用来确认音量、语速和扬声器是否正常。"
+      : "Hello, this is your interviewer. This is a short voice check for volume, speed and speaker.";
+  media.speakText(text, { allowBargeIn: false });
+}
+
 function toggleSpeech(checked) {
   media.setSpeechPrefs({ speechOn: checked });
   if (checked && speechTarget.value) {
@@ -1330,6 +1546,8 @@ function startSpeechInput() {
     show("请先听完面试官的题目，再开始作答。", "info");
     return;
   }
+  // 授权后设备列表才会带出真实 deviceId。
+  window.setTimeout(refreshAudioDevices, 1200);
   // 重听时用户要作答：先停掉播报再收音。
   if (narration.value === "replay") {
     narration.value = "";
@@ -1339,18 +1557,32 @@ function startSpeechInput() {
     beginRealtimeListen();
     return;
   }
-  if (!media.recognitionSupported) {
+  const targetId = pending.value ? `follow-up-input-${pending.value.idx}` : "answer-input";
+  // 明确选了麦克风且服务端识别可用时，优先用所选设备录音；
+  // 浏览器自带 SpeechRecognition 只能使用系统默认输入设备。
+  const useSelectedMic = Boolean(getPreferredMicId()) && serverAsr.available.value;
+  if (!media.recognitionSupported || useSelectedMic) {
     serverAsr
       .start()
       .then(() => {
-        voiceHint.value = "正在录音，说完后点「说完了」提交。";
+        voiceHint.value = useSelectedMic
+          ? "正在使用所选麦克风录音，说完后点「说完了」提交。"
+          : "正在录音，说完后点「说完了」提交。";
       })
       .catch((error) => {
+        // 服务端录音失败且浏览器识别可用时回退，避免完全无法语音作答。
+        if (useSelectedMic && media.recognitionSupported) {
+          const el = document.getElementById(targetId);
+          if (el) {
+            media.bindRecognition(el);
+            voiceHint.value = "所选麦克风无法录音，已改用浏览器识别（系统默认麦克风）。";
+            return;
+          }
+        }
         show((error && error.message) || "录音启动失败，请改用文字作答。", "warning");
       });
     return;
   }
-  const targetId = pending.value ? `follow-up-input-${pending.value.idx}` : "answer-input";
   const el = document.getElementById(targetId);
   if (el) media.bindRecognition(el);
 }
@@ -1365,7 +1597,15 @@ function appendSpeechText(text) {
 }
 function stopSpeechForTransition() {
   narration.value = "";
-  if (realtimeActive.value && rtStatus.value === "listening") rtStopListening();
+  if (realtimeActive.value) {
+    // PCM 与浏览器识别共用同一状态位，停止方式不同：PCM 关掉音频链路即可。
+    if (realtimeAsrMode.value === "server") {
+      pcmTurnPending = false;
+      rtStopPcm(false);
+    } else if (rtStatus.value === "listening") {
+      rtStopListening();
+    }
+  }
   const wasRecognizing = recognizing.value || serverAsr.recording.value;
   media.stopRecognition();
   serverAsr.cancel();
@@ -1404,12 +1644,21 @@ function onVoiceStart() {
 async function onVoiceFinish() {
   dismissFeedback();
   if (realtimeActive.value && rtStatus.value === "listening") {
+    // PCM 上行的文字要等服务端转写，这里不能先用空文本做长度校验；
+    // 结束本轮后由 rtFinalText 监听器拿到最终文本再校验与提交。
+    if (realtimeAsrMode.value === "server") {
+      media.markDeliverySpeechEnd();
+      pcmTurnPending = true;
+      rtStopPcm(true);
+      return;
+    }
     const text = (pending.value ? followUpText.value : answerText.value).trim();
     if (text.length < 20) {
       rtStopListening();
-      show("回答再补充一点（至少 20 字）再提交。", "warning");
+      show("再多说一点（至少 20 字）再提交。", "warning");
       return;
     }
+    media.markDeliverySpeechEnd();
     // 先让 WS 生成口语化确认，状态切到 thinking 后由监听器并行提交评分。
     rtFinishTurn();
     return;
@@ -1461,7 +1710,12 @@ function handleEnterSubmit(event, submit) {
 function isTypingTarget(target) {
   if (!target || typeof target.closest !== "function") return false;
   if (target.isContentEditable) return true;
-  return Boolean(target.closest("input, textarea, [contenteditable]"));
+  // 按钮/链接等可交互元素上的空格属于浏览器默认激活行为，不能被全局快捷键吞掉。
+  return Boolean(
+    target.closest(
+      "input, textarea, [contenteditable], button, a, select, summary, [role='button']",
+    ),
+  );
 }
 function handleGlobalKeydown(event) {
   if (event.repeat) return;
@@ -1515,6 +1769,10 @@ function cleanup() {
     track("interview_abandon", { index: currentQuestion.value ? currentQuestion.value.idx : null });
   }
   clearTimer();
+  if (autoSubmitRetry !== null) {
+    window.clearTimeout(autoSubmitRetry);
+    autoSubmitRetry = null;
+  }
   clearElapsedTimer();
   stopWait();
   dismissFeedback();
@@ -1713,7 +1971,7 @@ function difficultyClass(difficulty) {
                 <span class="msg-avatar" aria-hidden="true">{{ item.role === "ai" ? "AI" : "你" }}</span>
                 <div class="msg-body">
                   <span class="msg-name">{{ item.role === "ai" ? "AI 求职面试官" : "你 · 候选人" }}</span>
-                  <p class="msg-text">{{ item.text }}</p>
+                  <p class="msg-text" data-no-i18n>{{ item.text }}</p>
                 </div>
               </article>
             </div>
@@ -1741,13 +1999,13 @@ function difficultyClass(difficulty) {
 
           <form v-if="currentQuestion && !pending" id="answer-form" class="compose" novalidate @submit.prevent="onSubmitAnswer">
             <div class="compose-head">
-              <label class="compose-label" for="answer-input">我的回答</label>
+              <label class="compose-label" :for="voiceRoomActive ? 'answer-input-standard' : 'answer-input'">我的回答</label>
               <span class="compose-count">{{ answerCount }} 字</span>
               <span v-if="!answerValid" class="compose-warn">回答至少 20 字</span>
               <span v-if="answerDraftRestored" class="compose-note">已恢复上次未提交的内容</span>
               <span v-if="timeoutHintVisible" class="compose-note">作答时间已到，仍可继续作答，完成后请手动提交</span>
             </div>
-            <textarea id="answer-input" v-model="answerText" rows="2" :disabled="paused" placeholder="请结合具体经历展开回答，建议覆盖背景、方案与结果" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitAnswer)"></textarea>
+            <textarea :id="voiceRoomActive ? 'answer-input-standard' : 'answer-input'" v-model="answerText" rows="2" :disabled="paused" placeholder="请结合具体经历展开回答，建议覆盖背景、方案与结果" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitAnswer)"></textarea>
             <div v-if="codeRequired" class="compose-code">
               <div class="compose-head">
                 <label class="compose-label" for="code-input">代码文本（技术双考核）</label>
@@ -1815,11 +2073,11 @@ function difficultyClass(difficulty) {
 
           <div v-else-if="pending && pendingQuestion && pendingFollowUp" class="compose">
             <div class="compose-head">
-              <label class="compose-label" :for="`follow-up-input-${pendingQuestion.idx}`">{{ pending.round === 2 ? "追问 2" : "追问" }}回答</label>
+              <label class="compose-label" :for="voiceRoomActive ? `follow-up-input-standard-${pendingQuestion.idx}` : `follow-up-input-${pendingQuestion.idx}`">{{ pending.round === 2 ? "追问 2" : "追问" }}回答</label>
               <span class="compose-count">{{ followUpCount }} 字</span>
               <span v-if="followUpDraftRestored" class="compose-note">已恢复上次未提交的内容</span>
             </div>
-            <textarea :id="`follow-up-input-${pendingQuestion.idx}`" v-model="followUpText" rows="2" :disabled="paused" :placeholder="`请补充${pending.round === 2 ? '追问 2' : '追问'}的回答（至少 20 字）`" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitFollowUp)"></textarea>
+            <textarea :id="voiceRoomActive ? `follow-up-input-standard-${pendingQuestion.idx}` : `follow-up-input-${pendingQuestion.idx}`" v-model="followUpText" rows="2" :disabled="paused" :placeholder="`请补充${pending.round === 2 ? '追问 2' : '追问'}的回答（至少 20 字）`" @input="growTextarea" @keydown.enter="(event) => handleEnterSubmit(event, onSubmitFollowUp)"></textarea>
             <div v-if="canUseVoiceInput()" class="live-transcript">
               <div class="lt-head">
                 <span class="lt-title">实时转写</span>
@@ -1902,10 +2160,25 @@ function difficultyClass(difficulty) {
 
           <section class="side-card">
             <h3 class="side-title">实时信号</h3>
-            <div class="signal-empty">
-              <span class="signal-empty-title">暂无实时信号</span>
-              <span class="signal-empty-text">语速 / 停顿 / 填充词由后端统计，本场暂无可用数据。</span>
+            <div v-if="liveSignal.active" class="signal-grid">
+              <div class="signal-item">
+                <span>语速</span>
+                <strong>{{ liveSignal.rate === null ? "—" : liveSignal.rate }}</strong>
+                <span>字/分</span>
+              </div>
+              <div class="signal-item">
+                <span>停顿</span>
+                <strong>{{ liveSignal.pauses }}</strong>
+                <span>次</span>
+              </div>
+              <div class="signal-item">
+                <span>口头禅</span>
+                <strong>{{ liveSignal.fillers }}</strong>
+                <span>次</span>
+              </div>
             </div>
+            <p v-else class="signal-empty-text">开始作答后，这里会显示本地估算的语速、停顿与口头禅。</p>
+            <p class="signal-hint">本地估算，提交后以报告统计为准。</p>
           </section>
 
           <details v-if="!isQuick || voiceSelected" id="media-tools" class="side-card side-details">
@@ -1931,11 +2204,43 @@ function difficultyClass(difficulty) {
                     <option :value="1.15">快速</option>
                   </select>
                   <button type="button" class="btn btn-ghost btn-small" :disabled="!speechTarget" @click="replaySpeech">试听 / 播报当前题</button>
+                  <button type="button" class="btn btn-ghost btn-small" @click="testVoiceSample">试听音色</button>
                   <span v-if="voiceActual" class="media-hint">当前音色：{{ voiceActual }}</span>
                 </template>
                 <span v-else-if="media.speechSupported" class="media-hint">已关闭 AI 评估授权，题目不会自动播报。</span>
                 <span v-else class="media-hint">当前浏览器不支持语音播报，已降级为纯文本。</span>
               </div>
+              <div class="media-row">
+                <label class="media-field">
+                  <span>麦克风</span>
+                  <select
+                    aria-label="选择麦克风"
+                    :value="getPreferredMicId()"
+                    @change="chooseMic($event.target.value)"
+                  >
+                    <option value="">系统默认</option>
+                    <option v-for="(item, index) in audioDevices.inputs" :key="item.deviceId" :value="item.deviceId">
+                      {{ item.label || `麦克风 ${index + 1}` }}
+                    </option>
+                  </select>
+                </label>
+                <label class="media-field">
+                  <span>扬声器</span>
+                  <select
+                    aria-label="选择扬声器"
+                    :value="getPreferredSpeakerId()"
+                    :disabled="!audioDevices.outputSelectable"
+                    @change="chooseSpeaker($event.target.value)"
+                  >
+                    <option value="">{{ audioDevices.outputSelectable ? "系统默认" : "不支持选择" }}</option>
+                    <option v-for="(item, index) in audioDevices.outputs" :key="item.deviceId" :value="item.deviceId">
+                      {{ item.label || `扬声器 ${index + 1}` }}
+                    </option>
+                  </select>
+                </label>
+                <button type="button" class="btn btn-ghost btn-small" @click="refreshAudioDevices(true)">刷新设备</button>
+              </div>
+              <p class="media-hint">选了具体麦克风后，实时语音与服务端识别会用该设备录音；浏览器自带识别仍由系统默认麦克风采集。面试官语音（服务端合成）走所选扬声器，浏览器朗读由系统默认设备决定；未授权麦克风时设备列表可能只显示“系统默认”。</p>
               <div class="media-row">
                 <label class="media-toggle">
                   <input type="checkbox" :checked="ui.display.subtitles" @change="toggleSubtitles($event.target.checked)">
@@ -1961,13 +2266,13 @@ function difficultyClass(difficulty) {
               <div class="media-row">
                 <template v-if="media.cameraSupported && media.consent().media">
                   <button type="button" class="btn btn-ghost btn-small" @click="toggleCamera">{{ cameraOn ? "关闭摄像头" : "开启摄像头" }}</button>
-                  <span v-if="recordOn" class="badge badge-ongoing">录制中</span>
+                  <span v-if="recordOn && cameraOn" class="badge badge-ongoing">录制中</span>
                   <a v-if="recordingUrl" class="btn btn-ghost btn-small" download="interview-recording.webm" :href="recordingUrl">下载录像</a>
                   <video ref="videoEl" class="camera-preview" :class="{ hidden: !cameraOn }" autoplay playsinline muted></video>
-                  <span v-if="cameraFailed" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
+                  <span v-if="cameraFailed" class="media-hint">这里用文字作答，也会生成六维报告</span>
                   <span v-else class="media-hint">{{ cameraOn ? cameraHint : (settings.video_recording ? '已开启视频录制：开启摄像头后会录制，结束后上传服务器保存并按留存策略到期清理，同时在浏览器留存一份副本。' : '开启后仅本地预览，用于练习仪态，不上传、不录制。') }}</span>
                 </template>
-                <span v-else-if="media.consent().media" class="media-hint">当前环境用文字作答，同样生成六维报告</span>
+                <span v-else-if="media.consent().media" class="media-hint">这里用文字作答，也会生成六维报告</span>
                 <span v-else class="media-hint">已关闭音视频采集，当前为纯文本作答模式。</span>
               </div>
               <div v-if="voiceHint" class="media-hint" role="status">{{ voiceHint }}</div>
@@ -1983,7 +2288,7 @@ function difficultyClass(difficulty) {
 
           <section class="side-card">
             <h3 class="side-title">说明</h3>
-            <p class="side-note">语音播报 / 字幕 / 语音作答 / 摄像头预览为可选功能。语音识别可能使用浏览器厂商的在线服务；录音与画面默认仅本地处理。</p>
+            <p class="side-note">语音播报、字幕、语音作答和摄像头预览都是可选项。语音识别可能走浏览器厂商的在线服务；录音和画面默认只在本机处理。</p>
             <p v-if="textFallback" class="side-note">当前环境用文字作答，同样生成六维报告。</p>
             <div class="side-chips">
               <span v-for="(chip, index) in configChips" :key="index" class="side-chip">{{ chip }}</span>
@@ -1998,7 +2303,7 @@ function difficultyClass(difficulty) {
         <div class="pause-panel">
           <p class="pause-kicker">已暂停</p>
           <p class="pause-title">面试已暂停</p>
-          <p class="pause-text">倒计时已挂起，回答输入已禁用；点击下方按钮继续。</p>
+          <p class="pause-text">倒计时已暂停，回答框已锁定。点下面的按钮继续。</p>
           <button type="button" class="room-btn room-btn-primary" @click="setPaused(false)">继续面试</button>
         </div>
       </div>
@@ -3312,6 +3617,39 @@ function difficultyClass(difficulty) {
   line-height: 1.6;
 }
 
+.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.signal-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--room-solid) 14%, transparent);
+  border-radius: 6px;
+}
+
+.signal-item span {
+  color: var(--room-faint);
+  font-size: 10.5px;
+}
+
+.signal-item strong {
+  color: var(--room-solid);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.signal-hint {
+  margin: 8px 0 0;
+  color: var(--room-faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
 .side-note {
   margin: 0 0 6px;
   color: var(--room-faint);
@@ -3386,6 +3724,14 @@ function difficultyClass(difficulty) {
 
 .media-toggle input[type="checkbox"] {
   accent-color: var(--cue-jade);
+}
+
+.media-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--room-ink);
+  font-size: 12px;
 }
 
 .tools-body select {

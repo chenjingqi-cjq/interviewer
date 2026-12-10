@@ -846,6 +846,14 @@ def admin_question_quality(
     }
 
 
+def _csv_safe(value) -> str:
+    """Excel 打开 CSV 时，以公式字符开头的单元格可能被执行；前置单引号中和。"""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 @router.get("/questions/export")
 def admin_export_questions(_admin: dict = Depends(require_permission_view("questions"))):
     """导出全部题库为 CSV（带 BOM，便于 Excel 打开）。"""
@@ -858,15 +866,15 @@ def admin_export_questions(_admin: dict = Depends(require_permission_view("quest
     writer.writerow(CSV_HEADERS)
     for row in rows:
         writer.writerow([
-            row["text"],
-            row["hint"],
-            row["reference_answer"],
-            row["type"],
-            row["difficulty"],
-            "|".join(loads(row["skill_tags_json"], []) or []),
-            row["domain"],
-            (row["industry"] if "industry" in row.keys() else "") or "",
-            (row["job_family"] if "job_family" in row.keys() else "") or "",
+            _csv_safe(row["text"]),
+            _csv_safe(row["hint"]),
+            _csv_safe(row["reference_answer"]),
+            _csv_safe(row["type"]),
+            _csv_safe(row["difficulty"]),
+            _csv_safe("|".join(loads(row["skill_tags_json"], []) or [])),
+            _csv_safe(row["domain"]),
+            _csv_safe((row["industry"] if "industry" in row.keys() else "") or ""),
+            _csv_safe((row["job_family"] if "job_family" in row.keys() else "") or ""),
         ])
     payload = ("\ufeff" + buffer.getvalue()).encode("utf-8")
     return Response(

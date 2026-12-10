@@ -450,15 +450,15 @@ onBeforeUnmount(() => {
 
         <h1 class="login-headline">
           <template v-if="adminMode">运营后台<span class="login-hl">登录</span></template>
-          <template v-else>把每一次面试<br />都<span class="login-hl">当成彩排</span></template>
+          <template v-else>面试前，<br /><span class="login-hl">彩排一遍</span></template>
         </h1>
         <p class="login-lede">
-          {{ adminMode ? "仅限运营后台账号，登录后直接进入管理后台。" : "语音实时模拟、结构化评分与可执行改进建议，练到心里有底再上场。" }}
+          {{ adminMode ? "仅限运营后台账号，登录后直接进入管理后台。" : "语音模拟真实面试，答完给评分和逐题改法。练到不慌，再上场。" }}
         </p>
         <ul v-if="!adminMode" class="login-points">
-          <li><span class="dot dot-jade"></span>AI 追问，像真实面试官一样</li>
-          <li><span class="dot dot-signal"></span>多维评分，逐题复盘</li>
-          <li><span class="dot dot-amber"></span>岗位题库，覆盖主流方向</li>
+          <li><span class="dot dot-jade"></span>会追问，像真实面试官</li>
+          <li><span class="dot dot-signal"></span>六维评分，逐题复盘</li>
+          <li><span class="dot dot-amber"></span>主流岗位都有题库</li>
         </ul>
       </aside>
 

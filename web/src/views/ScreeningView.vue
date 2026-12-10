@@ -45,7 +45,11 @@ const missingSkills = computed(() => listOf(result.value.missing_skills));
 const risks = computed(() => listOf(result.value.risks));
 const summary = computed(() => result.value.summary || "暂无结论摘要");
 const details = computed(() => (Array.isArray(result.value.details) ? result.value.details : []));
-const engineLabel = computed(() => (result.value.engine === "llm" ? "LLM 生成" : "规则引擎"));
+const engineLabel = computed(() => {
+  if (result.value.engine === "llm") return "LLM 生成";
+  if (result.value.engine === "mock") return "模拟引擎";
+  return "规则引擎";
+});
 const filename = computed(() => resume.value.filename || "上次上传的简历");
 const createdAt = computed(() => formatDate(result.value.created_at || (stored.value && stored.value.saved_at)));
 
@@ -93,7 +97,7 @@ onMounted(() => {});
     <template v-if="!stored">
       <div class="empty-state">
         <div class="empty-title">请先上传简历并生成筛选报告</div>
-        <p class="empty-text">筛选报告保存在当前会话中。请先上传简历、填写岗位 JD，再点击「生成筛选报告」。</p>
+        <p class="empty-text">先上传简历、填好岗位 JD，再生成筛选报告。</p>
         <div class="actions">
           <button type="button" class="btn btn-primary" @click="router.push('/upload')">返回上传页</button>
         </div>
@@ -103,7 +107,7 @@ onMounted(() => {});
       <div class="page-head">
         <div>
           <h1>筛选报告</h1>
-          <p class="page-sub">基于简历与岗位 JD 的量化匹配结论，确认后即可开始模拟面试。</p>
+          <p class="page-sub">简历和 JD 的匹配结果。确认后开始面试。</p>
         </div>
         <div class="actions">
           <router-link class="btn btn-secondary" to="/upload">重新上传</router-link>
@@ -169,7 +173,7 @@ onMounted(() => {});
         <div class="card-head">
           <div>
             <h2 class="card-title">维度明细</h2>
-            <p class="muted">各维度得分与计算说明</p>
+            <p class="muted">每个维度怎么算、得了多少分</p>
           </div>
         </div>
         <p v-if="!details.length" class="muted">暂无维度明细</p>

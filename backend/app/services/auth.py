@@ -113,6 +113,11 @@ def create_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def hash_token(token: str) -> str:
+    """会话表只存令牌哈希：数据库或备份泄露不能直接拿来登录。"""
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
+
+
 def _parse_ts(value) -> datetime | None:
     try:
         return datetime.fromisoformat(value)
@@ -170,7 +175,7 @@ def create_session(
         "last_seen_at, expires_at, revoked) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
         (
             user_id,
-            token,
+            hash_token(token),
             label,
             (user_agent or "")[:400],
             now.isoformat(timespec="seconds"),
@@ -189,7 +194,17 @@ def resolve_session(conn, token: str):
     """校验令牌并滑动续期，返回用户行；失效时返回 None。"""
     if not token:
         return None
-    row = conn.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone()
+    hashed = hash_token(token)
+    row = conn.execute("SELECT * FROM sessions WHERE token = ?", (hashed,)).fetchone()
+    if row is None:
+        # 兼容升级前已签发的明文令牌：命中后立即迁移为哈希存储。
+        row = conn.execute(
+            "SELECT * FROM sessions WHERE token = ?", (token,)
+        ).fetchone()
+        if row is not None:
+            conn.execute(
+                "UPDATE sessions SET token = ? WHERE id = ?", (hashed, row["id"])
+            )
     if row is None:
         return None
     if row["revoked"]:
@@ -262,7 +277,8 @@ def issue_code(conn, phone: str, purpose: str = "login") -> dict:
     if os.environ.get("DEBUG") == "1":
         logger.debug("sms_code_issued phone=%s purpose=%s code=%s", phone, purpose, code)
     else:
-        logger.info("sms_code_issued phone=%s purpose=%s", phone, purpose)
+        masked = f"{phone[:3]}****{phone[-4:]}" if len(phone) >= 7 else "***"
+        logger.info("sms_code_issued phone=%s purpose=%s", masked, purpose)
     return {
         "code": code,
         "expires_in": CODE_TTL_SECONDS,

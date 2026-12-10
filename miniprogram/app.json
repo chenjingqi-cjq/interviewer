@@ -6,6 +6,7 @@
     "pages/report/report",
     "pages/interview/interview",
     "pages/growth/growth",
+    "pages/training/training",
     "pages/profile/profile"
   ],
   "window": {

@@ -45,8 +45,9 @@ def get_shared_report(token: str):
             "ORDER BY id DESC LIMIT 1",
             (interview["id"],),
         ).fetchone()
-        if not report:
-            return error_response("NOT_FOUND", "报告不存在", 404)
+        report_status = report["status"] if report and "status" in report.keys() else "ready"
+        if not report or report_status != "ready":
+            return error_response("NOT_FOUND", "报告尚未生成完成", 404)
         question_rows = conn.execute(
             "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
             (interview["id"],),

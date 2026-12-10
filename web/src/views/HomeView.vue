@@ -448,14 +448,14 @@ async function markDone(planId) {
             <svg class="eyebrow-spark" viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true" focusable="false">
               <path d="M6 0l1.4 4.6L12 6 7.4 7.4 6 12 4.6 7.4 0 6l4.6-1.4z" />
             </svg>
-            {{ t("AI 求职面试官 · 语音实时模拟", "AI Interview Coach · Real-time voice mock interviews") }}
+            {{ t("AI 求职面试官 · 语音模拟面试", "AI interview practice with voice") }}
           </span>
           <h1 id="hero-title" class="hero-title">
-            {{ t("把每一次面试，", "Rehearse every interview,") }}<br />
-            {{ t("提前", "before it ") }}<span class="hero-hl">{{ t("练一遍", "happens") }}</span>{{ t("。", ".") }}
+            {{ t("面试前，", "Practice the interview") }}<br />
+            <span class="hero-hl">{{ t("先练一遍", "before the real one") }}</span>{{ t("。", ".") }}
           </h1>
           <p class="hero-sub">
-            {{ t("选个岗位，答 5 道题。AI 会追问，答完能看到哪里没说清。", "Pick a role, answer 5 questions. AI follows up, and you'll see what was unclear.") }}
+            {{ t("选个岗位，答 5 道题。答完看报告：哪句没说清，下一句怎么改。", "Pick a role. Answer 5 questions. Then see which answers were unclear and how to fix them.") }}
           </p>
           <div class="start">
             <div class="start-head">
@@ -519,7 +519,7 @@ async function markDone(planId) {
 
         <div class="hero-stage">
           <span class="live-badge mono">{{ proof.label }}</span>
-          <a class="proof-card" :href="`#${proof.href}`" aria-label="查看排练笔记">
+          <a class="proof-card" :href="`#${proof.href}`">
             <div class="proof-head">
               <span class="proof-live"><i aria-hidden="true"></i>{{ proof.title }}</span>
               <span class="proof-meta mono">{{ proof.sample ? "只读示例" : "最新一场" }}</span>
@@ -625,7 +625,7 @@ async function markDone(planId) {
                   </a>
                 </div>
               </template>
-              <p v-else class="p-empty">完成第一场模拟面试后，这里会展示得分与复盘入口。</p>
+              <p v-else class="p-empty">还没有练习记录。先练一场，分数和复盘会出现在这里。</p>
             </template>
           </article>
 
@@ -726,7 +726,7 @@ async function markDone(planId) {
 
             <div class="verdict">
               <span class="label">AI 总评</span>
-              <p>结论清楚、结构完整；把量化结果补上，这一场就能进下一轮。</p>
+              <p>结论清楚、结构完整。把数字补上，这一场就能进下一轮。</p>
             </div>
             <span class="report-go mono" aria-hidden="true">查看完整报告 →</span>
           </a>
@@ -734,11 +734,11 @@ async function markDone(planId) {
 
         <div class="report-copy">
           <span class="eyebrow">报告样例</span>
-          <h3 class="report-h3">每题都标出原话、扣分点和改写版本。</h3>
+          <h3 class="report-h3">每题标出你的原话、扣分点和改法。</h3>
           <ul class="check-list">
-            <li>每题标注：哪一句是有效证据，哪一句是空话</li>
-            <li>给出可以直接照读的改写版本</li>
-            <li>六维评分之外，指出下一场最该补的一个短板</li>
+            <li>哪句是有效证据，哪句是空话</li>
+            <li>给出一版能直接照着说的改法</li>
+            <li>除了六维分，还告诉你下一场先补哪个短板</li>
             <li>报告 3 分钟内生成，可导出 PDF</li>
           </ul>
           <a class="btn btn-primary" href="#/report/sample">看示例报告</a>
@@ -775,7 +775,7 @@ async function markDone(planId) {
       <div class="wrap">
         <div class="sec-head">
           <div>
-            <h2 class="sec-title sec-title-sm">上手前，先搞清楚这三件事。</h2>
+            <h2 class="sec-title sec-title-sm">开始前，先看这三条。</h2>
           </div>
         </div>
         <div class="faq-list">
@@ -797,8 +797,8 @@ async function markDone(planId) {
       <div class="wrap">
         <div class="cta">
           <div class="cta-body">
-            <h2 class="cta-title">5 道题，先把话说清楚。</h2>
-            <p class="cta-sub">选岗位后直接开始，答完生成报告；不用注册，也不用上传简历。</p>
+            <h2 class="cta-title">先答 5 题，看看哪里没说清。</h2>
+            <p class="cta-sub">选岗位就能开始，答完出报告。不注册也能练。</p>
           </div>
           <div class="cta-actions">
             <a class="btn btn-signal btn-large" href="#/start">先练 5 题<span class="btn-arrow" aria-hidden="true">→</span></a>

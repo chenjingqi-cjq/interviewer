@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 
 from ..resume_parser import match_skills
 from .base import NormalizedPosition
@@ -59,6 +60,12 @@ def _pick(row: dict, field: str) -> str:
     return ""
 
 
+def _safe_http_url(value: str) -> str:
+    """岗位原始链接只允许 http/https，阻断 javascript: 等存储型 XSS。"""
+    text = (value or "").strip()
+    return text if re.match(r"^https?://", text, re.IGNORECASE) else ""
+
+
 def _split_skills(value: str) -> list[str]:
     if not value:
         return []
@@ -89,7 +96,7 @@ def positions_from_rows(rows: list[dict], source: str) -> list[NormalizedPositio
         if key in seen:
             continue
         seen.add(key)
-        source_url = _pick(row, "source_url")
+        source_url = _safe_http_url(_pick(row, "source_url"))
         source_ref = _pick(row, "source_ref") or source_url or f"{title}|{company}"
         items.append(
             NormalizedPosition(

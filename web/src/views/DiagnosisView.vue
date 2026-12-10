@@ -38,7 +38,11 @@ const language = computed(() => (localeState.locale === "en" ? "en" : "zh"));
 const overall = computed(() => Math.round(Number(data.value && data.value.overall_score) || 0));
 const dimensions = computed(() => (data.value && data.value.dimensions) || {});
 const labels = computed(() => (data.value && data.value.dimension_labels) || {});
-const engineLabel = computed(() => (data.value && data.value.engine === "llm" ? "LLM 生成" : "规则引擎"));
+const engineLabel = computed(() => {
+  if (data.value && data.value.engine === "llm") return "LLM 生成";
+  if (data.value && data.value.engine === "mock") return "模拟引擎";
+  return "规则引擎";
+});
 const highlights = computed(() => listOf(data.value && data.value.highlights));
 const strengths = computed(() => listOf(data.value && data.value.strengths));
 const weaknesses = computed(() => listOf(data.value && data.value.weaknesses));
@@ -129,7 +133,7 @@ watch(language, () => load(false));
           <div class="card-head">
             <div>
               <h2 class="card-title">五维评分</h2>
-              <p class="muted">基于规则对简历的结构、排版与内容质量做量化评估。</p>
+              <p class="muted">按规则检查简历的结构、排版和内容。</p>
             </div>
           </div>
           <div class="diagnosis-dimensions">

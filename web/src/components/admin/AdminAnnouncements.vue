@@ -67,6 +67,7 @@ function toInputTime(value) {
 
 /* ---- 新建 / 编辑 ---- */
 const modalOpen = ref(false);
+const saving = ref(false);
 const editing = ref(null);
 const form = reactive({
   title: "",
@@ -103,6 +104,7 @@ function openEdit(item) {
 }
 
 async function submit() {
+  if (saving.value) return;
   if (!form.title.trim() || !form.content.trim()) {
     showError({ message: "请填写公告标题与内容" });
     return;
@@ -116,6 +118,7 @@ async function submit() {
     starts_at: form.starts_at,
     ends_at: form.ends_at,
   };
+  saving.value = true;
   try {
     if (editing.value) {
       await updateAdminAnnouncement(editing.value.id, payload);
@@ -128,6 +131,8 @@ async function submit() {
     reload();
   } catch (error) {
     showError(error);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -277,7 +282,7 @@ async function remove(item) {
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" @click="modalOpen = false">取消</button>
-      <button type="button" class="btn btn-primary" @click="submit">{{ editing ? "保存" : "创建" }}</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="submit">{{ saving ? "提交中…" : editing ? "保存" : "创建" }}</button>
     </template>
   </AdminModal>
 </template>

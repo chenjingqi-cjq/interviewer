@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 import time
 import urllib.error
@@ -114,6 +115,66 @@ def log_fallback(stage: str, reason: str) -> None:
     logger.warning("llm_fallback stage=%s reason=%s", stage, reason)
 
 
+def _mock_json(stage: str, system: str, user: str) -> dict:
+    """离线 mock 引擎：按环节返回结构合法的确定性结果。
+
+    只用于本地联调与评测，不产生外部请求；结果可复现，便于验证降级与标注链路。
+    """
+    is_en = "English" in (system or "")
+    if stage == "question_generation":
+        # 从「原题目」列表中提取题干，原样返回，等价于“不改写”。
+        texts = re.findall(r"^\d+\.\s*\[[^\]]+\]\s*(.+)$", user or "", re.MULTILINE)
+        return {"questions": [{"text": text.strip()} for text in texts if text.strip()]}
+    if stage == "answer_scoring":
+        answer = (user or "").split("候选人回答：")[-1] if "候选人回答：" in (user or "") else (user or "")
+        if "Candidate answer:" in (user or ""):
+            answer = (user or "").split("Candidate answer:")[-1]
+        length = len(answer.strip())
+        score = max(50, min(85, 58 + length // 60))
+        if is_en:
+            return {
+                "score": score,
+                "strengths": ["Answer covers the core question", "Structure is easy to follow"],
+                "improvements": ["Add one quantified result", "Spell out your own action"],
+                "follow_up": {"text": "Can you give a concrete number for the result?"},
+            }
+        return {
+            "score": score,
+            "strengths": ["回答了问题核心", "结构清楚，能顺着听下去"],
+            "improvements": ["补一个量化结果", "把个人动作说具体"],
+            "follow_up": {"text": "能具体说一个数字结果吗？"},
+        }
+    if stage == "report_summary":
+        if is_en:
+            return {
+                "strengths": ["Answers stay on topic", "Most answers follow a clear structure"],
+                "weaknesses": ["Quantified results are thin", "Some answers stop before the outcome"],
+                "suggestions": ["Add one metric to each project story", "Rehearse a 90-second version of your strongest story"],
+            }
+        return {
+            "strengths": ["回答基本切题", "多数题目结构清楚"],
+            "weaknesses": ["量化结果偏少", "部分回答停在过程，没有说结果"],
+            "suggestions": ["每个项目补一个数字结果", "把最强的一段经历压到 90 秒再练一遍"],
+        }
+    if stage == "screening":
+        return {
+            "score": 62,
+            "matched_skills": [],
+            "missing_skills": [],
+            "risks": ["mock 引擎仅用于联调，匹配结果不代表真实评估"],
+            "summary": "mock 引擎：结构可跑通，结论仅用于联调。",
+            "verdict": "hold",
+            "details": [
+                {"name": "技能匹配", "score": 24, "max": 40, "note": "mock 预估值"},
+                {"name": "经验匹配", "score": 16, "max": 25, "note": "mock 预估值"},
+                {"name": "项目与成果", "score": 12, "max": 20, "note": "mock 预估值"},
+                {"name": "教育与证书", "score": 6, "max": 10, "note": "mock 预估值"},
+                {"name": "稳定性与表达", "score": 4, "max": 5, "note": "mock 预估值"},
+            ],
+        }
+    return {}
+
+
 def _extract_json(content: str) -> dict:
     text = content.strip()
     if text.startswith("```"):
@@ -164,6 +225,20 @@ def complete_json(
     输入/输出摘要截断 200 字符，日志失败不影响主流程。
     """
     scene = _scene_of(stage)
+    if engine_mode() in {"mock", "test"}:
+        started = time.perf_counter()
+        result = _mock_json(stage, system, user)
+        ai_log.log_ai_call(
+            scene,
+            model="mock",
+            prompt_version=prompt_version,
+            input_summary=user,
+            output_summary=json.dumps(result, ensure_ascii=False),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            status="success",
+            interview_id=interview_id,
+        )
+        return result
     key = api_key()
     if not key and not is_local_ft():
         ai_log.log_ai_call(

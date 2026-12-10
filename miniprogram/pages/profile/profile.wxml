@@ -29,9 +29,25 @@
   </view>
 
   <view class="card">
+    <view class="card-title">训练</view>
+    <view class="entry-row" data-tab="weekly" bindtap="goTraining">
+      <text class="entry-name">本周训练报告</text>
+      <text class="entry-arrow">›</text>
+    </view>
+    <view class="entry-row" data-tab="plan" bindtap="goTraining">
+      <text class="entry-name">训练计划</text>
+      <text class="entry-arrow">›</text>
+    </view>
+    <view class="entry-row" data-tab="wrong" bindtap="goTraining">
+      <text class="entry-name">错题本</text>
+      <text class="entry-arrow">›</text>
+    </view>
+  </view>
+
+  <view class="card">
     <view class="card-title">关于</view>
     <view class="about-text">AI 面试官小程序 {{version}}，与 Web 端共用同一后端账号与数据，记录仅本人可见。</view>
-    <view class="about-text">面试作答、简历上传、训练计划等完整功能请在 Web 端使用；小程序提供登录、面试记录查看与报告阅读。</view>
+    <view class="about-text">小程序支持登录、面试练习、报告阅读、本周训练、训练计划与错题复习；简历上传请在 Web 端使用。</view>
   </view>
 
   <button class="btn btn-danger logout-btn" bindtap="logout" disabled="{{loading}}">退出登录</button>

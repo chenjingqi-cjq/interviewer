@@ -165,7 +165,7 @@ const compareBusy = ref(false);
 const historyBusy = ref(false);
 function beginAction() {
   if (historyBusy.value) {
-    show("上一个操作还在处理中，请等它完成后再操作。", "warning");
+    show("上一步还没完成，稍等一下。", "warning");
     return false;
   }
   historyBusy.value = true;
@@ -271,16 +271,22 @@ async function loadJobTitles() {
     jobTitleCache.value = [];
   }
 }
+let trendSeq = 0;
+
 async function loadTrend() {
+  const seq = ++trendSeq;
   trendLoading.value = true;
   trendError.value = "";
   try {
-    trend.value = await listScoreTrend(filters.value.jobTitle.trim(), 10);
+    const data = await listScoreTrend(filters.value.jobTitle.trim(), 10);
+    if (seq !== trendSeq) return;
+    trend.value = data;
   } catch (error) {
+    if (seq !== trendSeq) return;
     trendError.value = error.message;
     trend.value = null;
   } finally {
-    trendLoading.value = false;
+    if (seq === trendSeq) trendLoading.value = false;
   }
 }
 async function loadWeakPoints() {
@@ -521,7 +527,7 @@ onMounted(() => {
     <div class="page-head">
       <div>
         <h1>历史记录</h1>
-        <p class="page-sub">回看已上传简历与模拟面试，可继续作答或查看报告。</p>
+        <p class="page-sub">看已上传的简历和练过的面试，接着答或看报告。</p>
       </div>
       <div class="actions">
         <router-link class="btn btn-secondary" to="/growth">成长曲线</router-link>
@@ -543,7 +549,7 @@ onMounted(() => {
       <div v-else-if="!resumes.length" class="list">
         <div class="empty-state">
           <div class="empty-title">暂无简历</div>
-          <p class="empty-text">先上传一份简历，就能生成筛选报告并开始模拟面试。</p>
+          <p class="empty-text">上传简历后，可以生成筛选报告，也可以直接开始面试。</p>
           <div class="actions"><router-link class="btn btn-primary" to="/upload">去上传简历</router-link></div>
         </div>
       </div>
@@ -649,7 +655,7 @@ onMounted(() => {
       <div v-else-if="!interviews.length" class="list">
         <div class="empty-state">
           <div class="empty-title">暂无面试记录</div>
-          <p class="empty-text">上传简历并生成筛选报告后，即可开始一对一模拟面试。</p>
+          <p class="empty-text">上传简历、生成筛选报告，就可以开始面试。</p>
           <div class="actions"><router-link class="btn btn-primary" to="/upload">去新建面试</router-link></div>
         </div>
       </div>
@@ -744,7 +750,7 @@ onMounted(() => {
       <div class="card-head">
         <div>
           <h2 class="card-title">分数趋势</h2>
-          <p class="muted">最近 10 次同岗位（或全部已完成）面试的总分与六维变化。</p>
+          <p class="muted">最近 10 次同岗位面试的总分和六维变化；没有同岗位就取全部已完成。</p>
         </div>
       </div>
       <div id="score-trend">
@@ -777,13 +783,13 @@ onMounted(() => {
       <div class="card-head">
         <div>
           <h2 class="card-title">薄弱知识点排行</h2>
-          <p class="muted">跨全部已完成面试汇总，分数越低越优先补齐；显示最近一次相对最早一次的变化。</p>
+          <p class="muted">汇总全部已完成面试。分数越低越该先补；右侧是最早到最近的变化。</p>
         </div>
       </div>
       <div id="weak-points">
         <p v-if="weakLoading" class="muted">加载中…</p>
         <p v-else-if="weakError" class="muted">{{ weakError }}</p>
-        <p v-else-if="!weakPoints.length" class="muted">暂无足够数据，完成 2–3 次面试后会自动汇总薄弱知识点。</p>
+        <p v-else-if="!weakPoints.length" class="muted">数据还不够。完成 2–3 次面试后，这里会汇总薄弱知识点。</p>
         <div v-else class="knowledge-list">
           <div v-for="(item, idx) in weakPoints" :key="idx" class="knowledge-row">
             <div class="knowledge-top">

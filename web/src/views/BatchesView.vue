@@ -42,6 +42,7 @@ const batch = ref(null);
 const detailLoading = ref(false);
 const detailError = ref(null);
 let pollTimer = null;
+let unmounted = false;
 
 function stopPolling() {
   if (pollTimer) {
@@ -59,14 +60,15 @@ async function pollDetail() {
   detailError.value = null;
   try {
     const data = await getBatch(batchId.value);
+    if (unmounted) return;
     batch.value = data;
-    if (data.status !== "finished") {
+    if (data.status !== "finished" && !unmounted) {
       pollTimer = setTimeout(pollDetail, 2000);
     }
   } catch (error) {
-    detailError.value = error;
+    if (!unmounted) detailError.value = error;
   } finally {
-    detailLoading.value = false;
+    if (!unmounted) detailLoading.value = false;
   }
 }
 
@@ -261,7 +263,10 @@ onMounted(() => {
   }
 });
 
-onUnmounted(stopPolling);
+onUnmounted(() => {
+  unmounted = true;
+  stopPolling();
+});
 </script>
 
 <template>

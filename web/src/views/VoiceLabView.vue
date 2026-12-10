@@ -37,6 +37,7 @@ const {
 const STATUS_LABELS = {
   idle: "未连接",
   connecting: "连接中",
+  reconnecting: "重连中",
   ready: "就绪",
   listening: "正在聆听",
   thinking: "思考中",
@@ -46,7 +47,7 @@ const STATUS_LABELS = {
 
 const statusText = computed(() => STATUS_LABELS[status.value] || status.value);
 const listening = computed(() => status.value === "listening");
-const busy = computed(() => ["connecting", "thinking", "streaming"].includes(status.value));
+const busy = computed(() => ["connecting", "reconnecting", "thinking", "streaming"].includes(status.value));
 const canListen = computed(() => mode.value === "browser" && !busy.value);
 
 async function connectVoice() {
@@ -85,7 +86,7 @@ onUnmounted(() => disconnect());
   <section class="rt-page">
     <header class="rt-head">
       <p class="rt-kicker">实时语音</p>
-      <h1>实时语音链路预览</h1>
+      <h1>实时语音预览</h1>
       <p class="rt-sub">
         WebSocket 网关 + 流式 LLM + 流式 TTS。主面试流程已接入 ack 模式；评分与落库仍走原面试流程。
       </p>

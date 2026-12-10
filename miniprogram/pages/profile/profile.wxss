@@ -70,6 +70,29 @@
   white-space: nowrap;
 }
 
+.entry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 0;
+  border-bottom: 1px solid #f1f3f9;
+}
+
+.entry-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.entry-name {
+  font-size: 27rpx;
+  color: #1c2434;
+}
+
+.entry-arrow {
+  color: #8a94a8;
+  font-size: 30rpx;
+}
+
 .about-text {
   margin-bottom: 12rpx;
   font-size: 26rpx;

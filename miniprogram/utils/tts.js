@@ -9,6 +9,23 @@ let statusCache = null;
 let audioCtx = null;
 let currentKey = '';
 const fileCache = {};
+const MAX_CACHE_FILES = 40;
+
+/** 本地缓存只保留最近 40 条，避免长期使用占满小程序文件空间。 */
+function pruneCache() {
+  const keys = Object.keys(fileCache);
+  if (keys.length <= MAX_CACHE_FILES) return;
+  const fs = wx.getFileSystemManager();
+  keys.slice(0, keys.length - MAX_CACHE_FILES).forEach(function (key) {
+    const filePath = fileCache[key];
+    delete fileCache[key];
+    try {
+      fs.unlink({ filePath: filePath, fail: function () {} });
+    } catch (error) {
+      // 文件已不存在时忽略。
+    }
+  });
+}
 
 function authHeader() {
   const token = getToken();
@@ -143,6 +160,7 @@ function speak(text, options) {
       })
       .then(function (filePath) {
         fileCache[key] = filePath;
+        pruneCache();
         play(filePath, opts.onEnded);
         currentKey = key;
         return true;

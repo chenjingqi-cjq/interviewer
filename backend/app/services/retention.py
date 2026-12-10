@@ -181,6 +181,21 @@ def _purge_user(conn, user_id: int) -> None:
             f"DELETE FROM batch_items WHERE batch_id IN ({placeholders})", batch_ids
         )
 
+    # 用户创建的班级：连同其他成员的成员关系一起删除，避免留下无主班级。
+    class_ids = [
+        row[0]
+        for row in conn.execute(
+            "SELECT id FROM classes WHERE owner_id = ?", (user_id,)
+        ).fetchall()
+    ]
+    if class_ids:
+        placeholders = ",".join("?" for _ in class_ids)
+        conn.execute(
+            f"DELETE FROM class_members WHERE class_id IN ({placeholders})",
+            class_ids,
+        )
+        conn.execute("DELETE FROM classes WHERE owner_id = ?", (user_id,))
+
     # 录像：先删磁盘文件，再删元数据。
     purge_recordings(conn, "user_id = ?", (user_id,))
     for table in (
@@ -196,6 +211,11 @@ def _purge_user(conn, user_id: int) -> None:
         "analytics_events",
         "audit_logs",
         "user_consents",
+        "wrong_questions",
+        "user_agent_memory",
+        "push_subscriptions",
+        "question_feedback",
+        "class_members",
     ):
         conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -250,6 +270,16 @@ def cleanup() -> dict:
             "DELETE FROM login_codes WHERE used = 1 OR expires_at < ?",
             (pending_cutoff,),
         ).rowcount
+        # 微信 OAuth 的 state/ticket 都是短期一次性凭证，过期后不能无限留在库里。
+        oauth_cutoff = (now - timedelta(days=1)).isoformat(timespec="seconds")
+        oauth_states_deleted = conn.execute(
+            "DELETE FROM oauth_states WHERE used = 1 OR created_at < ?",
+            (oauth_cutoff,),
+        ).rowcount
+        oauth_tickets_deleted = conn.execute(
+            "DELETE FROM oauth_tickets WHERE used = 1 OR created_at < ?",
+            (oauth_cutoff,),
+        ).rowcount
         run_cutoff = (now - timedelta(days=RUN_RETENTION_DAYS)).isoformat(
             timespec="seconds"
         )
@@ -279,6 +309,8 @@ def cleanup() -> dict:
         "recording_tmp_deleted": tmp_deleted,
         "sessions_deleted": sessions_deleted,
         "codes_deleted": codes_deleted,
+        "oauth_states_deleted": oauth_states_deleted,
+        "oauth_tickets_deleted": oauth_tickets_deleted,
         "runs_deleted": runs_deleted,
         "orphan_rows_deleted": orphan_rows,
         "orphan_files_deleted": orphan_files,

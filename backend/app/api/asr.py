@@ -9,9 +9,10 @@ import logging
 from fastapi import APIRouter, Depends, File, UploadFile
 from starlette.concurrency import run_in_threadpool
 
+from ..db import db_session
 from ..models import error_response
 from ..services import asr
-from .auth import current_user
+from .auth import av_capture_revoked, current_user
 
 router = APIRouter(prefix="/api/asr", tags=["asr"])
 logger = logging.getLogger("app.asr")
@@ -37,9 +38,16 @@ async def transcribe(
     """接收一段录音并返回文本；客户端负责在录音结束后调用一次。"""
     if not asr.is_configured():
         return error_response("ASR_UNAVAILABLE", "未配置语音识别服务", 503)
+    with db_session() as conn:
+        if av_capture_revoked(conn, user["id"]):
+            return error_response(
+                "CONSENT_REVOKED", "已撤回音视频采集授权，无法转写录音", 403
+            )
     content_type = (file.content_type or "").strip().lower()
     if content_type and not content_type.startswith(ALLOWED_PREFIXES):
         return error_response("INVALID_AUDIO", "不支持的音频格式", 422)
+    if file.size is not None and file.size > MAX_AUDIO_BYTES:
+        return error_response("AUDIO_TOO_LARGE", "录音过长，请控制在 10MB 以内", 413)
     data = await file.read()
     if not data:
         return error_response("EMPTY_AUDIO", "录音内容为空，请重新录制", 422)

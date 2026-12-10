@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import threading
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -26,6 +28,7 @@ from ..services.auth import (
     clear_login_failures,
     create_session,
     hash_password,
+    hash_token,
     issue_code,
     login_lock_seconds,
     record_login_failure,
@@ -35,6 +38,30 @@ from ..services.auth import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+_IP_LOCK = threading.Lock()
+_IP_HITS: dict[str, list[float]] = {}
+_IP_BUCKET_SOFT_CAP = 5000
+
+
+def _ip_limited(request: Request, scope: str, limit: int, window_seconds: int = 60):
+    """认证入口的 IP 级限流：阻止撞库、批量建号与验证码轰炸。"""
+    host = request.client.host if request.client else "unknown"
+    key = f"{scope}:{host}"
+    now = time.time()
+    with _IP_LOCK:
+        hits = [item for item in _IP_HITS.get(key, []) if item > now - window_seconds]
+        if len(hits) >= limit:
+            _IP_HITS[key] = hits
+            return error_response("RATE_LIMITED", "操作过于频繁，请稍后再试", 429)
+        hits.append(now)
+        _IP_HITS[key] = hits
+        if len(_IP_HITS) > _IP_BUCKET_SOFT_CAP:
+            for extra_key in list(_IP_HITS):
+                bucket = _IP_HITS.get(extra_key) or []
+                if not bucket or bucket[-1] <= now - window_seconds * 5:
+                    _IP_HITS.pop(extra_key, None)
+    return None
 
 DEFAULT_GUEST_LIMIT = 2
 PHONE_CODE_PURPOSES = ("login", "bind")
@@ -545,6 +572,9 @@ def _handle_wechat_callback(kind: str, code: str, state: str) -> RedirectRespons
 
 @router.post("/register")
 def register(payload: RegisterRequest, request: Request):
+    limited = _ip_limited(request, "register", 10)
+    if limited is not None:
+        return limited
     username = payload.username.strip()
     if not username:
         return error_response("INVALID_ARGUMENT", "用户名不能为空", 422)
@@ -552,6 +582,9 @@ def register(payload: RegisterRequest, request: Request):
         return error_response(
             "TERMS_REQUIRED", "请先阅读并同意《用户协议》与《隐私政策》", 422
         )
+    # Agent API 的内部账号使用 agent_ 前缀，普通注册不允许抢占。
+    if username.lower().startswith("agent_"):
+        return error_response("USERNAME_UNAVAILABLE", "该用户名不可用", 409)
     nickname = (payload.nickname or "").strip() or username
     with db_session() as conn:
         if not as_bool(get_setting(conn, "allow_register"), True):
@@ -562,7 +595,8 @@ def register(payload: RegisterRequest, request: Request):
             "SELECT 1 FROM users WHERE username = ?", (username,)
         ).fetchone()
         if exists:
-            return error_response("USERNAME_TAKEN", "用户名已被占用", 409)
+            # 与保留用户名返回同一错误，减少账号枚举信息。
+            return error_response("USERNAME_UNAVAILABLE", "该用户名不可用", 409)
         cursor = conn.execute(
             "INSERT INTO users (username, password_hash, nickname, role, status, "
             "is_guest, created_at, last_login_at) "
@@ -580,6 +614,9 @@ def register(payload: RegisterRequest, request: Request):
 
 @router.post("/login")
 def login(payload: LoginRequest, request: Request):
+    limited = _ip_limited(request, "login", 20)
+    if limited is not None:
+        return limited
     username = (payload.username or "").strip()
     with db_session() as conn:
         user = conn.execute(
@@ -644,6 +681,9 @@ def login(payload: LoginRequest, request: Request):
 
 @router.post("/guest")
 def guest_login(request: Request, payload: GuestRequest | None = None):
+    limited = _ip_limited(request, "guest", 10)
+    if limited is not None:
+        return limited
     with db_session() as conn:
         if not as_bool(get_setting(conn, "allow_guest"), True):
             return error_response(
@@ -704,7 +744,9 @@ def claim_guest_data(payload: ClaimRequest, user: dict = Depends(current_user)):
     guest_token = (payload.guest_token or "").strip()
     with db_session() as conn:
         session_row = conn.execute(
-            "SELECT * FROM sessions WHERE token = ?", (guest_token,)
+            "SELECT * FROM sessions WHERE token IN (?, ?) AND revoked = 0 "
+            "AND expires_at > ?",
+            (hash_token(guest_token), guest_token, _now()),
         ).fetchone()
         if session_row is None:
             return error_response("NOT_FOUND", "游客会话不存在或已合并", 404)
@@ -743,7 +785,10 @@ def claim_guest_data(payload: ClaimRequest, user: dict = Depends(current_user)):
 def logout(request: Request, _user: dict = Depends(current_user)):
     token = _bearer_token(request)
     with db_session() as conn:
-        conn.execute("UPDATE sessions SET revoked = 1 WHERE token = ?", (token,))
+        conn.execute(
+            "UPDATE sessions SET revoked = 1 WHERE token IN (?, ?)",
+            (hash_token(token), token),
+        )
     return Response(status_code=204)
 
 
@@ -761,6 +806,16 @@ def _consent_rows(conn, user_id: int) -> dict:
         "SELECT * FROM user_consents WHERE user_id = ?", (user_id,)
     ).fetchall()
     return {row["consent_type"]: row for row in rows}
+
+
+def av_capture_revoked(conn, user_id: int) -> bool:
+    """用户是否明确撤回过音视频采集授权（未授权过的历史用户不在此列）。"""
+    row = conn.execute(
+        "SELECT granted FROM user_consents "
+        "WHERE user_id = ? AND consent_type = 'av_capture'",
+        (user_id,),
+    ).fetchone()
+    return row is not None and int(row["granted"] or 0) == 0
 
 
 def _consent_item(consent_type: str, row) -> dict:
@@ -926,7 +981,10 @@ def update_profile(payload: ProfileRequest, user: dict = Depends(current_user)):
 
 
 @router.post("/phone/code")
-def send_phone_code(payload: PhoneCodeRequest):
+def send_phone_code(payload: PhoneCodeRequest, request: Request):
+    limited = _ip_limited(request, "phone_code", 10)
+    if limited is not None:
+        return limited
     purpose = (payload.purpose or "login").strip()
     if purpose not in PHONE_CODE_PURPOSES:
         return error_response(
@@ -952,6 +1010,9 @@ def send_phone_code(payload: PhoneCodeRequest):
 
 @router.post("/phone/login")
 def phone_login(payload: PhoneLoginRequest, request: Request):
+    limited = _ip_limited(request, "phone_login", 20)
+    if limited is not None:
+        return limited
     phone = (payload.phone or "").strip()
     with db_session() as conn:
         try:

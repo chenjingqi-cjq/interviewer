@@ -92,9 +92,19 @@ Page({
     this.load();
     tts.loadStatus().then(
       function (status) {
+        if (this.unloaded) return;
         this.setData({ ttsConfigured: Boolean(status && status.configured) });
       }.bind(this)
     );
+  },
+
+  onUnload: function () {
+    this.unloaded = true;
+    if (this.reportTimer) {
+      clearTimeout(this.reportTimer);
+      this.reportTimer = null;
+    }
+    tts.stop();
   },
 
   load: function () {
@@ -116,6 +126,7 @@ Page({
     Promise.all([detailTask, reportTask])
       .then(
         function (results) {
+          if (this.unloaded) return;
           const reportResult = results[1];
           if (!reportResult.ok) {
             // 刚结束面试时报告仍在异步生成，短暂轮询几次再提示失败。
@@ -124,8 +135,9 @@ Page({
               if (retry <= 6) {
                 this.reportRetry = retry;
                 this.setData({ loading: true, error: '' });
-                setTimeout(function () {
-                  this.load();
+                this.reportTimer = setTimeout(function () {
+                  this.reportTimer = null;
+                  if (!this.unloaded) this.load();
                 }.bind(this), 2500);
                 return;
               }

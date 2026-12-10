@@ -10,7 +10,7 @@ const version = pkg.version || "";
     <div class="container footer-inner">
       <div class="footer-brand">
         <RouterLink class="footer-brand-name" to="/home">AI 求职面试官</RouterLink>
-        <p class="footer-tagline">AI 求职面试官 · 把每一次面试，提前练一遍。</p>
+        <p class="footer-tagline">AI 求职面试官 · 面试前，先练一遍。</p>
       </div>
 
       <nav class="footer-nav" aria-label="产品">
@@ -34,7 +34,7 @@ const version = pkg.version || "";
 
     <div class="container footer-bottom">
       <p>© 2026 AI 求职面试官<span v-if="version"> · v{{ version }}</span></p>
-      <p>评分与结论仅用于面试练习参考，不构成真实录用判断。</p>
+      <p>评分和结论只用于练习参考，不代表录用结果。</p>
     </div>
   </footer>
 </template>
