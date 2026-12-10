@@ -1,20 +1,29 @@
 ﻿Set-Location $PSScriptRoot
 
-# 端口被残留进程占用时先清理，避免启动即失败、后端无人值守
-$existing = Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue
-if ($existing) {
-    foreach ($conn in $existing) {
-        Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
-    }
-    Start-Sleep -Seconds 2
-}
+# --- single instance guard -------------------------------------------------
+# Only one supervisor loop may run. A duplicate exits immediately instead of
+# fighting over port 8010. This was the cause of ~190 stacked processes.
+$mtx = New-Object System.Threading.Mutex($false, 'Global\TeaeBackendLoop')
+if (-not $mtx.WaitOne(0)) { exit 0 }
+
+# Publish our PID so the watchdog can replace exactly this loop, not others.
+$pidFile = Join-Path $PSScriptRoot 'backend.pid'
+try { Set-Content -Path $pidFile -Value $PID -Encoding ASCII } catch { }
+
+# If a healthy backend already answers, do not start a second loop.
+try {
+    $h = Invoke-RestMethod -Uri "http://127.0.0.1:8010/api/health" -TimeoutSec 3
+    if ($h.status -eq 'ok') { exit 0 }
+} catch { }
 
 $backendRoot = "D:\TRAE\teae\backend"
 $pythonExe = "C:\Users\Lenovo\AppData\Local\Programs\Python\Python312\python.exe"
 $log = "$backendRoot\uvicorn-run.log"
 Set-Location $backendRoot
 
-# 常驻守护：进程退出后立即重启，并记录退出码，便于定位异常终止原因
+# The old version killed whatever listened on 8010 at startup. Two supervisors
+# then killed each other's child every few seconds, forever. Port cleanup now
+# belongs to the watchdog only.
 while ($true) {
     Add-Content -Path $log -Value "===== [$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] starting uvicorn =====" -Encoding UTF8
     & $pythonExe -m uvicorn app.main:app --app-dir $backendRoot --host 127.0.0.1 --port 8010 *>> $log

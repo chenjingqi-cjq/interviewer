@@ -40,6 +40,9 @@ coverage/
 .DS_Store
 Thumbs.db
 .tmp-report/
+backend/backend.pid
+backend/_probe.*
+backend/*.bak-*
 
 # ---- generated quality report (keep golden_set.json) ----
 backend/eval/last_report*.json
