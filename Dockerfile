@@ -9,7 +9,7 @@ ENV VITE_SOURCE_CODE_URL=$VITE_SOURCE_CODE_URL
 RUN npm run build
 
 # 阶段 2：FastAPI 运行镜像，同时托管 API 与前端构建产物
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 WORKDIR /app
 
