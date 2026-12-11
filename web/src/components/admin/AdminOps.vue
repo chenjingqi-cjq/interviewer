@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from "vue";
-import { createAdminBackup, getAdminHealth, listAdminBackups } from "@/api/index.js";
+import { createAdminBackup, getAdminHealth, getAdminLatency, listAdminBackups } from "@/api/index.js";
 import { useNotice } from "@/composables/ui.js";
 import { formatDate } from "@/utils/format.js";
 
@@ -89,8 +89,25 @@ async function createBackup() {
   }
 }
 
+/* ---- 接口耗时 ---- */
+const latency = ref(null);
+const latencyLoading = ref(false);
+const latencyError = ref("");
+async function loadLatency() {
+  latencyLoading.value = true;
+  latencyError.value = "";
+  try {
+    latency.value = await getAdminLatency();
+  } catch (error) {
+    latencyError.value = (error && error.message) || "加载失败";
+  } finally {
+    latencyLoading.value = false;
+  }
+}
+
 loadHealth();
 loadBackups();
+loadLatency();
 </script>
 
 <template>
@@ -142,6 +159,46 @@ loadBackups();
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- 接口耗时 -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">接口耗时</h2>
+          <p class="muted">
+            最近内存样本，按 P95 排序；慢 SQL 阈值 {{ (latency && latency.slow_sql_threshold_ms) || 300 }} ms
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-small" @click="loadLatency">刷新</button>
+      </div>
+      <div v-if="latencyError" class="alert-box error">加载失败：{{ latencyError }}</div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr><th>接口</th><th>次数</th><th>P50</th><th>P95</th><th>最大</th></tr>
+          </thead>
+          <tbody>
+            <tr v-if="latencyLoading"><td colspan="5"><div class="loading">加载中…</div></td></tr>
+            <tr v-else-if="!latency || !latency.routes || !latency.routes.length">
+              <td colspan="5"><div class="empty-state"><p class="empty-text">暂无样本</p></div></td>
+            </tr>
+            <tr v-else v-for="item in latency.routes" :key="item.route">
+              <td>{{ item.route }}</td>
+              <td class="muted">{{ item.count }}</td>
+              <td class="muted">{{ item.p50_ms }} ms</td>
+              <td class="muted">{{ item.p95_ms }} ms</td>
+              <td class="muted">{{ item.max_ms }} ms</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="latency && latency.slow_sql && latency.slow_sql.length" style="margin-top:12px">
+        <p class="muted">慢 SQL</p>
+        <ul class="muted" style="margin:0;padding-left:18px">
+          <li v-for="(item, index) in latency.slow_sql" :key="index">{{ item.ms }} ms · {{ item.sql }}</li>
+        </ul>
       </div>
     </div>
   </div>

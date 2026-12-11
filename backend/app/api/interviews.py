@@ -169,6 +169,11 @@ def _language_of(row) -> str:
     """面试语言：存储在 settings_json 中，老数据缺失时回退中文。"""
     return str(_settings_of(row).get("language") or "zh")
 
+
+def _chunks(values: list[int], size: int = 200) -> list[list[int]]:
+    """把批量查询的主键切成固定大小的批，避免 IN 语句过长。"""
+    return [values[index : index + size] for index in range(0, len(values), size)]
+
 NOTICE_ITEMS = [
     {"key": "device", "text": "建议使用 Chrome / Edge，并允许麦克风与摄像头权限；未开启视频录制时，摄像头仅本地预览。"},
     {"key": "privacy", "text": "简历与作答内容保存在部署本产品的服务器数据库中，不会上传或传输给第三方。"},
@@ -2051,19 +2056,32 @@ def weak_knowledge_points(
     """跨面试薄弱知识点排行：按平均掌握度升序，并给出前后半程变化。"""
     with db_session() as conn:
         interviews = conn.execute(
-            "SELECT id, created_at FROM interviews WHERE status IN ('finished', 'expired') "
+            "SELECT id FROM interviews WHERE status IN ('finished', 'expired') "
             "AND user_id = ? ORDER BY created_at ASC, id ASC",
             (user["id"],),
         ).fetchall()
+        question_map: dict[int, list[dict]] = {}
+        for chunk_ids in _chunks([int(item["id"]) for item in interviews]):
+            placeholders = ",".join("?" for _ in chunk_ids)
+            for row in conn.execute(
+                "SELECT interview_id, idx, category, skill_tags, answer_score, "
+                f"follow_up_score, follow_up2_score FROM questions "
+                f"WHERE interview_id IN ({placeholders}) ORDER BY interview_id, idx",
+                chunk_ids,
+            ).fetchall():
+                question_map.setdefault(int(row["interview_id"]), []).append(
+                    {
+                        "idx": row["idx"],
+                        "category": row["category"],
+                        "skill_tags": loads(row["skill_tags"], []) or [],
+                        "answer_score": row["answer_score"],
+                        "follow_up_score": row["follow_up_score"],
+                        "follow_up2_score": row["follow_up2_score"],
+                    }
+                )
         snapshots = []
         for item in interviews:
-            question_rows = conn.execute(
-                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
-                (item["id"],),
-            ).fetchall()
-            points = coach.build_knowledge_points(
-                [_question_dict(row) for row in question_rows]
-            )
+            points = coach.build_knowledge_points(question_map.get(int(item["id"]), []))
             if points:
                 snapshots.append(points)
         memory = agent_trace.memory_snapshot(conn, user["id"])
@@ -2117,17 +2135,23 @@ def score_trend(
         params.append(f"%{job_title.strip()}%")
     with db_session() as conn:
         rows = conn.execute(
-            f"SELECT * FROM interviews WHERE {' AND '.join(where)} "
+            f"SELECT id, job_title, created_at FROM interviews WHERE {' AND '.join(where)} "
             "ORDER BY created_at DESC, id DESC LIMIT ?",
             (*params, limit),
         ).fetchall()
+        report_map: dict[int, object] = {}
+        for chunk_ids in _chunks([int(row["id"]) for row in rows]):
+            placeholders = ",".join("?" for _ in chunk_ids)
+            for report_row in conn.execute(
+                "SELECT interview_id, total_score, dimension_scores_json FROM reports "
+                f"WHERE interview_id IN ({placeholders}) AND is_current = 1 "
+                "ORDER BY interview_id, id DESC",
+                chunk_ids,
+            ).fetchall():
+                report_map.setdefault(int(report_row["interview_id"]), report_row)
         points = []
         for row in reversed(rows):
-            report_row = conn.execute(
-                "SELECT total_score, dimension_scores_json FROM reports "
-                "WHERE interview_id = ? AND is_current = 1 ORDER BY id DESC LIMIT 1",
-                (row["id"],),
-            ).fetchone()
+            report_row = report_map.get(int(row["id"]))
             if not report_row:
                 continue
             points.append(
@@ -2162,29 +2186,47 @@ def growth_insights(
 
     with db_session() as conn:
         rows = conn.execute(
-            f"SELECT * FROM interviews WHERE {' AND '.join(where)} "
+            f"SELECT id, mode, created_at FROM interviews WHERE {' AND '.join(where)} "
             "ORDER BY created_at DESC, id DESC LIMIT ?",
             (*params, limit),
         ).fetchall()
+
+        report_map: dict[int, object] = {}
+        question_map: dict[int, list[dict]] = {}
+        for chunk_ids in _chunks([int(row["id"]) for row in rows]):
+            placeholders = ",".join("?" for _ in chunk_ids)
+            for report_row in conn.execute(
+                "SELECT interview_id, total_score, dimension_scores_json, suggestions_json "
+                f"FROM reports WHERE interview_id IN ({placeholders}) AND is_current = 1 "
+                "ORDER BY interview_id, id DESC",
+                chunk_ids,
+            ).fetchall():
+                report_map.setdefault(int(report_row["interview_id"]), report_row)
+            for item in conn.execute(
+                "SELECT interview_id, idx, category, skill_tags, answer_score, "
+                f"follow_up_score, follow_up2_score FROM questions "
+                f"WHERE interview_id IN ({placeholders}) ORDER BY interview_id, idx",
+                chunk_ids,
+            ).fetchall():
+                question_map.setdefault(int(item["interview_id"]), []).append(
+                    {
+                        "idx": item["idx"],
+                        "category": item["category"],
+                        "skill_tags": loads(item["skill_tags"], []) or [],
+                        "answer_score": item["answer_score"],
+                        "follow_up_score": item["follow_up_score"],
+                        "follow_up2_score": item["follow_up2_score"],
+                    }
+                )
 
         timeline: list[dict] = []
         snapshots: list[list[dict]] = []
         latest_suggestions: list[str] = []
         for row in reversed(rows):
-            report_row = conn.execute(
-                "SELECT total_score, dimension_scores_json, suggestions_json FROM reports "
-                "WHERE interview_id = ? AND is_current = 1 ORDER BY id DESC LIMIT 1",
-                (row["id"],),
-            ).fetchone()
+            report_row = report_map.get(int(row["id"]))
             if not report_row:
                 continue
-            question_rows = conn.execute(
-                "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx",
-                (row["id"],),
-            ).fetchall()
-            points = coach.build_knowledge_points(
-                [_question_dict(item) for item in question_rows]
-            )
+            points = coach.build_knowledge_points(question_map.get(int(row["id"]), []))
             dimension_scores = loads(report_row["dimension_scores_json"], {}) or {}
             total_score = int(report_row["total_score"] or 0)
             suggestions = [
@@ -2217,6 +2259,7 @@ def growth_insights(
             "milestones": [],
             "next_focus": [],
             "growth_level": None,
+            "reference": None,
         }
 
     for index in range(1, len(timeline)):
@@ -2237,6 +2280,16 @@ def growth_insights(
         "total_delta": scores[-1] - scores[0],
         "first_at": first["created_at"],
         "latest_at": last["created_at"],
+    }
+
+    # 参考带：只基于本人同岗位历史，不引外部基准，也不宣称行业标准。
+    average_score = summary["average"]
+    reference = {
+        "average": average_score,
+        "low": max(0, average_score - 8),
+        "high": min(100, average_score + 8),
+        "sessions": len(scores),
+        "basis": "本人在该岗位的历史均分",
     }
 
     first_dims = first["dimension_scores"] or {}
@@ -2340,6 +2393,7 @@ def growth_insights(
         "milestones": milestones,
         "next_focus": next_focus,
         "growth_level": coach.compute_growth_level(timeline, dict(DIMENSIONS)),
+        "reference": reference,
     }
 
 
@@ -3547,15 +3601,19 @@ def report_status(interview_id: int, user: dict = Depends(current_user)):
         status = row["status"] if "status" in row.keys() else "ready"
 
     if status == "generating":
-        progress = report_worker.get_progress(interview_id) or {
-            "progress": 0,
-            "estimated_seconds": report_worker.ESTIMATED_SECONDS,
-            "stage": "排队等待生成",
-        }
+        progress = report_worker.get_progress(interview_id)
+        if progress is None:
+            stored = int(row["progress"] or 0) if "progress" in row.keys() else 0
+            progress = {
+                "progress": stored,
+                "stage": report_worker.stage_for(stored),
+            }
+        with db_session() as conn:
+            estimated = report_worker.estimate_seconds(conn)
         return {
             "status": "generating",
             "progress": progress["progress"],
-            "estimated_seconds": progress["estimated_seconds"],
+            "estimated_seconds": estimated,
             "stage": progress.get("stage", ""),
         }
     if status == "ready":
@@ -3599,7 +3657,9 @@ def get_report_pdf(interview_id: int, user: dict = Depends(current_user)):
 
     report_data["created_at"] = report["created_at"]
     questions = [_question_dict(item, _language_of(interview)) for item in question_rows]
-    pdf_bytes = build_report_pdf(dict(interview), report_data, questions)
+    pdf_bytes = build_report_pdf(
+        dict(interview), report_data, questions, language=_language_of(interview)
+    )
     analytics_service.record_event(
         user["id"],
         "report_exported",

@@ -969,6 +969,10 @@ export function getAdminHealth() {
   return request("/api/admin/health");
 }
 
+export function getAdminLatency() {
+  return request("/api/admin/metrics/latency");
+}
+
 export function createAdminBackup() {
   return request("/api/admin/backup", { method: "POST" });
 }

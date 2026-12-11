@@ -140,6 +140,8 @@ CREATE TABLE IF NOT EXISTS `interviews` (
     `round_group` VARCHAR(64) DEFAULT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_interviews_resume` (`resume_id`),
+    KEY `idx_interviews_user_created` (`user_id`, `created_at`),
+    KEY `idx_interviews_status_created` (`status`, `created_at`),
     UNIQUE KEY `idx_interviews_client_token` (`user_id`, `client_token`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -189,7 +191,8 @@ CREATE TABLE IF NOT EXISTS `questions` (
     `engine` VARCHAR(255),
     `domain` VARCHAR(255)  DEFAULT 'it',
     PRIMARY KEY (`id`),
-    KEY `idx_questions_interview` (`interview_id`)
+    KEY `idx_questions_interview` (`interview_id`),
+    KEY `idx_questions_interview_idx` (`interview_id`, `idx`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 兼容既有库：为重录历史补列。已有列时走空操作，启动可重复执行。
@@ -270,8 +273,11 @@ CREATE TABLE IF NOT EXISTS `reports` (
     `is_current` BIGINT NOT NULL DEFAULT 1,
     `extra_json` LONGTEXT NOT NULL DEFAULT ('{}'),
     `status` VARCHAR(255) NOT NULL DEFAULT 'ready',
+    `progress` BIGINT NOT NULL DEFAULT 0,
+    `progress_updated_at` VARCHAR(32) DEFAULT NULL,
     PRIMARY KEY (`id`),
-    KEY `idx_reports_interview` (`interview_id`)
+    KEY `idx_reports_interview` (`interview_id`),
+    KEY `idx_reports_interview_current` (`interview_id`, `is_current`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `report_feedback` (
@@ -283,7 +289,8 @@ CREATE TABLE IF NOT EXISTS `report_feedback` (
     `message` LONGTEXT NOT NULL DEFAULT (''),
     `satisfaction` BIGINT,
     `created_at` VARCHAR(32) NOT NULL,
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    KEY `idx_report_feedback_interview` (`interview_id`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `shares` (
