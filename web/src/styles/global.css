@@ -7884,3 +7884,44 @@ body,
 }
 
 
+
+/* ---- 小屏头部贴边修正（2026-12-11） ----
+   375/390 宽度下品牌文案 + 语言/主题/登录/CTA/菜单五个元素挤爆容器，
+   导致右侧菜单按钮被裁掉、登录链接被迫换行。这里隐藏品牌文案并收紧间距。 */
+@media (max-width: 480px) {
+  .app-header .header-inner {
+    gap: 8px;
+  }
+
+  .brand-text {
+    display: none;
+  }
+
+  .header-tools {
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .header-user {
+    gap: 6px;
+  }
+
+  .header-login-link {
+    white-space: nowrap;
+    padding: 6px 4px;
+  }
+
+  .app-header .btn-header-cta {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .theme-toggle,
+  .mobile-menu-btn {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 auto;
+  }
+}

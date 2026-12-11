@@ -43,6 +43,7 @@ Thumbs.db
 backend/backend.pid
 backend/_probe.*
 backend/*.bak-*
+competition/roadshow/
 
 # ---- generated quality report (keep golden_set.json) ----
 backend/eval/last_report*.json
