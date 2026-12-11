@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pymysql
 from pymysql.constants import CLIENT
@@ -20,6 +21,7 @@ from pymysql.err import (  # noqa: F401  供业务代码按 db 层捕获异常
 )
 
 from .config import get_env, load_env
+from .services import perf
 
 DEFAULTS = {
     "host": "127.0.0.1",
@@ -248,7 +250,13 @@ class Connection:
         cursor = self._raw.cursor()
         if params is None:
             params = ()
-        cursor.execute(translate(sql), params if isinstance(params, tuple) else tuple(params))
+        started = time.perf_counter()
+        try:
+            cursor.execute(translate(sql), params if isinstance(params, tuple) else tuple(params))
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+            if elapsed >= 300:
+                perf.record_sql(sql, elapsed)
         return Cursor(cursor)
 
     def executemany(self, sql: str, seq):

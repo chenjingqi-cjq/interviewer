@@ -93,6 +93,7 @@ const timelineWithLevels = computed(() =>
 
 const sessions = computed(() => Number(growth.value && growth.value.sessions) || 0);
 const summary = computed(() => (growth.value && growth.value.summary) || null);
+const reference = computed(() => (growth.value && growth.value.reference) || null);
 const timeline = computed(() =>
   growth.value && Array.isArray(growth.value.timeline) ? growth.value.timeline : [],
 );
@@ -348,6 +349,10 @@ onMounted(() => {
               </span>
             </div>
           </div>
+
+          <p v-if="reference" class="hint-line">
+            同岗位参考带 {{ reference.low }}–{{ reference.high }} 分（本人 {{ reference.sessions }} 场均分 {{ reference.average }}，非行业标准）
+          </p>
 
           <nav class="growth-tabs" aria-label="成长数据分段">
             <button type="button" :class="{ on: activeTab === 'ladder' }" @click="activeTab = 'ladder'">阶梯</button>

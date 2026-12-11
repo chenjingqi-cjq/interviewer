@@ -2454,6 +2454,15 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   border-radius: var(--r);
   background: var(--surface);
   overflow: hidden;
+  /* 逐题长列表：屏幕外题卡跳过布局与绘制，滚动更稳；打印时恢复完整渲染。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
+@media print {
+  .qa-detail {
+    content-visibility: visible;
+  }
 }
 
 .qa-detail + .qa-detail {

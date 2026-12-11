@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import time
 import uuid
 from pathlib import Path
 
@@ -62,9 +63,11 @@ from app.db import (
     seed_reference_data,
 )
 from app.models import error_response
-from app.services import content_guard, metrics, retention, scheduler
+from app.services import content_guard, metrics, perf, retention, scheduler
 
 load_env()
+# 静态资源长缓存开关：STATIC_CACHE=0 时全部退回 no-cache，便于紧急回滚。
+_STATIC_CACHE_ENABLED = os.environ.get("STATIC_CACHE", "1") != "0"
 
 logger = logging.getLogger("app.main")
 
@@ -135,14 +138,30 @@ async def security_headers(request, call_next):
 
 @app.middleware("http")
 async def no_cache_static(request, call_next):
-    """前端静态资源（html/js/css）每次回源校验，避免改版后浏览器用旧脚本。"""
+    """静态资源缓存：带内容哈希的 /assets 长缓存，其余（html/js/sw）每次回源校验。
+
+    发版后浏览器必须拿到新的 index.html，否则会引用已失效的 chunk 哈希导致白屏；
+    只有 Vite 产物里的哈希文件才允许 immutable。静态缓存可用 STATIC_CACHE=0 全局关闭。
+    """
     response = await call_next(request)
     path = request.url.path
-    # / 与 /v2/ 都由 StaticFiles(html=True) 返回目录下的 index.html，
-    # 路径本身不以 .html 结尾，需显式纳入 no-cache，否则发版后浏览器会用旧
-    # index.html 引用已失效的 chunk 哈希，导致白屏。
+    if _STATIC_CACHE_ENABLED and path.startswith(("/assets/", "/v2/assets/")):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
     if path in ("/", "/v2", "/v2/", "/sw.js") or path.endswith((".html", ".js", ".css")):
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
+@app.middleware("http")
+async def record_latency(request, call_next):
+    """记录接口耗时到内存样本，供运营后台只读展示；不写库、不阻塞请求。"""
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - started) * 1000
+    perf.record_request(request.url.path, request.method, elapsed)
+    if os.environ.get("DEBUG") == "1":
+        response.headers["X-Elapsed-Ms"] = f"{elapsed:.1f}"
     return response
 
 

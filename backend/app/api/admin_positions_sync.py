@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from ..db import loads
 from ..models import error_response
 from ..services.audit import write_audit
+from ..services import cache
 from ..services.job_sources import sync as job_sync
 from .auth import require_admin, require_permission, require_permission_view
 
@@ -97,6 +98,7 @@ def sync_positions(
         "updated": result.get("updated"),
         "replaced": result.get("replaced"),
     })
+    cache.invalidate("positions:")
     return result
 
 
@@ -134,4 +136,5 @@ async def import_positions(
         "updated": result.get("updated"),
         "replaced": result.get("replaced"),
     })
+    cache.invalidate("positions:")
     return result

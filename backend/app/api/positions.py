@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ..db import db_session, loads
 from ..models import error_response
+from ..services import cache
 from ..services.resume_parser import match_skills
 from .auth import current_user
 
@@ -199,6 +200,10 @@ def autocomplete_positions(
 ):
     """实时自动补全：按 title / company / skills 加权模糊匹配，返回排序后的候选。"""
     keyword = q.strip()
+    cache_key = f"positions:autocomplete:{keyword.lower()}:{limit}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
     like = f"%{keyword}%"
     # 用 UNION ALL 一次性取出所有命中，Python 端加权去重排序
     sql = (
@@ -230,13 +235,19 @@ def autocomplete_positions(
             "domain": row["domain"] or "it",
             "skills": loads(row["skills_json"], []) or [],
         })
+    cache.set(cache_key, results)
     return results
 
 
 @router.get("/filters")
 def get_position_filters(user: dict = Depends(current_user)):
+    cached = cache.get("positions:filters")
+    if cached is not None:
+        return cached
     with db_session() as conn:
-        return _filter_options(conn)
+        value = _filter_options(conn)
+    cache.set("positions:filters", value)
+    return value
 
 
 @router.get("/{position_id}")

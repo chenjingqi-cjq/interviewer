@@ -72,6 +72,17 @@ def _dimension_average(raw: str | None):
     return sum(values) / len(values)
 
 
+@router.get("/metrics/latency")
+def admin_latency(
+    top: int = Query(8, ge=1, le=20),
+    _admin: dict = Depends(require_permission_view("ops")),
+):
+    """接口耗时与慢 SQL 只读视图：取最近内存样本，不查库。"""
+    from ..services import perf
+
+    return perf.snapshot(top)
+
+
 @router.get("/metrics")
 def admin_metrics(
     days: int = Query(30),

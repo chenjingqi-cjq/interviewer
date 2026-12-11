@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   getCoverage,
@@ -8,6 +8,7 @@ import {
   listResumes,
   listTraining,
   listWeakPoints,
+  listWrongQuestions,
   markTrainingDone,
 } from "@/api/index.js";
 import { formatDate } from "@/utils/format.js";
@@ -45,6 +46,7 @@ const resumesTotal = ref(0);
 const lastDayTotal = ref(0);
 const weakItems = ref([]);
 const training = ref({ pending: 0, total: 0, completion_rate: 0, today: [] });
+const dueWrong = ref({ count: 0 });
 
 /* ---------------- 站内公告（后台发布，首页可见） ---------------- */
 const ANNOUNCE_DISMISS_KEY = "home_announce_dismissed";
@@ -250,13 +252,14 @@ async function onMountedLoad() {
     loading.value = false;
     return;
   }
-  const [fin, ong, res, weak, lastDay, train] = await Promise.all([
+  const [fin, ong, res, weak, lastDay, train, due] = await Promise.all([
     listInterviews(1, 10, { status: "finished" }).catch(() => ({ items: [], total: 0 })),
     listInterviews(1, 3, { status: "ongoing" }).catch(() => ({ items: [], total: 0 })),
     listResumes(1, 1).catch(() => ({ total: 0 })),
     listWeakPoints(5).catch(() => ({ items: [] })),
     listInterviews(1, 1, { days: 1 }).catch(() => ({ total: 0 })),
     listTraining().catch(() => ({ pending: 0, total: 0, completion_rate: 0, today: [] })),
+    listWrongQuestions({ status: "due", page_size: 1 }).catch(() => ({ stats: {} })),
   ]);
   finished.value = fin;
   ongoingItem.value = (ong.items || [])[0] || null;
@@ -264,6 +267,7 @@ async function onMountedLoad() {
   lastDayTotal.value = lastDay.total || 0;
   weakItems.value = (weak.items || []).slice(0, 5);
   training.value = train;
+  dueWrong.value = { count: Number((due.stats && due.stats.due) || 0) };
   loading.value = false;
 }
 
@@ -277,7 +281,46 @@ function scrollToHash(hash) {
 
 /* 延后于路由 scrollBehavior 执行，避免被其 { top: 0 } 覆盖。 */
 function scheduleScroll() {
-  window.setTimeout(() => scrollToHash(route.hash), 120);
+  window.setTimeout(() => {
+    const id = String(route.hash || "").replace(/^#/, "");
+    // FAQ 区块默认延迟挂载：直接访问 #faq 时先挂载再滚动，否则找不到锚点。
+    if (id === "faq") {
+      deferred.faq = true;
+    }
+    nextTick(() => scrollToHash(route.hash));
+  }, 120);
+}
+
+/* 非首屏区块延迟挂载：先渲染首屏，滚动接近时再创建 DOM。
+   用零高度哨兵观察，避免把整页一次性挂载完。 */
+const deferred = reactive({ report: false, jobs: false, faq: false, cta: false });
+let deferObserver = null;
+
+function setupDeferred() {
+  const sentinels = document.querySelectorAll("[data-defer]");
+  if (typeof IntersectionObserver !== "function" || !sentinels.length) {
+    Object.assign(deferred, { report: true, jobs: true, faq: true, cta: true });
+    return;
+  }
+  deferObserver = new IntersectionObserver(
+    (entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const key = entry.target.dataset.defer;
+        if (key && deferred[key] === false) {
+          deferred[key] = true;
+          changed = true;
+        }
+        deferObserver.unobserve(entry.target);
+      }
+      if (changed) {
+        nextTick(() => revealVisible());
+      }
+    },
+    { rootMargin: "240px 0px" },
+  );
+  sentinels.forEach((el) => deferObserver.observe(el));
 }
 
 /* 滚动进入视口时轻量上浮，只做一次；减少动态偏好下直接显示。 */
@@ -323,9 +366,14 @@ onMounted(() => {
   loadCoverage().finally(animateCounts);
   scheduleScroll();
   setupReveal();
+  setupDeferred();
 });
 
 onBeforeUnmount(() => {
+  if (deferObserver) {
+    deferObserver.disconnect();
+    deferObserver = null;
+  }
   if (revealHandler) {
     window.removeEventListener("scroll", revealHandler);
     window.removeEventListener("resize", revealHandler);
@@ -651,6 +699,10 @@ async function markDone(planId) {
                   <button type="button" class="btn btn-primary btn-small" @click="markDone(task.id)">打卡</button>
                 </li>
               </ul>
+              <p v-if="dueWrong.count" class="p-mini">
+                另有 {{ dueWrong.count }} 道错题到期，先复习再练新题。
+                <a class="mono" href="#/wrong-book">去复习 →</a>
+              </p>
             </template>
           </article>
 
@@ -695,8 +747,9 @@ async function markDone(planId) {
       </div>
     </section>
 
-    <!-- 5. 报告预览 -->
-    <section class="section report-preview reveal home-marketing">
+    <!-- 5. 报告预览（延迟挂载） -->
+    <span class="defer-sentinel" data-defer="report" aria-hidden="true"></span>
+    <section v-if="deferred.report" class="section report-preview reveal home-marketing">
       <div class="wrap report-grid">
         <div class="report-stage">
           <span class="sample-tag mono">示例报告 · 只读</span>
@@ -746,8 +799,9 @@ async function markDone(planId) {
         </div>
       </div>
     </section>
-    <!-- 7. 岗位 -->
-    <section class="section jobs reveal home-marketing">
+    <!-- 7. 岗位（延迟挂载） -->
+    <span class="defer-sentinel" data-defer="jobs" aria-hidden="true"></span>
+    <section v-if="deferred.jobs" class="section jobs reveal home-marketing">
       <div class="wrap">
         <div class="sec-head">
           <div>
@@ -770,8 +824,9 @@ async function markDone(planId) {
       </div>
     </section>
 
-    <!-- 8. FAQ -->
-    <section id="faq" class="section faq reveal home-marketing">
+    <!-- 8. FAQ（延迟挂载） -->
+    <span class="defer-sentinel" data-defer="faq" aria-hidden="true"></span>
+    <section v-if="deferred.faq" id="faq" class="section faq reveal home-marketing">
       <div class="wrap">
         <div class="sec-head">
           <div>
@@ -792,8 +847,9 @@ async function markDone(planId) {
       </div>
     </section>
 
-    <!-- 12. 深色 CTA -->
-    <section class="section cta-section reveal home-marketing">
+    <!-- 12. 深色 CTA（延迟挂载） -->
+    <span class="defer-sentinel" data-defer="cta" aria-hidden="true"></span>
+    <section v-if="deferred.cta" class="section cta-section reveal home-marketing">
       <div class="wrap">
         <div class="cta">
           <div class="cta-body">
@@ -4193,5 +4249,12 @@ a.report-card:hover .report-go {
   --accent-3: #8A6A1F;
   background: #F7F4EC;
   color: #0E0E0C;
+}
+
+/* 延迟挂载哨兵：零高度，不参与布局，只用于 IntersectionObserver 观察。 */
+.defer-sentinel {
+  display: block;
+  height: 0;
+  overflow: hidden;
 }
 </style>

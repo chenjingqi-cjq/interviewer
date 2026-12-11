@@ -8,11 +8,26 @@
  * 需要显式控制文案的组件可以调用 t(zh, en) 或直接读 localeState。
  */
 import { reactive } from "vue";
-import { DICT as BASE_DICT } from "./dict.js";
-import { EXTRA_DICT } from "./extra.js";
 
+// 词典较大（dict 约 40KB、extra 约 78KB），只在英文模式按需加载：
+// 中文用户首屏不下载这两份文件，首次切英文时再动态 import。
 // 基础页文案优先，补充表覆盖长说明与空状态；重复键以基础表为准。
-const DICT = { ...EXTRA_DICT, ...BASE_DICT };
+let DICT = null;
+let dictPromise = null;
+
+function loadDict() {
+  if (DICT) {
+    return Promise.resolve();
+  }
+  if (!dictPromise) {
+    dictPromise = Promise.all([import("./dict.js"), import("./extra.js")]).then(
+      ([base, extra]) => {
+        DICT = { ...extra.EXTRA_DICT, ...base.DICT };
+      },
+    );
+  }
+  return dictPromise;
+}
 
 export const LOCALE_STORAGE_KEY = "ai-interviewer:locale";
 export const LOCALE_EVENT = "ai-interviewer:locale-change";
@@ -225,6 +240,9 @@ function translateString(value) {
   if (!raw || !HAS_CJK.test(raw)) {
     return null;
   }
+  if (!DICT) {
+    return null;
+  }
   const hit = DICT[raw];
   if (hit) {
     return hit;
@@ -338,6 +356,9 @@ function translateSubtree(root) {
 }
 
 function translateDocument() {
+  if (!DICT) {
+    return;
+  }
   // 清理已卸载节点，避免英文模式长会话中 Map 持续增长。
   for (const node of textOriginals.keys()) {
     if (!node.isConnected) textOriginals.delete(node);
@@ -408,7 +429,12 @@ export function setLocale(locale) {
   }
   applyDocumentLang();
   if (next === "en") {
-    translateDocument();
+    // 词典按需加载：加载完成且仍停留在英文时再翻译。
+    loadDict().then(() => {
+      if (localeState.locale === "en") {
+        translateDocument();
+      }
+    });
   } else {
     restoreDocument();
   }
@@ -427,7 +453,11 @@ export function toggleLocale() {
 export function initI18n() {
   applyDocumentLang();
   if (localeState.locale === "en") {
-    translateDocument();
+    loadDict().then(() => {
+      if (localeState.locale === "en") {
+        translateDocument();
+      }
+    });
   }
   if (observer) {
     return;
@@ -453,7 +483,11 @@ export function initI18n() {
       localeState.locale = next;
       applyDocumentLang();
       if (next === "en") {
-        translateDocument();
+        loadDict().then(() => {
+          if (localeState.locale === "en") {
+            translateDocument();
+          }
+        });
       } else {
         restoreDocument();
       }
