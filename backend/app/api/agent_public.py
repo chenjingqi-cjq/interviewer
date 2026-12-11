@@ -1,4 +1,4 @@
-"""公开 Agent API：供 Coze 等外部智能体创建面试会话、取题、提交作答与获取报告。
+"""自研智能体的开放接口：供站内编排层与受信任的外部系统创建面试会话、取题、提交作答与获取报告。
 
 鉴权（简单静态 Key）：
 - 配置 AGENT_API_KEY 后，请求需带 `X-Agent-Key: <key>` 或 `Authorization: Bearer <key>`；
@@ -488,7 +488,7 @@ def get_agent_report(interview_id: int, request: Request):
 
 @router.post("/questions")
 def generate_agent_questions(payload: AgentQuestionRequest, request: Request):
-    """独立出题：不创建面试，直接返回岗位题目，供 Coze 等外部流程拼接。"""
+    """独立出题：不创建面试，直接返回岗位题目，供编排层或受信任流程拼接。"""
     guarded = _guard(request)
     if guarded is not None:
         return guarded
@@ -590,8 +590,8 @@ def agent_usage(request: Request):
 
 
 @router.get("/openapi.json", include_in_schema=False)
-def coze_plugin_schema(request: Request):
-    """Coze 插件导入用的 OpenAPI 3 描述，含鉴权、端点与请求体字段。"""
+def agent_openapi_schema(request: Request):
+    """自研编排层与受信任系统的 OpenAPI 3 描述，含鉴权、端点与请求体字段。"""
     base = str(request.base_url).rstrip("/")
 
     def body(ref: str) -> dict:
@@ -637,9 +637,9 @@ def coze_plugin_schema(request: Request):
     return {
         "openapi": "3.0.0",
         "info": {
-            "title": "AI 求职面试官 · Coze 插件",
+            "title": "AI 求职面试官 · Agent API",
             "version": "1.0.0",
-            "description": "创建模拟面试、出题、评分、生成报告。请求头 X-Agent-Key 传入管理员配置的 Key。",
+            "description": "创建模拟面试、出题、评分、生成报告。请求头 X-Agent-Key 传入服务端配置的 Key。",
         },
         "servers": [{"url": base}],
         "components": {
