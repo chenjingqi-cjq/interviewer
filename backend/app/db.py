@@ -598,6 +598,19 @@ def ensure_question_code_schema(conn: Connection) -> None:
         conn.execute("ALTER TABLE questions ADD COLUMN `code_text` LONGTEXT NULL")
 
 
+def ensure_report_progress_schema(conn: Connection) -> None:
+    """reports 增量迁移：报告生成进度落库，刷新与重启后仍可读。"""
+    columns = {
+        row["Field"] for row in conn.execute("SHOW COLUMNS FROM reports").fetchall()
+    }
+    if "progress" not in columns:
+        conn.execute("ALTER TABLE reports ADD COLUMN `progress` BIGINT NOT NULL DEFAULT 0")
+    if "progress_updated_at" not in columns:
+        conn.execute(
+            "ALTER TABLE reports ADD COLUMN `progress_updated_at` VARCHAR(32) DEFAULT NULL"
+        )
+
+
 def _has_index(conn: Connection, table: str, name: str) -> bool:
     return any(
         row["Key_name"] == name
@@ -612,6 +625,28 @@ def ensure_query_indexes(conn: Connection) -> None:
     if not _has_index(conn, "batches", "idx_batches_user"):
         conn.execute(
             "CREATE INDEX idx_batches_user ON batches (user_id, created_at)"
+        )
+    # 历史列表 / 成长 / 周报：按用户取最近若干场，再按状态过滤。
+    if not _has_index(conn, "interviews", "idx_interviews_user_created"):
+        conn.execute(
+            "CREATE INDEX idx_interviews_user_created ON interviews (user_id, created_at)"
+        )
+    if not _has_index(conn, "interviews", "idx_interviews_status_created"):
+        conn.execute(
+            "CREATE INDEX idx_interviews_status_created ON interviews (status, created_at)"
+        )
+    # 逐题读取固定按 idx 排序；报告固定取 is_current=1 的最新一份。
+    if not _has_index(conn, "questions", "idx_questions_interview_idx"):
+        conn.execute(
+            "CREATE INDEX idx_questions_interview_idx ON questions (interview_id, idx)"
+        )
+    if not _has_index(conn, "reports", "idx_reports_interview_current"):
+        conn.execute(
+            "CREATE INDEX idx_reports_interview_current ON reports (interview_id, is_current)"
+        )
+    if not _has_index(conn, "report_feedback", "idx_report_feedback_interview"):
+        conn.execute(
+            "CREATE INDEX idx_report_feedback_interview ON report_feedback (interview_id, id)"
         )
     if not _has_index(conn, "training_plans", "uk_training_plan_item"):
         # 历史并发可能已写入重复计划：保留最早一条，再加唯一键。
@@ -638,6 +673,7 @@ def init_db() -> None:
         ensure_position_source_schema(conn)
         ensure_question_code_schema(conn)
         ensure_query_indexes(conn)
+        ensure_report_progress_schema(conn)
         _ensure_builtin_roles(conn)
         ensure_template_version_snapshots(conn)
         conn.commit()

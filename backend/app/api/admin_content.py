@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ..db import db_session, dumps, loads
 from ..models import error_response
 from ..services import analytics, content_guard, metrics, retention, scheduler
+from ..services import cache
 from ..services.audit import write_audit
 from ..services.cascade import purge_interviews
 from ..services.job_domain import normalize_domain
@@ -434,6 +435,7 @@ def admin_create_position(
     write_audit(admin["id"], "position_create", "position", position_id, {
         "title": payload.title,
     })
+    cache.invalidate("positions:")
     return _position_dict(row)
 
 
@@ -481,6 +483,7 @@ def admin_update_position(
     write_audit(admin["id"], "position_update", "position", position_id, {
         "fields": [item.split(" = ")[0] for item in updates[:-1]],
     })
+    cache.invalidate("positions:")
     return _position_dict(row)
 
 
@@ -515,6 +518,7 @@ def admin_delete_position(
         position_id,
         {"title": row["title"], "interviews": int(referenced)},
     )
+    cache.invalidate("positions:")
     return {"id": position_id, "offlined": offlined, "deleted": not offlined}
 
 

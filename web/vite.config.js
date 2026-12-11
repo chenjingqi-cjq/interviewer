@@ -15,6 +15,14 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 1200,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // 框架依赖单独成包：业务代码改动不会让 vendor 缓存整体失效。
+        manualChunks: {
+          vendor: ["vue", "vue-router", "pinia", "axios"],
+        },
+      },
+    },
   },
   server: {
     port: 5173,

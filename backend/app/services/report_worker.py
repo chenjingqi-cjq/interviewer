@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from datetime import datetime
 
 from ..db import db_session, dumps
 from . import agent_trace, content_guard, interviewer, wrong_book
 
 logger = logging.getLogger("app.services.report_worker")
 
-# 内存进度：{interview_id: {"progress": 0-100, "estimated_seconds": N|None, "stage": str}}。
-# 进程重启后进度丢失，status 接口回退读 reports.status，不影响正确性。
+# 内存进度：{interview_id: {"progress": 0-100, "stage": str}}。
+# 同时落库到 reports.progress，进程重启或刷新后由状态接口读库回退。
 _PROGRESS: dict[int, dict] = {}
 _PROGRESS_LOCK = threading.Lock()
 STAGES = {
@@ -25,6 +27,45 @@ STAGES = {
 # 经验值：LLM 引擎下单次报告生成约 15 秒，fallback 引擎远快于此。
 ESTIMATED_SECONDS = 15
 
+# 真实耗时估算缓存：最近成功报告的平均耗时，60 秒内复用，避免每次轮询都聚合。
+_ESTIMATE = {"value": float(ESTIMATED_SECONDS), "at": 0.0}
+
+
+def stage_for(progress: int) -> str:
+    """按进度返回所处阶段文案。"""
+    threshold = 0
+    for key in STAGES:
+        if progress >= key:
+            threshold = key
+    return STAGES.get(threshold, "")
+
+
+def estimate_seconds(conn) -> int:
+    """用最近 20 份成功报告的「交卷 → 报告落库」平均耗时估计本次耗时。"""
+    now = time.time()
+    if now - _ESTIMATE["at"] < 60:
+        return int(round(_ESTIMATE["value"]))
+    rows = conn.execute(
+        "SELECT i.finished_at, r.created_at FROM interviews i "
+        "JOIN reports r ON r.interview_id = i.id AND r.is_current = 1 AND r.status = 'ready' "
+        "WHERE i.finished_at IS NOT NULL AND i.finished_at != '' "
+        "ORDER BY r.id DESC LIMIT 20"
+    ).fetchall()
+    durations = []
+    for row in rows:
+        try:
+            start = datetime.fromisoformat(str(row["finished_at"]))
+            end = datetime.fromisoformat(str(row["created_at"]))
+        except (TypeError, ValueError):
+            continue
+        seconds = (end - start).total_seconds()
+        if 0 <= seconds <= 300:
+            durations.append(seconds)
+    if durations:
+        _ESTIMATE["value"] = sum(durations) / len(durations)
+    _ESTIMATE["at"] = now
+    return max(3, min(120, int(round(_ESTIMATE["value"]))))
+
 
 def get_progress(interview_id: int) -> dict | None:
     with _PROGRESS_LOCK:
@@ -32,13 +73,22 @@ def get_progress(interview_id: int) -> dict | None:
         return dict(entry) if entry is not None else None
 
 
-def _set_progress(interview_id: int, progress: int, estimated_seconds) -> None:
+def _persist_progress(report_id: int, progress: int) -> None:
+    """进度落库；写失败只记日志，不影响报告生成。"""
+    try:
+        with db_session() as conn:
+            conn.execute(
+                "UPDATE reports SET progress = ?, progress_updated_at = ? WHERE id = ?",
+                (progress, datetime.now().isoformat(timespec="seconds"), report_id),
+            )
+    except Exception:
+        logger.exception("report_progress_persist_failed report=%s", report_id)
+
+
+def _set_progress(interview_id: int, report_id: int, progress: int) -> None:
     with _PROGRESS_LOCK:
-        _PROGRESS[interview_id] = {
-            "progress": progress,
-            "estimated_seconds": estimated_seconds,
-            "stage": STAGES.get(progress, ""),
-        }
+        _PROGRESS[interview_id] = {"progress": progress, "stage": stage_for(progress)}
+    _persist_progress(report_id, progress)
 
 
 def _clear_progress(interview_id: int) -> None:
@@ -111,7 +161,7 @@ def _notify_once(conn, user_id: int, interview_id: int, job_title: str) -> None:
 
 def _run(interview_id: int, report_id: int, user_id: int | None) -> None:
     try:
-        _set_progress(interview_id, 10, ESTIMATED_SECONDS)
+        _set_progress(interview_id, report_id, 10)
         with db_session() as conn:
             interview = conn.execute(
                 "SELECT * FROM interviews WHERE id = ?", (interview_id,)
@@ -122,9 +172,9 @@ def _run(interview_id: int, report_id: int, user_id: int | None) -> None:
             ).fetchall()
             if interview is None:
                 raise RuntimeError(f"interview {interview_id} not found")
-            _set_progress(interview_id, 30, ESTIMATED_SECONDS // 2)
+            _set_progress(interview_id, report_id, 30)
             report = _build_report_content(conn, interview, question_rows)
-            _set_progress(interview_id, 85, 2)
+            _set_progress(interview_id, report_id, 85)
             conn.execute(
                 "UPDATE reports SET total_score = ?, dimension_scores_json = ?, "
                 "strengths_json = ?, weaknesses_json = ?, suggestions_json = ?, "
@@ -153,7 +203,7 @@ def _run(interview_id: int, report_id: int, user_id: int | None) -> None:
                 interview_id,
                 f"{dumps(report['suggestions'])} {dumps(report['extra'])}",
             )
-        _set_progress(interview_id, 100, 0)
+        _set_progress(interview_id, report_id, 100)
     except Exception:
         logger.exception("report_generation_failed interview=%s", interview_id)
         try:
@@ -173,7 +223,7 @@ def start_report_generation(
     interview_id: int, report_id: int, user_id: int | None
 ) -> None:
     """启动后台线程生成报告；调用方需先提交占位行事务，保证线程内可见。"""
-    _set_progress(interview_id, 0, ESTIMATED_SECONDS)
+    _set_progress(interview_id, report_id, 0)
     thread = threading.Thread(
         target=_run,
         args=(interview_id, report_id, user_id),
