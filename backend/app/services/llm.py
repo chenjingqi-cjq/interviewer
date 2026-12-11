@@ -23,6 +23,29 @@ DEFAULT_STREAM_TIMEOUT = 60.0
 DEFAULT_LOCAL_FT_BASE_URL = "http://127.0.0.1:8000/v1"
 DEFAULT_LOCAL_FT_MODEL = "teae-interviewer-7b"
 
+# 单次输出上限按环节控制，避免长回答挤占免费额度；LLM_MAX_TOKENS 可统一覆盖。
+_STAGE_MAX_TOKENS = {
+    "question_generation": 900,
+    "answer_scoring": 700,
+    "report_summary": 1400,
+    "followup": 400,
+    "screening": 700,
+    "blueprint": 700,
+    "diagnosis": 700,
+}
+DEFAULT_MAX_TOKENS = 800
+# 失败重试：只针对网络抖动与偶发非 JSON，最多一次，且重试超时更短，避免拖住作答节奏。
+RETRY_BACKOFF_SECONDS = 0.6
+DEFAULT_RETRY_TIMEOUT = 12.0
+_RETRYABLE_REASONS = (
+    "timeout",
+    "network_error",
+    "request_failed",
+    "invalid_response",
+    "empty_content",
+    "invalid_json",
+)
+
 
 class LLMFallback(Exception):
     def __init__(self, reason: str):
@@ -86,6 +109,35 @@ def stream_timeout_seconds() -> float:
         return value if value > 0 else DEFAULT_STREAM_TIMEOUT
     except ValueError:
         return DEFAULT_STREAM_TIMEOUT
+
+
+def retry_timeout_seconds() -> float:
+    """重试请求使用更短超时：失败已经花掉一次等待，第二次不应再拖满。"""
+    try:
+        value = float(os.getenv("LLM_RETRY_TIMEOUT_SECONDS") or DEFAULT_RETRY_TIMEOUT)
+        return value if value > 0 else DEFAULT_RETRY_TIMEOUT
+    except ValueError:
+        return DEFAULT_RETRY_TIMEOUT
+
+
+def json_mode_enabled() -> bool:
+    """JSON 模式开关：默认开启，个别模型不支持时会被 400 自动降级。"""
+    return (os.getenv("LLM_JSON_MODE") or "1").strip().lower() not in {"0", "false", "no"}
+
+
+def max_tokens_for(stage: str) -> int:
+    """按环节取输出上限；LLM_MAX_TOKENS 设置后统一覆盖。"""
+    try:
+        override = int(os.getenv("LLM_MAX_TOKENS") or 0)
+    except ValueError:
+        override = 0
+    return override if override > 0 else _STAGE_MAX_TOKENS.get(stage, DEFAULT_MAX_TOKENS)
+
+
+def _is_retryable(reason: str) -> bool:
+    if reason.startswith("http_5"):
+        return True
+    return reason in _RETRYABLE_REASONS
 
 
 def demo_mode() -> bool:
@@ -211,6 +263,53 @@ def _scene_of(stage: str) -> str:
     return _STAGE_TO_SCENE.get(stage, stage or "unknown")
 
 
+def _post_chat(payload: dict, timeout: float) -> tuple[str, int | None]:
+    """单次 chat/completions 调用：返回正文与 token 用量，失败抛 LLMFallback。"""
+    headers = {"Content-Type": "application/json"}
+    key = api_key()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(
+        f"{base_url()}/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raise LLMFallback(f"http_{exc.code}")
+    except (socket.timeout, TimeoutError):
+        raise LLMFallback("timeout")
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, (socket.timeout, TimeoutError)):
+            raise LLMFallback("timeout")
+        raise LLMFallback("network_error")
+    except Exception:
+        raise LLMFallback("request_failed")
+
+    try:
+        data = json.loads(raw)
+        content = data["choices"][0]["message"]["content"]
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+        raise LLMFallback("invalid_response")
+
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "") if isinstance(part, dict) else str(part) for part in content
+        )
+    if not isinstance(content, str) or not content.strip():
+        raise LLMFallback("empty_content")
+
+    usage = data.get("usage") if isinstance(data, dict) else None
+    tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+    if isinstance(tokens, bool) or not isinstance(tokens, int):
+        tokens = None
+    return content, tokens
+
+
 def complete_json(
     system: str,
     user: str,
@@ -255,6 +354,7 @@ def complete_json(
     payload = {
         "model": model_name(),
         "temperature": 0.2,
+        "max_tokens": max_tokens_for(stage),
         "messages": [
             {"role": "system", "content": system},
             {
@@ -263,77 +363,69 @@ def complete_json(
             },
         ],
     }
-    headers = {"Content-Type": "application/json"}
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    request = urllib.request.Request(
-        f"{base_url()}/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
+    # 首选 JSON 模式；模型不支持时 400 会自动去掉该参数重试，不影响主流程。
+    json_payload = dict(payload)
+    if json_mode_enabled() and not is_local_ft():
+        json_payload["response_format"] = {"type": "json_object"}
+    attempts = [
+        (json_payload, timeout_seconds()),
+        (payload, timeout_seconds()),
+        (payload, retry_timeout_seconds()),
+    ]
     started = time.perf_counter()
+    total_tokens = 0
+    last_reason = "request_failed"
 
     def _latency() -> int:
         return int((time.perf_counter() - started) * 1000)
 
-    def _failed(reason: str) -> LLMFallback:
+    for index, (attempt_payload, attempt_timeout) in enumerate(attempts):
+        if index:
+            time.sleep(RETRY_BACKOFF_SECONDS)
+        try:
+            content, tokens = _post_chat(attempt_payload, attempt_timeout)
+        except LLMFallback as exc:
+            last_reason = exc.reason
+            # 400 通常是不支持 response_format：直接换成普通请求，不算一次重试。
+            if index == 0 and last_reason == "http_400":
+                continue
+            if index >= len(attempts) - 1 or not _is_retryable(last_reason):
+                break
+            continue
+        if tokens:
+            total_tokens += tokens
+        try:
+            result = _extract_json(content)
+        except LLMFallback as exc:
+            last_reason = exc.reason
+            if index >= len(attempts) - 1:
+                break
+            continue
         ai_log.log_ai_call(
             scene,
             model=model_name(),
             prompt_version=prompt_version,
             input_summary=user,
-            output_summary=reason,
+            output_summary=content,
             latency_ms=_latency(),
-            status="failed",
+            tokens=total_tokens or None,
+            status="success",
             interview_id=interview_id,
         )
-        return LLMFallback(reason)
+        return result
 
-    try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds()) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        raise _failed(f"http_{exc.code}")
-    except (socket.timeout, TimeoutError):
-        raise _failed("timeout")
-    except urllib.error.URLError as exc:
-        reason = getattr(exc, "reason", exc)
-        if isinstance(reason, (socket.timeout, TimeoutError)):
-            raise _failed("timeout")
-        raise _failed("network_error")
-    except Exception:
-        raise _failed("request_failed")
-
-    try:
-        data = json.loads(raw)
-        content = data["choices"][0]["message"]["content"]
-    except (json.JSONDecodeError, KeyError, IndexError, TypeError):
-        raise _failed("invalid_response")
-
-    if isinstance(content, list):
-        content = "".join(
-            part.get("text", "") if isinstance(part, dict) else str(part) for part in content
-        )
-    if not isinstance(content, str) or not content.strip():
-        raise _failed("empty_content")
-
-    usage = data.get("usage") if isinstance(data, dict) else None
-    tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
-    if isinstance(tokens, bool) or not isinstance(tokens, int):
-        tokens = None
     ai_log.log_ai_call(
         scene,
         model=model_name(),
         prompt_version=prompt_version,
         input_summary=user,
-        output_summary=content,
+        output_summary=last_reason,
         latency_ms=_latency(),
-        tokens=tokens,
-        status="success",
+        tokens=total_tokens or None,
+        status="failed",
         interview_id=interview_id,
     )
-    return _extract_json(content)
+    raise LLMFallback(last_reason)
 
 
 def _delta_content(obj: dict) -> str:

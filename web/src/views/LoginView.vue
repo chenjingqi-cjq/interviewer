@@ -57,7 +57,6 @@ const nickname = ref("");
 const phone = ref("");
 const code = ref("");
 const legalAgree = ref(false);
-const adminMode = ref(false);
 
 // 记住账号：仅用户登录端使用，只存用户名，不存密码。
 const REMEMBER_ACCOUNT_KEY = "ai-interviewer:remembered-account";
@@ -84,7 +83,6 @@ const accountSubmitLabel = computed(() => {
   if (accountBusy.busy.value) {
     return registering.value ? "注册中…" : "登录中…";
   }
-  if (adminMode.value) return "进入管理后台";
   return registering.value ? "注册" : "登录";
 });
 const accountToggleLabel = computed(() =>
@@ -248,14 +246,6 @@ function toggleMode() {
   clear();
 }
 
-/* 管理员登录：复用账号密码表单，登录成功后校验后台权限并进入 /admin。 */
-function toggleAdminMode() {
-  adminMode.value = !adminMode.value;
-  mode.value = "login";
-  tab.value = "account";
-  clear();
-}
-
 async function submitAccount() {
   clear();
   const u = username.value.trim();
@@ -285,19 +275,10 @@ async function submitAccount() {
         : { username: u, password: p, agree_terms: true };
       const data = registering.value ? await auth.register(payload) : await auth.login(payload);
       if (!data || !data.token) throw new Error("登录响应缺少令牌，请稍后重试");
-      if (adminMode.value) {
-        if (!auth.hasAdminAccess) {
-          await auth.logout().catch(() => {});
-          show("该账号没有后台权限，请使用管理员账号登录");
-          return;
-        }
-        goAfterLogin("/admin");
-        return;
-      }
-      // 管理员账号只允许从底部「管理员登录」入口进入，普通入口登录后立即退回。
+      // 管理员走独立入口：用户端登录页不再承接后台账号。
       if (auth.hasAdminAccess) {
         await auth.logout().catch(() => {});
-        show("管理员账号请使用页面底部的「管理员登录」入口");
+        show("管理员账号请从后台入口（#/admin/login）登录");
         return;
       }
       if (!registering.value) {
@@ -449,13 +430,12 @@ onBeforeUnmount(() => {
         </div>
 
         <h1 class="login-headline">
-          <template v-if="adminMode">运营后台<span class="login-hl">登录</span></template>
-          <template v-else>面试前，<br /><span class="login-hl">彩排一遍</span></template>
+          面试前，<br /><span class="login-hl">彩排一遍</span>
         </h1>
         <p class="login-lede">
-          {{ adminMode ? "仅限运营后台账号，登录后直接进入管理后台。" : "语音模拟真实面试，答完给评分和逐题改法。练到不慌，再上场。" }}
+          语音模拟真实面试，答完给评分和逐题改法。练到不慌，再上场。
         </p>
-        <ul v-if="!adminMode" class="login-points">
+        <ul class="login-points">
           <li><span class="dot dot-jade"></span>会追问，像真实面试官</li>
           <li><span class="dot dot-signal"></span>六维评分，逐题复盘</li>
           <li><span class="dot dot-amber"></span>主流岗位都有题库</li>
@@ -464,12 +444,12 @@ onBeforeUnmount(() => {
 
       <div class="card login-card">
         <div class="login-card-head">
-          <h2>{{ adminMode ? "管理员登录" : "登录 / 注册" }}</h2>
-          <p>{{ adminMode ? "使用具备后台权限的账号进入运营后台" : "账号数据多端同步，游客可先体验 2 次" }}</p>
+          <h2>登录 / 注册</h2>
+          <p>账号数据多端同步，游客可先体验 2 次</p>
         </div>
         <AlertBox :tone="notice.tone" :message="notice.message" />
 
-      <div v-if="!adminMode" class="tabs login-tabs" role="tablist" aria-label="登录方式">
+      <div class="tabs login-tabs" role="tablist" aria-label="登录方式">
         <button type="button" class="tab-btn" :class="{ active: tab === 'account' }" role="tab" :aria-selected="tab === 'account' ? 'true' : 'false'" @click="switchTab('account')">账号密码</button>
         <button type="button" class="tab-btn" :class="{ active: tab === 'phone' }" role="tab" :aria-selected="tab === 'phone' ? 'true' : 'false'" @click="switchTab('phone')">手机号验证码</button>
       </div>
@@ -505,7 +485,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <label v-if="!adminMode && !registering" class="remember-account">
+          <label v-if="!registering" class="remember-account">
             <input v-model="rememberAccount" type="checkbox" @change="onRememberChange" />
             <span>记住账号</span>
           </label>
@@ -513,13 +493,10 @@ onBeforeUnmount(() => {
             <label class="label" for="login-nickname">昵称（选填）</label>
             <input id="login-nickname" v-model.trim="nickname" type="text" autocomplete="nickname" maxlength="30" placeholder="用于顶栏与报告展示">
           </div>
-          <p v-if="adminMode" class="field-hint">
-            管理员账号需具备后台权限，登录后自动进入运营后台。
-          </p>
           <div class="actions login-actions">
             <button class="btn btn-primary" type="submit" :disabled="accountBusy.busy.value">{{ accountSubmitLabel }}</button>
           </div>
-          <p v-if="!adminMode" class="field-hint field-hint-center">
+          <p class="field-hint field-hint-center">
             <button class="link-btn" type="button" @click="toggleMode">{{ accountToggleLabel }}</button>
           </p>
         </form>
@@ -558,7 +535,7 @@ onBeforeUnmount(() => {
         </span>
       </label>
 
-      <template v-if="!adminMode">
+      <template>
         <div class="login-divider"><span>或</span></div>
         <div class="actions login-alt-actions">
           <button class="btn btn-secondary" type="button" :disabled="guestBusy.busy.value" @click="guestLogin">{{ guestBusy.busy.value ? '正在创建游客会话…' : '游客体验（限 2 次）' }}</button>
@@ -580,12 +557,6 @@ onBeforeUnmount(() => {
           当前环境未开通微信登录，请使用账号或手机号登录
         </p>
       </template>
-
-        <p class="field-hint field-hint-center login-admin-link">
-          <button class="link-btn" type="button" @click="toggleAdminMode">
-            {{ adminMode ? "返回用户登录" : "管理员登录" }}
-          </button>
-        </p>
       </div>
     </div>
 

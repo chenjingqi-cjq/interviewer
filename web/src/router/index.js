@@ -37,6 +37,7 @@ const routes = [
   { path: "/wrong-book", name: "wrongBook", component: () => import("@/views/WrongBookView.vue"), meta: { nav: "wrong" } },
   { path: "/weekly", name: "weekly", component: () => import("@/views/WeeklyReportView.vue"), meta: { nav: "weekly" } },
   { path: "/classes", name: "classes", component: () => import("@/views/ClassesView.vue"), meta: { nav: "", candidate: true, title: "班级" } },
+  { path: "/admin/login", name: "adminLogin", component: () => import("@/views/AdminLoginView.vue"), meta: { nav: "", public: true, title: "后台登录" } },
   { path: "/admin/:tab?", name: "admin", component: () => import("@/views/AdminView.vue"), meta: { nav: "admin", admin: true } },
   { path: "/:pathMatch(.*)*", name: "notFound", component: () => import("@/views/NotFoundView.vue"), meta: { nav: "", public: true } },
 ];
@@ -58,6 +59,31 @@ if (typeof window !== "undefined") {
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
 
+  // 后台独立登录页：已登录管理员直接进看板，其他账号允许停留（提交时再校验权限）。
+  if (to.name === "adminLogin") {
+    if (auth.isLoggedIn && !auth.user) {
+      await auth.refreshMe().catch(() => {});
+    }
+    if (auth.user && auth.user.role === "admin") {
+      return { path: "/admin" };
+    }
+    return true;
+  }
+
+  // 后台路由只认管理员：未登录先去后台自己的登录页，不再复用用户登录页。
+  if (to.meta.admin) {
+    if (!auth.isLoggedIn) {
+      return { path: "/admin/login", query: { next: to.fullPath } };
+    }
+    if (!auth.user) {
+      await auth.refreshMe().catch(() => {});
+    }
+    if (!auth.user || auth.user.role !== "admin") {
+      return { path: "/home" };
+    }
+    return true;
+  }
+
   // 游客也能进入登录页：报告页「保存这场排练」需要带 next 回到当前报告再 claim。
   if (to.name === "login" && auth.isLoggedIn && !auth.isGuest) {
     return { path: "/home" };
@@ -69,22 +95,9 @@ router.beforeEach(async (to) => {
     }
   }
   // 登录后进入业务页前先确认协议同意状态；未同意时由 AppShell 渲染 legal gate，
-  // 与原生版一致（不跳走，避免用户以为被登出）。
-  if (auth.isLoggedIn && !to.meta.public) {
+  // 与原生版一致（不跳走，避免用户以为被登出）。管理员在用户端浏览时不走该门禁。
+  if (auth.isLoggedIn && !to.meta.public && auth.user?.role !== "admin") {
     await auth.ensureLegalAccepted();
-  }
-  // 运营后台只允许管理员进入，其他账号（含运营/审计等角色）直接回首页。
-  if (to.meta.admin && auth.isLoggedIn) {
-    if (!auth.user) {
-      await auth.refreshMe().catch(() => {});
-    }
-    if (!auth.user || auth.user.role !== "admin") {
-      return { path: "/home" };
-    }
-  }
-  // 管理员只保留运营后台：求职者页面与公开页一律回后台。
-  if (auth.user && auth.user.role === "admin" && to.name !== "admin" && to.name !== "login") {
-    return { path: "/admin" };
   }
   return true;
 });

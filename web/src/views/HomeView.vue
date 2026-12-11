@@ -191,8 +191,8 @@ const sameJobScores = computed(() => {
 /* 训练与薄弱点都由最近一场报告生成，没有记录时退回历史列表。 */
 const practiceLink = computed(() => (latest.value ? `#/report/${latest.value.id}` : "#/history"));
 
-/* 首页公共指标：后端不可用时静默回退到最近一次统计口径。 */
-const coverage = ref({ industries: 30, positions: 3392, questions: 9800, domains: 28 });
+/* 首页公共指标：后端不可用时静默回退到最近一次实测口径。 */
+const coverage = ref({ domains: 29, positions: 6721, questions: 9800 });
 
 async function loadCoverage() {
   const data = await getCoverage().catch(() => null);
@@ -204,10 +204,9 @@ async function loadCoverage() {
   };
   const domains = Array.isArray(data.domains) ? data.domains.length : 0;
   coverage.value = {
-    industries: pick(totals.industries, 30),
-    positions: pick(totals.positions, 3392),
+    domains: pick(totals.domains, domains > 0 ? domains : 29),
+    positions: pick(totals.positions, 6721),
     questions: pick(totals.questions, 9800),
-    domains: domains > 0 ? domains : 28,
   };
 }
 
@@ -217,12 +216,12 @@ async function loadTraining() {
 }
 
 /* 指标条数字滚动：进入页面时从 0 数到真实值，真实数据返回后平滑接续。 */
-const shown = reactive({ industries: 0, positions: 0, questions: 0 });
+const shown = reactive({ domains: 0, positions: 0, questions: 0 });
 let countFrame = 0;
 
 function animateCounts() {
   const target = {
-    industries: Number(coverage.value.industries) || 0,
+    domains: Number(coverage.value.domains) || 0,
     positions: Number(coverage.value.positions) || 0,
     questions: Number(coverage.value.questions) || 0,
   };
@@ -237,7 +236,7 @@ function animateCounts() {
   const tick = (now) => {
     const progress = Math.min(1, (now - started) / duration);
     const eased = 1 - Math.pow(1 - progress, 3);
-    shown.industries = Math.round(from.industries + (target.industries - from.industries) * eased);
+    shown.domains = Math.round(from.domains + (target.domains - from.domains) * eased);
     shown.positions = Math.round(from.positions + (target.positions - from.positions) * eased);
     shown.questions = Math.round(from.questions + (target.questions - from.questions) * eased);
     countFrame = progress < 1 ? window.requestAnimationFrame(tick) : 0;
@@ -601,7 +600,7 @@ async function markDone(planId) {
     <!-- 2. 指标条 -->
     <div class="metrics home-marketing">
       <div class="wrap metrics-inner">
-        <span><b class="mono">{{ shown.industries }}</b> 个行业</span>
+        <span><b class="mono">{{ shown.domains }}</b> 个行业领域</span>
         <span><b class="mono">{{ shown.positions }}</b> 个岗位</span>
         <span><b class="mono">{{ shown.questions }}</b> 道题</span>
         <span><b class="mono">6</b> 维评分</span>

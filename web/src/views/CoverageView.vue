@@ -70,7 +70,6 @@ function countOf(row, key) {
 const totals = computed(() => {
   const source = (payload.value && payload.value.totals) || {};
   const list = domains.value;
-  const fallbackIndustries = new Set(list.map((item) => item.industry).filter(Boolean)).size;
   const fallbackPositions = list.reduce((sum, item) => sum + (Number(item.positions) || 0), 0);
   const fallbackQuestions = list.reduce((sum, item) => sum + (Number(item.questions) || 0), 0);
   const typesCovered = TYPE_DEFS.filter((def) =>
@@ -83,7 +82,7 @@ const totals = computed(() => {
   };
 
   return [
-    { label: "行业数", value: valueOf(source.industries, fallbackIndustries) },
+    { label: "行业领域", value: valueOf(source.domains, list.length) },
     { label: "岗位数", value: valueOf(source.positions, fallbackPositions) },
     { label: "题量", value: valueOf(source.questions, fallbackQuestions) },
     { label: "题型覆盖", value: `${typesCovered} / ${TYPE_DEFS.length}` },

@@ -14,7 +14,7 @@ const auth = useAuthStore();
 const ui = useUiStore();
 const isCandidate = computed(() => route.meta.candidate === true);
 
-/* 主导航：管理员只保留运营后台；普通用户保留练习相关入口。 */
+/* 主导航：用户端只保留练习入口；后台入口已独立到 /admin/login，不再出现在这里。 */
 const NAV_ITEMS = computed(() => {
   if (isCandidate.value) {
     const items = [
@@ -27,9 +27,6 @@ const NAV_ITEMS = computed(() => {
     }
     items.push({ key: "sample", label: "示例报告", to: "/report/sample" });
     return items;
-  }
-  if (auth.hasAdminAccess) {
-    return [{ key: "admin", label: "运营后台", to: "/admin" }];
   }
   const items = [{ key: "new", label: "新建面试", to: "/upload" }];
   if (auth.isLoggedIn) {
@@ -136,7 +133,13 @@ watch(() => route.fullPath, closeMenu);
 
 async function handleLogout() {
   closeMenu();
+  // 后台退出回后台登录页，用户端退出回用户登录页，两端入口互不串场。
+  const wasAdmin = route.path.startsWith("/admin");
   await auth.logout();
+  if (wasAdmin) {
+    router.push("/admin/login");
+    return;
+  }
   if (!route.path.startsWith("/login")) {
     router.push("/login");
   }
@@ -154,7 +157,7 @@ function acceptMode(event) {
 <template>
   <header class="app-header">
     <div class="container header-inner">
-      <RouterLink class="brand" :to="auth.hasAdminAccess ? '/admin' : '/home'">
+      <RouterLink class="brand" to="/home">
         <ProductLogo :size="34" />
         <span class="brand-text">
           <strong>AI 求职面试官</strong>

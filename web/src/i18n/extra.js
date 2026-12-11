@@ -768,6 +768,8 @@ export const EXTRA_DICT = {
   // 行业覆盖页
   "实时统计题库中的行业、岗位与题型分布，数据来自公开只读接口。": "Live distribution of industries, roles and question types in the question bank, from a public read-only API.",
   "行业数": "Industries",
+  "行业领域": "Industry domains",
+  "个行业领域": "industry domains",
   "岗位数": "Roles",
   "题型覆盖": "Types covered",
   "行业 × 题型热力图": "Industry × question type heatmap",

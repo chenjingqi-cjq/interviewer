@@ -15,8 +15,10 @@ const auth = useAuthStore();
 const ui = useUiStore();
 const isExamMode = computed(() => route.meta.examMode === true);
 const isCandidate = computed(() => route.meta.candidate === true);
-// 登录页为独立版式，不展示顶部导航。
-const showHeader = computed(() => !isExamMode.value && route.name !== "login");
+// 登录页与后台独立登录页为独立版式，不展示顶部导航。
+const showHeader = computed(
+  () => !isExamMode.value && route.name !== "login" && route.name !== "adminLogin",
+);
 
 // 协议门禁：与原生版一致，业务页在未同意时整页替换为确认卡片，
 // 公开页（登录 / 分享 / 法律文件）不受影响。
