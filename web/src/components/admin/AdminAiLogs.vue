@@ -42,7 +42,9 @@ function doSearch() {
 reload();
 
 function durationOf(log) {
-  return log.duration_ms != null ? `${log.duration_ms} ms` : "—";
+  // 后端字段为 latency_ms；duration_ms 仅兼容旧快照。
+  const value = log.latency_ms != null ? log.latency_ms : log.duration_ms;
+  return value != null ? `${value} ms` : "—";
 }
 </script>
 
