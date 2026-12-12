@@ -5485,4 +5485,37 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
   gap: 12px;
   flex-wrap: wrap;
 }
+
+/* ==== V4 桌面：首屏分数与三行诊断的可读性 ====
+   只放大圆环与诊断字号，不动 DOM、不动任何入口。 */
+@media (min-width: 761px) {
+  .report-page .score-block :deep(.report-score-ring),
+  .report-page .score-block :deep(.report-score-ring svg) {
+    width: clamp(190px, 21vw, 240px);
+    height: clamp(190px, 21vw, 240px);
+  }
+
+  .report-page .diagnosis {
+    gap: 9px;
+  }
+
+  .report-page .diagnosis li {
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 14px;
+    padding-top: 9px;
+  }
+
+  .report-page .diagnosis-k {
+    font-size: 10.5px;
+  }
+
+  .report-page .diagnosis-v {
+    font-size: 13.5px;
+    line-height: 1.75;
+  }
+
+  .report-page .headline {
+    font-size: 18px;
+  }
+}
 </style>

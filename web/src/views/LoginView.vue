@@ -535,28 +535,26 @@ onBeforeUnmount(() => {
         </span>
       </label>
 
-      <template>
-        <div class="login-divider"><span>或</span></div>
-        <div class="actions login-alt-actions">
-          <button class="btn btn-secondary" type="button" :disabled="guestBusy.busy.value" @click="guestLogin">{{ guestBusy.busy.value ? '正在创建游客会话…' : '游客体验（限 2 次）' }}</button>
-        </div>
-        <p class="field-hint field-hint-center">
-          <a class="link-btn" href="#/report/sample">先看一份示例报告（无需登录）</a>
-        </p>
-        <div v-if="wechatButtons.length" class="actions login-wechat">
-          <button
-            v-for="btn in wechatButtons"
-            :key="btn.id"
-            type="button"
-            class="btn"
-            :class="btn.primary ? 'btn-primary' : 'btn-secondary'"
-            @click="onWechatButton(btn.id)"
-          >{{ btn.label }}</button>
-        </div>
-        <p v-if="showWechatFallback" class="field-hint field-hint-center">
-          当前环境未开通微信登录，请使用账号或手机号登录
-        </p>
-      </template>
+      <div class="login-divider"><span>或</span></div>
+      <div class="actions login-alt-actions">
+        <button class="btn btn-secondary" type="button" :disabled="guestBusy.busy.value" @click="guestLogin">{{ guestBusy.busy.value ? '正在创建游客会话…' : '游客体验（限 2 次）' }}</button>
+      </div>
+      <p class="field-hint field-hint-center">
+        <a class="link-btn" href="#/report/sample">先看一份示例报告（无需登录）</a>
+      </p>
+      <div v-if="wechatButtons.length" class="actions login-wechat">
+        <button
+          v-for="btn in wechatButtons"
+          :key="btn.id"
+          type="button"
+          class="btn"
+          :class="btn.primary ? 'btn-primary' : 'btn-secondary'"
+          @click="onWechatButton(btn.id)"
+        >{{ btn.label }}</button>
+      </div>
+      <p v-if="showWechatFallback" class="field-hint field-hint-center">
+        当前环境未开通微信登录，请使用账号或手机号登录
+      </p>
       </div>
     </div>
 
@@ -1169,5 +1167,135 @@ onBeforeUnmount(() => {
 .login-page .dot-amber {
   background: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+/* ==== V3 桌面：左品牌自适应 + 右表单固定 440，视线更集中 ==== */
+@media (min-width: 861px) {
+  .login-page .login-shell {
+    grid-template-columns: minmax(0, 1fr) 440px;
+    gap: 64px;
+    max-width: 1120px;
+  }
+
+  .login-page .login-aside {
+    max-width: 560px;
+  }
+}
+
+/* ==== M2 移动端：压缩品牌区，把「游客体验」提到首屏 ====
+   只调排版与字号，不动结构、不动任何入口。 */
+@media (max-width: 768px) {
+  /* 手机与竖屏平板都以表单为主，品牌说明让位，标题收成一行 */
+  .login-page .login-lede {
+    display: none;
+  }
+
+  .login-page .login-headline {
+    margin: 4px 0 10px;
+    font-size: 26px;
+    line-height: 1.2;
+  }
+
+  .login-page .login-headline br {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .login-page .login-aside {
+    padding: 2px 2px 0;
+  }
+
+  .login-page .login-brand {
+    margin-bottom: 10px;
+  }
+
+  .login-page .login-brand-text strong {
+    font-size: 17px;
+  }
+
+  /* 标题收到一行，去掉模板里的换行 */
+  .login-page .login-headline {
+    margin: 0 0 8px;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.04em;
+  }
+
+  .login-page .login-headline br {
+    display: none;
+  }
+
+  .login-page .login-lede {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.65;
+  }
+
+  .login-page .login-card {
+    padding: 16px 14px;
+    /* 键盘弹起时让聚焦字段仍有下沿空间 */
+    scroll-margin-bottom: calc(24px + var(--kb-inset, 0px));
+  }
+
+  .login-page .login-card-head h2 {
+    font-size: 19px;
+  }
+
+  .login-page .login-card-head p {
+    font-size: 12px;
+  }
+
+  .login-page .login-alt-actions {
+    margin-top: 4px;
+  }
+
+  /* 游客入口：整宽次按钮，视觉权重仅次于登录。
+     .actions 在小屏变成纵向后，全局的 flex-basis:160px 会变成高度，这里复位。 */
+  .login-page .login-alt-actions .btn,
+  .login-page .login-wechat .btn {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 48px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .login-page .login-wechat .btn {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 430px) {
+  .login-page .login-headline {
+    margin-bottom: 10px;
+  }
+
+  .login-page .login-card {
+    padding: 14px 12px;
+  }
+
+  .login-page .login-card-head {
+    margin-bottom: 12px;
+  }
+
+  .login-page .login-divider {
+    margin: 8px 0;
+  }
+
+  .login-page .legal-agree {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
+  .login-page .login-actions {
+    margin-top: 2px;
+  }
+}
+
+@media (max-width: 360px) {
+  .login-page .login-headline {
+    font-size: 21px;
+  }
 }
 </style>

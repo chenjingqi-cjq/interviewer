@@ -4256,4 +4256,108 @@ a.report-card:hover .report-go {
   height: 0;
   overflow: hidden;
 }
+
+/* ==== V1/V6 报告样例卡：随体系走白纸 / 深面，不再固定暖米色 ==== */
+.landing .report-card {
+  --cream: #FFFFFF;
+  --ink: #1F2430;
+  --ink-2: #4B5563;
+  --muted: #8A93A3;
+  --line: #E6EAF0;
+  --line-strong: #D3DBE8;
+  --signal: #3A5BA0;
+  --signal-deep: #2C4780;
+  --accent-3: #B07A2E;
+  background: #FFFFFF;
+  color: #1F2430;
+}
+
+:root[data-theme="dark"] .landing .report-card {
+  --cream: #232B3B;
+  --ink: #E8EBF2;
+  --ink-2: #C3CAD8;
+  --muted: #8B94A6;
+  --line: rgba(232, 235, 242, 0.12);
+  --line-strong: rgba(232, 235, 242, 0.22);
+  --signal: #8FA6D8;
+  --signal-deep: #A9BCE4;
+  --accent-3: #D9B678;
+  background: #232B3B;
+  color: #E8EBF2;
+}
+
+/* ==== V3 桌面：首屏按 7:5 分栏，正文更宽、示例卡更收敛 ==== */
+@media (min-width: 761px) {
+  .landing .hero-grid {
+    grid-template-columns: minmax(0, 1.17fr) minmax(0, 0.83fr);
+    gap: clamp(40px, 4.4vw, 64px);
+  }
+
+  .landing .hero-title {
+    max-width: 620px;
+  }
+
+  .landing .hero-sub {
+    max-width: 600px;
+  }
+}
+
+/* ==== M2 移动端：岗位 chips 横滑 + 次操作两列 ====
+   只改排版，不动按钮数量、文案与事件。 */
+@media (max-width: 768px) {
+  /* 指标条不再向两侧出血，交给容器留白，避免与 16px 页面留白不一致导致溢出 */
+  .landing .metrics {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+
+  .landing .start-jobs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    padding: 2px 0;
+  }
+
+  .landing .start-jobs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .landing .start-job {
+    flex: 0 0 auto;
+    min-height: 40px;
+    scroll-snap-align: start;
+  }
+
+  /* 主 CTA 单独占一行；两个文字入口并排两列 */
+  .landing .start-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    align-items: stretch;
+  }
+
+  .landing .start-actions .btn-signal {
+    grid-column: 1 / -1;
+  }
+
+  .landing .start-actions .start-sample {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    text-align: center;
+    text-decoration: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .landing .start-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 </style>

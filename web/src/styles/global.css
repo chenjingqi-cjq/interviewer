@@ -7925,3 +7925,428 @@ body,
     flex: 0 0 auto;
   }
 }
+
+/* ================================================================
+   移动端统一层（M1，2026-12-12）
+   目标档位：≤360 / 361–430 / 431–768 / 769–1024 / ≥1025
+   规则：只在文件末尾追加覆盖，不改动上面的历史断点；
+   旧档位（420/460/480/520/560/640/720/760/860/900/960）从此不再
+   决定页面留白、控件高度与卡片内边距，只保留各自的业务细节。
+   不改事件、路由、文案，也不删任何元素。
+   ================================================================ */
+
+:root {
+  --control-h: 40px;
+  --control-h-mobile: 44px;
+  --cta-h-mobile: 48px;
+  --page-x-mobile: 16px;
+  --page-x-tablet: 20px;
+  --card-pad-mobile: 16px;
+  /* 软键盘遮挡高度，由 composables/keyboard.js 实时写入 */
+  --kb-inset: 0px;
+}
+
+/* 键盘弹起时底部 Tab 收起，避免压住正在输入的字段与控制条 */
+.bottom-nav {
+  transition: transform 0.18s ease;
+}
+
+body.kb-open .bottom-nav {
+  transform: translateY(110%);
+  pointer-events: none;
+}
+
+/* ---- 769–1024：平板档，只补左右留白与安全区 ---- */
+@media (max-width: 1024px) {
+  .app-header .container,
+  .app-main.container {
+    padding-left: max(var(--page-x-tablet), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--page-x-tablet), env(safe-area-inset-right, 0px));
+  }
+}
+
+/* ---- 431–768：手机主档 ---- */
+@media (max-width: 768px) {
+  .app-header .container,
+  .app-main.container {
+    padding-left: max(var(--page-x-mobile), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--page-x-mobile), env(safe-area-inset-right, 0px));
+  }
+
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  /* 按钮：触控高度 44，主 CTA 48；文字不换行、不压扁 */
+  .btn,
+  .btn.btn-small {
+    height: auto;
+    min-height: var(--control-h-mobile);
+    padding: 0 16px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .btn.btn-large {
+    height: auto;
+    min-height: var(--cta-h-mobile);
+    padding: 0 22px;
+    font-size: 15px;
+  }
+
+  /* 表单控件：44 高 + 16px 字号（避免 iOS 聚焦自动放大） */
+  .app-shell input:not([type="checkbox"]):not([type="radio"]):not(.visually-hidden),
+  .app-shell select,
+  .app-shell textarea {
+    min-height: var(--control-h-mobile);
+    font-size: 16px;
+  }
+
+  .app-shell textarea {
+    min-height: 96px;
+  }
+
+  .app-shell input[type="checkbox"],
+  .app-shell input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 auto;
+  }
+
+  /* 卡片：内边距 16、圆角收一档 */
+  .card {
+    padding: var(--card-pad-mobile);
+    border-radius: 14px;
+  }
+
+  /* Tab 与筛选条：一行横滑，不挤压换行 */
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab-btn {
+    flex: 0 0 auto;
+    min-height: var(--control-h-mobile);
+    scroll-snap-align: start;
+  }
+
+  .filter-bar {
+    flex-wrap: wrap;
+  }
+
+  .filter-field {
+    flex: 1 1 100%;
+  }
+
+  .filter-actions {
+    width: 100%;
+  }
+
+  .filter-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  /* 表格：容器内横滚，不撑破页面 */
+  .table-wrap,
+  .table-scroll,
+  .admin-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* 列表与提示文字不横向溢出 */
+  .page-title,
+  .page-desc,
+  .card-title,
+  .list-item {
+    overflow-wrap: anywhere;
+  }
+
+  /* 键盘弹起：给页面底部留出被遮挡的高度，聚焦字段不会被压住 */
+  .app-shell {
+    padding-bottom: var(--kb-inset, 0px);
+  }
+}
+
+/* ---- ≤430：大屏手机微调 ---- */
+@media (max-width: 430px) {
+  .card {
+    padding: 14px;
+  }
+
+  .hero-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---- ≤360：小屏收敛，防止横向溢出 ---- */
+@media (max-width: 360px) {
+  :root {
+    --page-x-mobile: 12px;
+    --card-pad-mobile: 14px;
+  }
+
+  .app-header .container,
+  .app-main.container {
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+}
+
+/* ================================================================
+   桌面视觉系统 v1（2026-12-12）
+   低饱和蓝灰：底 #F7F8FA / 卡 #FFFFFF / 主色 #3A5BA0。
+   只在末尾覆盖语义令牌与圆角，不动任何布局、类名与结构；
+   主色单屏面积目标 ≤10%，阴影只用中性黑。
+   深色主题（默认）与浅色主题各给一套，避免任一主题失配。
+   ================================================================ */
+
+/* ---- 深色（默认） ---- */
+:root {
+  --bg: #151A24;
+  --surface: #1D2432;
+  --surface-soft: #171D28;
+  --surface-strong: #232B3B;
+  --border: rgba(232, 235, 242, 0.12);
+  --border-strong: rgba(232, 235, 242, 0.22);
+  --text: #E8EBF2;
+  --text-soft: rgba(232, 235, 242, 0.72);
+  --text-muted: rgba(232, 235, 242, 0.48);
+  --primary: #8FA6D8;
+  --primary-strong: #A9BCE4;
+  --primary-soft: rgba(143, 166, 216, 0.14);
+  --primary-ink: #E8EBF2;
+  --primary-soft-ink: rgba(232, 235, 242, 0.75);
+  --on-primary: #10151E;
+  --signal: #8FA6D8;
+  --signal-soft: rgba(143, 166, 216, 0.16);
+  --signal-deep: #A9BCE4;
+  --on-accent: #10151E;
+  --accent: #8FA6D8;
+  --accent-soft: rgba(143, 166, 216, 0.14);
+  --accent-2: #7E97C8;
+  --accent-2-soft: rgba(126, 151, 200, 0.14);
+  --accent-3: #D9B678;
+  --accent-3-soft: rgba(217, 182, 120, 0.14);
+  --success: #7FBFA0;
+  --success-soft: rgba(127, 191, 160, 0.14);
+  --warning: #D9B678;
+  --warning-soft: rgba(217, 182, 120, 0.14);
+  --danger: #E08D84;
+  --danger-soft: rgba(224, 141, 132, 0.14);
+  --danger-ink: #F2C4BE;
+  --navy: #151A24;
+  --navy-2: #1D2432;
+  --cream: #E8EBF2;
+  --r-sm: 10px;
+  --r: 16px;
+  --r-lg: 20px;
+  --radius-lg: var(--r-lg);
+  --radius-md: var(--r);
+  --radius-sm: var(--r-sm);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 16px 40px -24px rgba(0, 0, 0, 0.5);
+  --glow: 0 0 0 1px rgba(143, 166, 216, 0.18);
+}
+
+/* ---- 浅色 ---- */
+:root[data-theme="light"] {
+  --bg: #F7F8FA;
+  --surface: #FFFFFF;
+  --surface-soft: #F2F4F8;
+  --surface-strong: #E9EDF3;
+  --border: #E6EAF0;
+  --border-strong: #D3DBE8;
+  --text: #1F2430;
+  --text-soft: #4B5563;
+  --text-muted: #8A93A3;
+  --primary: #3A5BA0;
+  --primary-strong: #2C4780;
+  --primary-soft: #EEF2F9;
+  --primary-ink: #1F2430;
+  --primary-soft-ink: #4B5563;
+  --on-primary: #FFFFFF;
+  --signal: #3A5BA0;
+  --signal-soft: rgba(58, 91, 160, 0.1);
+  --signal-deep: #2C4780;
+  --on-accent: #FFFFFF;
+  --accent: #3A5BA0;
+  --accent-soft: #EEF2F9;
+  --accent-2: #6B87B8;
+  --accent-2-soft: rgba(107, 135, 184, 0.12);
+  --accent-3: #B07A2E;
+  --accent-3-soft: rgba(176, 122, 46, 0.12);
+  --success: #3F7D63;
+  --success-soft: rgba(63, 125, 99, 0.1);
+  --warning: #B07A2E;
+  --warning-soft: rgba(176, 122, 46, 0.1);
+  --danger: #B4433B;
+  --danger-soft: rgba(180, 67, 59, 0.08);
+  --danger-ink: #98362F;
+  --paper: #F7F8FA;
+  --paper-2: #EFF2F7;
+  --ink: #1F2430;
+  --ink-2: #4B5563;
+  --muted: #6B7280;
+  --line: #E6EAF0;
+  --line-strong: #D3DBE8;
+  --ok: #3F7D63;
+  --cobalt: #3A5BA0;
+  --jade: #3F7D63;
+  --amber: #B07A2E;
+  --plum: #6B5AA6;
+  --rose: #A64B5F;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 16px 40px -26px rgba(16, 24, 40, 0.24);
+  --glow: 0 0 0 1px rgba(58, 91, 160, 0.14);
+  --panel-grad: linear-gradient(180deg, #FFFFFF, #F7F8FA);
+}
+
+/* 浅色主题的页底网格：淡到几乎不可见，只保留一点纸面质感 */
+:root[data-theme="light"] body {
+  background:
+    linear-gradient(rgba(31, 36, 48, 0.025) 1px, transparent 1px) 0 0 / 64px 64px,
+    linear-gradient(90deg, rgba(31, 36, 48, 0.025) 1px, transparent 1px) 0 0 / 64px 64px,
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* 数字统一等宽，表格与分数不会跳动 */
+.mono,
+.mono-label,
+.score,
+.stat-value,
+td .mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 后台数据条与进度条统一到主色，不再用纯文字色压成黑条 */
+.admin-progress-bar {
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+
+/* ================================================================
+   列表与表格规格 v1（V5，2026-12-12）
+   只调内边距、行高与底色，不动列宽与任何操作按钮。
+   ================================================================ */
+
+/* 筛选条：白底卡片，标签与控件基线对齐 */
+.filter-bar {
+  padding: 14px 16px;
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.filter-field {
+  gap: 6px;
+}
+
+.filter-field .label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.filter-bar .filter-field input,
+.filter-bar .filter-field select {
+  min-height: var(--control-h);
+}
+
+/* 表格：表头 44、行 48，操作列右对齐 */
+.admin-table th {
+  height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.admin-table td {
+  height: 48px;
+}
+
+.admin-table tbody tr:hover {
+  background: var(--surface-soft);
+}
+
+.admin-table th:last-child,
+.admin-table td:last-child {
+  text-align: right;
+}
+
+@media (max-width: 768px) {
+  /* 移动端行高交回内容撑开，避免 48 固定高把长文本挤爆 */
+  .admin-table th,
+  .admin-table td {
+    height: auto;
+  }
+}
+
+/* 岗位库：左侧筛选收敛成白卡，右侧列表加卡片容器（仅桌面） */
+@media (min-width: 901px) {
+  .jobs-aside {
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+  }
+
+  .jobs-search-field {
+    padding-bottom: 12px;
+  }
+
+  .jobs-aside-group {
+    padding-top: 8px;
+  }
+
+  .jobs-aside-group + .jobs-aside-group {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .jobs-list {
+    padding: 2px 18px;
+    border-radius: var(--r);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .jobs-row {
+    padding: 14px 0;
+  }
+
+  /* 关键词输入在窄侧栏里必须吃满剩余宽度，否则会压住「搜索」按钮 */
+  .jobs-search-field input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .jobs-search-actions {
+    margin-top: 8px;
+  }
+
+  .jobs-search-submit {
+    height: 34px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    box-shadow: none;
+    font-size: 12.5px;
+  }
+}
+
+/* 后台工具栏：做成表格卡内的浅底筛选条，形成「标题区 → 筛选 → 表格 → 分页」四段式 */
+.admin-users-toolbar {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
