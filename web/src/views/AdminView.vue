@@ -250,7 +250,7 @@ function onMobileChange(event) {
 .admin-nav-btn {
   padding: 8px 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-soft);
   font-size: 14px;
@@ -264,9 +264,11 @@ function onMobileChange(event) {
   background: var(--surface-soft);
 }
 
+/* 选中态用主色实底，和全站「主色只出现在主操作与选中项」的规则一致 */
 .admin-nav-btn.active {
-  background: var(--text);
-  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .admin-content {

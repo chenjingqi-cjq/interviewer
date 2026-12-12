@@ -1870,7 +1870,7 @@ function difficultyClass(difficulty) {
     </template>
 
     <template v-else-if="phase === 'ready' && data">
-      <header class="room-head">
+      <header class="room-head" :style="{ '--q-progress': percent + '%' }">
         <div class="head-left">
           <router-link class="back-link" to="/history" aria-label="返回历史记录">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -5934,5 +5934,42 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
   font-size: 13px;
   line-height: 1.6;
   tab-size: 2;
+}
+
+/* ==== M3 移动端：顶部细进度条 + 控制条安全区 ====
+   进度值由 percent 通过 --q-progress 注入，纯展示，不参与任何业务逻辑。 */
+@media (max-width: 768px) {
+  .interview-page .room-head {
+    position: relative;
+  }
+
+  .interview-page .room-head::after {
+    content: "";
+    position: absolute;
+    right: auto;
+    bottom: -1px;
+    left: 0;
+    width: var(--q-progress, 0%);
+    height: 3px;
+    background: var(--rm-accent, var(--cue-red));
+    transition: width 0.25s ease;
+  }
+
+  /* 作答控制条贴底时补安全区，避免被 iPhone 手势条压住；
+     键盘弹起时整体上浮到键盘之上（--kb-inset 由 composables/keyboard.js 写入） */
+  .interview-page .compose {
+    bottom: var(--kb-inset, 0px);
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* 顶栏已给出题号与进度，移动端不再重复整段进度列表 */
+  .interview-page .prog-list {
+    display: none;
+  }
+
+  .interview-page .q-text {
+    font-size: clamp(26px, 7.5vw, 34px);
+    line-height: 1.35;
+  }
 }
 </style>
