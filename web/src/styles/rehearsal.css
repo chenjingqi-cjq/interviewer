@@ -337,3 +337,116 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ================================================================
+   桌面视觉系统 v1（2026-12-12）：候选人页面同步换成低饱和蓝灰
+   只覆盖 .candidate-v2 的令牌与圆角；页面内的 scoped 样式、
+   结构、类名、事件一律不动。暖纸色只在报告样例卡里作为签名保留。
+   ================================================================ */
+.candidate-v2 {
+  --cue-chalk: #F7F8FA;
+  --cue-paper: #FFFFFF;
+  --cue-ink: #1F2430;
+  --cue-ink-2: #4B5563;
+  --cue-muted: #8A93A3;
+  --cue-line: #E6EAF0;
+  --cue-line-strong: #D3DBE8;
+  --cue-red: #3A5BA0;
+  --cue-red-deep: #2C4780;
+  --cue-jade: #3F7D63;
+  --cue-amber: #B07A2E;
+
+  --paper: var(--cue-chalk);
+  --paper-2: #EFF2F7;
+  --cream: var(--cue-paper);
+  --ink: var(--cue-ink);
+  --ink-2: var(--cue-ink-2);
+  --muted: var(--cue-muted);
+  --line: var(--cue-line);
+  --line-strong: var(--cue-line-strong);
+  --signal: var(--cue-red);
+  --signal-deep: var(--cue-red-deep);
+  --signal-soft: rgba(58, 91, 160, 0.1);
+  --on-accent: #FFFFFF;
+  --jade: var(--cue-jade);
+  --amber: var(--cue-amber);
+  --ok: var(--cue-jade);
+
+  --bg: var(--cue-chalk);
+  --surface: var(--cue-paper);
+  --surface-soft: #F2F4F8;
+  --surface-strong: #E9EDF3;
+  --border: var(--cue-line);
+  --border-strong: var(--cue-line-strong);
+  --text: var(--cue-ink);
+  --text-soft: var(--cue-ink-2);
+  --text-muted: var(--cue-muted);
+
+  --primary: var(--cue-red);
+  --primary-strong: var(--cue-red-deep);
+  --primary-soft: rgba(58, 91, 160, 0.08);
+  --primary-ink: var(--cue-red);
+  --primary-soft-ink: var(--cue-red-deep);
+  --on-primary: #FFFFFF;
+  --accent: var(--cue-red);
+  --accent-soft: rgba(58, 91, 160, 0.1);
+  --accent-2: #6B87B8;
+  --accent-2-soft: rgba(107, 135, 184, 0.1);
+  --accent-3: #B07A2E;
+  --accent-3-soft: rgba(176, 122, 46, 0.1);
+  --success: var(--cue-jade);
+  --success-soft: rgba(63, 125, 99, 0.1);
+  --warning: var(--cue-amber);
+  --warning-soft: rgba(176, 122, 46, 0.12);
+  --danger: #B4433B;
+  --danger-soft: rgba(180, 67, 59, 0.08);
+  --danger-ink: #98362F;
+
+  --r-sm: 10px;
+  --r: 16px;
+  --r-lg: 20px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+}
+
+/* 深色主题：同一套蓝灰体系，避免浅色蓝 / 深色橙两套语言 */
+:root[data-theme="dark"] .candidate-v2 {
+  --cue-chalk: #151A24;
+  --cue-paper: #1D2432;
+  --cue-ink: #E8EBF2;
+  --cue-ink-2: #C3CAD8;
+  --cue-muted: #8B94A6;
+  --cue-line: rgba(232, 235, 242, 0.12);
+  --cue-line-strong: rgba(232, 235, 242, 0.22);
+  --cue-red: #8FA6D8;
+  --cue-red-deep: #A9BCE4;
+  --cue-jade: #7FBFA0;
+  --cue-amber: #D9B678;
+
+  --paper-2: #171D28;
+  --cream: #1D2432;
+  --signal: var(--cue-red);
+  --signal-deep: var(--cue-red-deep);
+  --signal-soft: rgba(143, 166, 216, 0.16);
+  --on-accent: #10151E;
+  --surface-soft: #171D28;
+  --surface-strong: #232B3B;
+  --text-soft: #C3CAD8;
+  --primary: var(--cue-red);
+  --primary-strong: #A9BCE4;
+  --primary-soft: rgba(143, 166, 216, 0.14);
+  --primary-soft-ink: #C3CAD8;
+  --on-primary: #10151E;
+  --accent: var(--cue-red);
+  --accent-soft: rgba(143, 166, 216, 0.14);
+  --accent-2: #7E97C8;
+  --accent-2-soft: rgba(126, 151, 200, 0.14);
+  --accent-3: #D9B678;
+  --accent-3-soft: rgba(217, 182, 120, 0.14);
+  --success-soft: rgba(127, 191, 160, 0.12);
+  --warning-soft: rgba(217, 182, 120, 0.14);
+  --danger: #E08D84;
+  --danger-soft: rgba(224, 141, 132, 0.14);
+  --danger-ink: #F2C4BE;
+}

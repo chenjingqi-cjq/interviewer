@@ -45,6 +45,14 @@ const emit = defineEmits([
 const textOpen = ref(false);
 const analysisOpen = ref(false);
 const analysisFeedback = ref(null);
+
+// 顶栏细进度条：按「当前第几题 / 总题数」推进，纯展示，不参与计时与提交。
+const progressPercent = computed(() => {
+  const total = Number(props.total) || 0;
+  const index = Number(props.questionIndex) || 0;
+  if (!total) return 0;
+  return Math.min(100, Math.max(0, Math.round((index / total) * 100)));
+});
 const textValue = computed({
   get: () => props.answer,
   set: (value) => emit("update:answer", value),
@@ -83,7 +91,7 @@ watch(
 
 <template>
   <div class="voice-room" role="region" aria-label="语音模拟面试">
-    <header class="vr-top">
+    <header class="vr-top" :style="{ '--vr-progress': progressPercent + '%' }">
       <div class="vr-top-left">
         <span class="vr-step">第 {{ questionIndex }} / {{ total }} 题</span>
         <span class="vr-mode">{{ modeLabel }}</span>
@@ -311,6 +319,26 @@ watch(
   border-bottom: 1px solid rgba(247, 243, 234, 0.12);
   background: linear-gradient(180deg, rgba(12, 24, 33, 0.96), rgba(12, 24, 33, 0.72));
   backdrop-filter: blur(10px);
+}
+
+/* 题量进度：贴着顶栏底边的一条细线，代替在移动端塞不下的整段进度列表 */
+.vr-top::after {
+  content: "";
+  position: absolute;
+  right: auto;
+  bottom: -1px;
+  left: 0;
+  width: var(--vr-progress, 0%);
+  height: 3px;
+  border-radius: 0 2px 2px 0;
+  background: #f4512c;
+  transition: width 0.28s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vr-top::after {
+    transition: none;
+  }
 }
 
 .vr-top-left,
