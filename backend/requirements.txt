@@ -1,6 +1,6 @@
 fastapi==0.162.0
 uvicorn[standard]==0.54.0
-python-multipart==0.0.33
+python-multipart==0.0.34
 PyMySQL==1.2.4
 pypdf==6.21.4
 python-docx==1.2.0
