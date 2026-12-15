@@ -150,6 +150,10 @@ const paused = ref(false);
 const offline = ref(false);
 const cameraFailed = ref(false); // 摄像头开启失败后降级为文字作答
 const waitText = ref(""); // 评分等待提示（含已等待秒数）
+// 题面改写状态：pending 时后台还在把题库原文换成更贴简历的表述，其余值都算终结态。
+const rewriteStatus = ref("ready");
+const rewritePending = computed(() => rewriteStatus.value === "pending");
+let rewritePollHandle = null;
 
 /* ---------------- 计时（锚定截止时间，后台节流不说谎） ---------------- */
 let timerHandle = null;
@@ -872,6 +876,7 @@ const answerValid = computed(() => answerCount.value >= 20);
 async function load() {
   clear();
   stopWait();
+  stopRewritePolling();
   if (!id.value) {
     phase.value = "notfound";
     errorMessage.value = "缺少面试编号，无法加载面试。";
@@ -901,6 +906,9 @@ async function load() {
     return;
   }
   applyInterview(interview, false);
+  // 创建时走的是「先题库、后回填」：pending 就轮询等后台把题面换成 LLM 版本。
+  rewriteStatus.value = interview.rewrite_status || "ready";
+  if (rewritePending.value) startRewritePolling();
   phase.value = "ready";
 }
 
@@ -977,9 +985,58 @@ function applyInterview(interview, scrollToCurrent) {
   }
 }
 
+/* ---------------- 题面改写回填（创建时不阻塞等 LLM） ---------------- */
+function stopRewritePolling() {
+  if (rewritePollHandle !== null) {
+    clearInterval(rewritePollHandle);
+    rewritePollHandle = null;
+  }
+}
+
+/** 只把新题面并进当前数据，不重建整页状态，避免打断草稿、计时与录音。 */
+function applyRewriteResult(next) {
+  if (!data.value || !next) return;
+  const incoming = Array.isArray(next.questions) ? next.questions : [];
+  const merged = Array.isArray(data.value.questions) ? data.value.questions : [];
+  incoming.forEach((item, index) => {
+    const local = merged[index];
+    if (local && item && item.text) local.text = item.text;
+  });
+  const current = data.value.current_question;
+  const fresh = next.current_question;
+  if (current && fresh && fresh.idx === current.idx && fresh.text) {
+    current.text = fresh.text;
+  }
+  rewriteStatus.value = next.rewrite_status || "ready";
+}
+
+function startRewritePolling() {
+  stopRewritePolling();
+  if (!id.value) return;
+  let tries = 0;
+  // 回填实测约 9 秒；最多轮询 20 次（约 24 秒），超时按失败处理，题面保留题库原文。
+  rewritePollHandle = setInterval(async () => {
+    tries += 1;
+    if (tries > 20) {
+      stopRewritePolling();
+      rewriteStatus.value = "failed";
+      return;
+    }
+    try {
+      const fresh = await getInterview(id.value);
+      if (!fresh || (fresh.rewrite_status || "ready") === "pending") return;
+      stopRewritePolling();
+      applyRewriteResult(fresh);
+    } catch (_error) {
+      // 单次轮询失败不打扰用户，下一轮继续；绝不能因此挡住作答。
+    }
+  }, 1200);
+}
+
 watch(id, () => {
   clearTimer();
   clearElapsedTimer();
+  stopRewritePolling();
   disconnectRealtime();
   serverAsr.cancel();
   realtimeFailed.value = false;
@@ -1002,6 +1059,7 @@ onMounted(() => {
 onUnmounted(() => {
   navigator.mediaDevices?.removeEventListener?.("devicechange", refreshAudioDevices);
   if (signalTimer) window.clearInterval(signalTimer);
+  stopRewritePolling();
   cleanup();
 });
 
@@ -1946,6 +2004,9 @@ function difficultyClass(difficulty) {
               <div class="q-meta">
                 <span class="q-idx">第 {{ currentQuestion.idx }} 题</span>
                 <span class="q-job">{{ jobTitle }}</span>
+                <span v-if="rewritePending" class="q-rewrite-chip" aria-live="polite">
+                  AI 正在补充针对性表述…
+                </span>
               </div>
               <h2 class="q-text">{{ currentQuestion.text }}</h2>
               <p v-if="currentQuestion.hint" class="q-hint">
@@ -3094,6 +3155,44 @@ function difficultyClass(difficulty) {
   margin-left: auto;
   color: var(--room-faint);
   letter-spacing: 0.06em;
+}
+
+/* 题面回填中的轻提示：只动 opacity，避免在作答页触发重绘。 */
+.q-rewrite-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid rgba(244, 81, 44, 0.35);
+  border-radius: 999px;
+  color: var(--room-muted);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.q-rewrite-chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f4512c;
+  animation: q-rewrite-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes q-rewrite-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .q-rewrite-chip::before {
+    animation: none;
+  }
 }
 
 .q-text {

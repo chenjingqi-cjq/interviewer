@@ -15,9 +15,15 @@ const auth = useAuthStore();
 const ui = useUiStore();
 const isExamMode = computed(() => route.meta.examMode === true);
 const isCandidate = computed(() => route.meta.candidate === true);
+// 后台是独立控制台：自带侧栏与顶栏，不再套用户端的头部与内容容器。
+const isAdminConsole = computed(() => route.meta.admin === true);
 // 登录页与后台独立登录页为独立版式，不展示顶部导航。
 const showHeader = computed(
-  () => !isExamMode.value && route.name !== "login" && route.name !== "adminLogin",
+  () =>
+    !isExamMode.value &&
+    !isAdminConsole.value &&
+    route.name !== "login" &&
+    route.name !== "adminLogin",
 );
 
 // 协议门禁：与原生版一致，业务页在未同意时整页替换为确认卡片，
@@ -78,11 +84,21 @@ watch(
 <template>
   <div
     class="app-shell"
-    :class="{ 'exam-mode': isExamMode, 'candidate-v2': isCandidate, 'has-bottom-nav': showBottomNav }"
+    :class="{
+      'exam-mode': isExamMode,
+      'candidate-v2': isCandidate,
+      'has-bottom-nav': showBottomNav,
+      'admin-console-shell': isAdminConsole,
+    }"
   >
     <AppHeader v-if="showHeader" :compact="showLegalGate" />
 
-    <main id="app-main" class="container app-main" aria-live="polite">
+    <main
+      id="app-main"
+      class="app-main"
+      :class="{ container: !isAdminConsole }"
+      aria-live="polite"
+    >
       <LegalGate v-if="showLegalGate" />
       <RouterView v-else />
     </main>
@@ -97,5 +113,11 @@ watch(
 <style scoped>
 .app-shell.exam-mode #app-main {
   max-width: none;
+}
+
+/* 后台：内容区满宽，留白交给 AdminView 自己的控制台骨架 */
+.app-shell.admin-console-shell #app-main {
+  max-width: none;
+  padding: 0;
 }
 </style>

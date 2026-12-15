@@ -317,8 +317,9 @@ watch(
   gap: 12px;
   padding: calc(14px + env(safe-area-inset-top, 0px)) 0 12px;
   border-bottom: 1px solid rgba(247, 243, 234, 0.12);
-  background: linear-gradient(180deg, rgba(12, 24, 33, 0.96), rgba(12, 24, 33, 0.72));
-  backdrop-filter: blur(10px);
+  /* 顶栏不再做 backdrop-filter：吸顶元素一滚动就要重新取背景快照，实测是语音间掉帧的主因之一。
+     改用更实的渐变，观感不变但省掉每帧的合成开销。 */
+  background: linear-gradient(180deg, rgba(12, 24, 33, 0.99), rgba(12, 24, 33, 0.93));
 }
 
 /* 题量进度：贴着顶栏底边的一条细线，代替在移动端塞不下的整段进度列表 */
@@ -585,6 +586,7 @@ watch(
 }
 
 .vr-mic {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -608,7 +610,18 @@ watch(
 .vr-mic.recording {
   border-color: #f4512c;
   background: rgba(244, 81, 44, 0.2);
-  animation: vr-pulse 1.6s ease-in-out infinite;
+}
+
+/* 录音扩散圈：原来直接动 box-shadow，每帧都要重绘整个按钮区域；
+   改为伪元素只做 transform/opacity，交给合成层处理。 */
+.vr-mic.recording::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid rgba(244, 81, 44, 0.55);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: vr-pulse 1.6s ease-out infinite;
 }
 
 .vr-mic:disabled {
@@ -622,12 +635,13 @@ watch(
 }
 
 @keyframes vr-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(244, 81, 44, 0.35);
+  from {
+    transform: scale(1);
+    opacity: 0.7;
   }
-  50% {
-    box-shadow: 0 0 0 12px rgba(244, 81, 44, 0);
+  to {
+    transform: scale(1.24);
+    opacity: 0;
   }
 }
 
@@ -861,7 +875,7 @@ watch(
 
 @media (prefers-reduced-motion: reduce) {
   .vr-orb-ring,
-  .vr-mic.recording {
+  .vr-mic.recording::after {
     animation: none;
   }
 }

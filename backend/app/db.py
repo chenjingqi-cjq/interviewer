@@ -682,7 +682,7 @@ def init_db() -> None:
 
 
 def get_conn() -> Connection:
-    """每个请求一条短连接：MySQL 服务端自己管缓冲，不需要 SQLite 的 PRAGMA 预热。"""
+    """取一条会话：连接在 mysql_client 里池化复用，close() 是归还而不是断开。"""
     return connect()
 
 

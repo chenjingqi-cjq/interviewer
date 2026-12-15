@@ -56,6 +56,66 @@ if (typeof window !== "undefined") {
   });
 }
 
+// ---------------------------------------------------------------------------
+// 代码分割失败兜底
+//
+// 重新构建后旧的文件名会被删掉；如果浏览器里还开着上一次的页面，点菜单时
+// 动态 import 会 404，路由组件永远挂载不上，表现为白屏或只有外壳。
+// 这里统一捕获这类错误，自动刷新一次拿新的 index.html；10 秒内只重载一次，
+// 避免文件真的缺失时无限刷新。
+// ---------------------------------------------------------------------------
+const CHUNK_RELOAD_KEY = "teae:chunk-reload-at";
+const CHUNK_RELOAD_WINDOW = 10000;
+
+function isChunkLoadError(error) {
+  const text = String((error && (error.message || error.reason)) || error || "");
+  return /Failed to fetch dynamically imported module|Importing a module script failed|dynamically imported module|Loading chunk .* failed|ChunkLoadError/i.test(
+    text,
+  );
+}
+
+function recoverFromChunkError() {
+  if (typeof window === "undefined") return false;
+  let last = 0;
+  try {
+    last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+  } catch (_error) {
+    last = 0;
+  }
+  // 刚重载过还没修好，说明不是版本错位，交给页面正常报错，避免刷新循环。
+  if (Date.now() - last < CHUNK_RELOAD_WINDOW) return false;
+  try {
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch (_error) {
+    // 隐私模式下写不进去也继续重载一次
+  }
+  window.location.reload();
+  return true;
+}
+
+if (typeof window !== "undefined") {
+  // Vite 对动态 import 失败会派发该事件；preventDefault 后由我们接管恢复。
+  window.addEventListener("vite:preloadError", (event) => {
+    if (recoverFromChunkError()) event.preventDefault();
+  });
+  // 兜底：老浏览器或非 Vite 路径抛出的 chunk 错误。
+  window.addEventListener("error", (event) => {
+    if (isChunkLoadError(event.error || event.message)) {
+      if (recoverFromChunkError()) event.preventDefault();
+    }
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    if (isChunkLoadError(event.reason)) {
+      if (recoverFromChunkError()) event.preventDefault();
+    }
+  });
+}
+
+// 路由级懒加载组件失败时导航会被中断，这里同样尝试恢复。
+router.onError((error) => {
+  if (isChunkLoadError(error)) recoverFromChunkError();
+});
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
 

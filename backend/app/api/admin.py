@@ -200,7 +200,8 @@ def get_user_detail(
         ).fetchone()
         if row is None:
             return error_response("NOT_FOUND", "用户不存在", 404)
-        _sweep_expired(conn, user_id)
+        # 后台只是查看，不做报告补生成：否则点一次用户详情可能串行等多次 LLM。
+        _sweep_expired(conn, user_id, generate_reports=False)
         stats = conn.execute(
             "SELECT "
             "(SELECT COUNT(*) FROM interviews WHERE user_id = ?) AS interviews, "
@@ -471,7 +472,8 @@ def list_user_interviews(
         if user is None:
             return error_response("NOT_FOUND", "用户不存在", 404)
 
-        _sweep_expired(conn, user_id)
+        # 同理：后台列表只收敛状态，不在这里触发 LLM 报告生成。
+        _sweep_expired(conn, user_id, generate_reports=False)
         rows = conn.execute(
             "SELECT * FROM interviews WHERE user_id = ? "
             "ORDER BY created_at DESC, id DESC",

@@ -140,7 +140,11 @@ export function useQuickStart() {
           followup_seconds: 60,
         },
         confirm_notice: true,
+        // 先本地抽题建会话、立即进面试间；题面改写放到准备倒计时里由后台回填。
+        defer_rewrite: true,
       });
+      // 面试间是懒加载路由：创建成功就预取 chunk，跳转时不用再等模块下载。
+      import("@/views/InterviewView.vue").catch(() => {});
       track("quick_start", { source });
       return created;
     } catch (err) {

@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import threading
+import time
 import uuid
 from datetime import date, datetime, timedelta
 
@@ -23,6 +24,7 @@ from ..services import (
     content_guard,
     interviewer,
     question_bank,
+    question_worker,
     report_worker,
     wrong_book,
     tts,
@@ -58,6 +60,8 @@ class CreateInterviewRequest(BaseModel):
     language: str = ""
     # 多轮面试：按顺序传入轮次标签（如 ["HR 面", "业务面", "终面"]），长度大于 1 时启用。
     round_plan: list[str] | None = None
+    # 极速模式：先用本地题库题建会话并立即返回，题面改写交给后台线程回填。
+    defer_rewrite: bool = False
 
 
 class FeedbackRequest(BaseModel):
@@ -812,28 +816,53 @@ def _touch_active(conn, interview_id: int) -> None:
     )
 
 
-def _mark_expired(conn, interview, question_rows, with_report: bool) -> None:
-    """过期收尾：按已答题生成报告（可选）并置 expired。"""
+def _queue_expired_report(conn, interview):
+    """为过期面试建一条占位报告，返回待后台生成的 (面试 id, 报告 id, 用户 id)。
+
+    读接口里绝不能直接调 LLM：一次 25 秒超时，用户看到的就是页面卡死。
+    这里只写占位行，正文交给 report_worker 在事务提交后异步生成。
+    """
+    cursor = conn.execute(
+        "INSERT INTO reports (interview_id, total_score, dimension_scores_json, "
+        "strengths_json, weaknesses_json, suggestions_json, hire_verdict, "
+        "engine, created_at, version, is_current, extra_json, status) "
+        "VALUES (?, 0, '{}', '[]', '[]', '[]', '', '', ?, 1, 1, '{}', 'generating')",
+        (interview["id"], _now()),
+    )
+    return (int(interview["id"]), int(cursor.lastrowid), int(interview["user_id"]))
+
+
+def _mark_expired(conn, interview, question_rows, with_report: bool, pending_out=None) -> None:
+    """过期收尾：按已答题补报告（异步）并置 expired。
+
+    pending_out 有值时只写占位行并登记，调用方在事务提交后再启动后台线程；
+    为 None 时保留同步生成（只给写路径的极端情况用）。
+    """
     if with_report:
         existing = conn.execute(
             "SELECT 1 FROM reports WHERE interview_id = ? LIMIT 1", (interview["id"],)
         ).fetchone()
         if not existing:
-            # 读路径里生成报告失败不能把整个 GET 变成 500；记录日志后仍标记过期，
-            # 后续可手动重新生成。
-            try:
-                _generate_report(conn, interview, question_rows)
-            except Exception:
-                logger.exception(
-                    "expired_report_generation_failed interview=%s", interview["id"]
-                )
+            if pending_out is not None:
+                pending_out.append(_queue_expired_report(conn, interview))
+            else:
+                # 读路径里生成报告失败不能把整个 GET 变成 500；记录日志后仍标记过期，
+                # 后续可手动重新生成。
+                try:
+                    _generate_report(conn, interview, question_rows)
+                except Exception:
+                    logger.exception(
+                        "expired_report_generation_failed interview=%s", interview["id"]
+                    )
     conn.execute(
         "UPDATE interviews SET status = 'expired', finished_at = ? WHERE id = ?",
         (_now(), interview["id"]),
     )
 
 
-def _expire_if_stale(conn, interview, question_rows, generate_report: bool = True) -> bool:
+def _expire_if_stale(
+    conn, interview, question_rows, generate_report: bool = True, pending_out=None
+) -> bool:
     """惰性过期判定：命中则置 expired 并返回 True。供写路径复用。"""
     if interview["status"] != "ongoing":
         return False
@@ -853,19 +882,23 @@ def _expire_if_stale(conn, interview, question_rows, generate_report: bool = Tru
         hours=INTERVIEW_STALE_HOURS
     ):
         _mark_expired(
-            conn, interview, question_rows, with_report=has_answer and generate_report
+            conn,
+            interview,
+            question_rows,
+            with_report=has_answer and generate_report,
+            pending_out=pending_out,
         )
         return True
     return False
 
 
 def _sweep_expired(
-    conn, user_id: int | None = None, generate_reports: bool = True
+    conn, user_id: int | None = None, generate_reports: bool = True, pending_out=None
 ) -> None:
     """惰性扫描进行中面试：超时未活动或放弃未开始的置 expired。
 
     列表接口只做状态收敛，不生成报告：避免一次列表请求串行调用多次 LLM
-    并长时间占用事务。
+    并长时间占用事务。传 pending_out 时改为登记占位报告，交给调用方异步生成。
     """
     if user_id is None:
         rows = conn.execute(
@@ -881,7 +914,11 @@ def _sweep_expired(
             "SELECT * FROM questions WHERE interview_id = ? ORDER BY idx", (row["id"],)
         ).fetchall()
         _expire_if_stale(
-            conn, row, question_rows, generate_report=generate_reports
+            conn,
+            row,
+            question_rows,
+            generate_report=generate_reports,
+            pending_out=pending_out,
         )
 
 
@@ -1421,6 +1458,9 @@ def _create_interview(
     round_group: str | None = None,
     round_index: int = 1,
 ):
+    started_perf = time.perf_counter()
+    # 延后改写：本地抽题先返回，LLM 改写放到后台线程回填题面。
+    rewrite_deferred = bool(payload.defer_rewrite)
     guarded = _sanitize_fields(
         payload.job_title, payload.jd_text, payload.focus_knowledge or ""
     )
@@ -1525,7 +1565,7 @@ def _create_interview(
 
     # 出题与覆盖校验可能调用 LLM，放到事务外，避免长时间占用数据库连接与行锁。
     questions, engine, domain = _plan_questions(
-        resume_row, payload, config, True, user["id"]
+        resume_row, payload, config, not rewrite_deferred, user["id"]
     )
     if not questions:
         return error_response("INTERNAL_ERROR", "题目生成失败，请稍后重试", 500)
@@ -1548,6 +1588,9 @@ def _create_interview(
     )
 
     created_at = _now()
+    # 题面改写延后：先把题库原文落库，后台线程拿到 LLM 结果后再回填，前端据 status 轮询。
+    if rewrite_deferred:
+        settings["rewrite_status"] = "pending"
     blueprint = {
         "mode": config["mode"],
         "mode_label": config["mode_label"],
@@ -1739,6 +1782,16 @@ def _create_interview(
         interview_id=interview_id,
     )
 
+    # 事务已提交，题面可以被后台线程读到：立刻开始改写，用户此刻已经在准备倒计时里。
+    if rewrite_deferred:
+        question_worker.start_rewrite(interview_id, user["id"])
+    logger.info(
+        "interview_create_ms=%d interview=%s deferred=%s",
+        int((time.perf_counter() - started_perf) * 1000),
+        interview_id,
+        rewrite_deferred,
+    )
+
     # 首题预合成走后台线程，不阻塞创建响应；音色与语速沿用本场设置。
     if tts.is_configured() and questions:
         threading.Thread(
@@ -1772,6 +1825,7 @@ def _create_interview(
         "question_total": len(questions),
         "current_index": 1,
         "engine": engine,
+        "rewrite_status": settings.get("rewrite_status") or "ready",
         "domain": domain,
         "domain_label": domain_label(domain),
         "current_question": {
@@ -2605,8 +2659,11 @@ def compare_interviews(
 
 @router.get("/{interview_id}")
 def get_interview(interview_id: int, user: dict = Depends(current_user)):
+    # 过期收尾里需要补报告时，只登记占位行，事务提交后再起后台线程，
+    # 避免「打开面试详情」被 LLM 调用拖住几十秒。
+    pending_reports: list[tuple[int, int, int]] = []
     with db_session() as conn:
-        _sweep_expired(conn, user["id"])
+        _sweep_expired(conn, user["id"], pending_out=pending_reports)
         row = conn.execute(
             "SELECT * FROM interviews WHERE id = ? AND user_id = ?",
             (interview_id, user["id"]),
@@ -2633,7 +2690,18 @@ def get_interview(interview_id: int, user: dict = Depends(current_user)):
                     "SELECT * FROM questions WHERE id = ?", (current["id"],)
                 ).fetchone()
 
+    # 事务已提交，占位报告行可见，可以安全地交给后台线程生成正文。
+    for queued in pending_reports:
+        try:
+            report_worker.start_report_generation(*queued)
+        except Exception:
+            logger.exception("expired_report_enqueue_failed %s", queued)
+
     data = _interview_dict(row)
+    # 延后改写的前端据此判断题面是否已被后台换成 LLM 版本（ready / pending / failed / skipped）。
+    data["rewrite_status"] = (loads(row["settings_json"], {}) or {}).get(
+        "rewrite_status"
+    ) or "ready"
     language = data.get("language") or "zh"
     data["answered_count"] = _answered_count(question_rows)
     data["questions"] = [_question_dict(item, language) for item in question_rows]

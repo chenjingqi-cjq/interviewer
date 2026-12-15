@@ -1149,6 +1149,31 @@ def generate_questions(
 
     # 英文 / 双语：先落地英文题面，LLM 可用时再做一轮英文改写；不可用时保留本地英文题。
     questions = apply_language(questions, language, domain)
+    return rewrite_questions(
+        questions,
+        parsed,
+        jd_text,
+        domain=domain,
+        focus_knowledge=focus_knowledge,
+        company_pack=company_pack,
+        language=language,
+    )
+
+
+def rewrite_questions(
+    questions: list[dict],
+    parsed: dict,
+    jd_text: str,
+    domain: str = "it",
+    focus_knowledge: str = "",
+    company_pack: dict | None = None,
+    language: str = "zh",
+) -> tuple[list[dict], str]:
+    """对已有题目做一次 LLM 改写；失败时原样返回并标记 fallback。
+
+    抽出来是为了让「延后改写」复用同一份 prompt 与校验：创建时先落库题库原文，
+    后台线程再拿这份实现回填题面，两处口径完全一致。
+    """
     question_system = _QUESTION_SYSTEM_EN if _language_is_en(language) else _QUESTION_SYSTEM
 
     pack_lines = ""

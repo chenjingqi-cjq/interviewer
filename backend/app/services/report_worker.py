@@ -7,10 +7,23 @@ import threading
 import time
 from datetime import datetime
 
+from ..config import get_env
 from ..db import db_session, dumps
 from . import agent_trace, content_guard, interviewer, wrong_book
 
 logger = logging.getLogger("app.services.report_worker")
+
+
+def _worker_slots() -> int:
+    try:
+        return max(1, min(8, int(get_env("REPORT_WORKER_CONCURRENCY", "2"))))
+    except (TypeError, ValueError):
+        return 2
+
+
+# 并发闸门：报告生成会调 LLM 并各自占用一条数据库连接，超时清扫一次可能排队几十份，
+# 不设上限会同时打满上游与连接池，反而把正在作答的请求拖慢。
+_SLOTS = threading.BoundedSemaphore(_worker_slots())
 
 # 内存进度：{interview_id: {"progress": 0-100, "stage": str}}。
 # 同时落库到 reports.progress，进程重启或刷新后由状态接口读库回退。
@@ -160,6 +173,7 @@ def _notify_once(conn, user_id: int, interview_id: int, job_title: str) -> None:
 
 
 def _run(interview_id: int, report_id: int, user_id: int | None) -> None:
+    _SLOTS.acquire()
     try:
         _set_progress(interview_id, report_id, 10)
         with db_session() as conn:
@@ -217,6 +231,7 @@ def _run(interview_id: int, report_id: int, user_id: int | None) -> None:
             )
     finally:
         _clear_progress(interview_id)
+        _SLOTS.release()
 
 
 def start_report_generation(

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 
 import pymysql
@@ -243,8 +244,10 @@ class Cursor:
 class Connection:
     """与 sqlite3.Connection 同名的接口：execute / executescript / commit / rollback / close。"""
 
-    def __init__(self, raw):
+    def __init__(self, raw, pooled: bool = True):
         self._raw = raw
+        self._pooled = pooled
+        self._closed = False
 
     def execute(self, sql: str, params=()):
         cursor = self._raw.cursor()
@@ -275,15 +278,39 @@ class Connection:
         self._raw.rollback()
 
     def close(self) -> None:
-        self._raw.close()
+        """归还连接而不是真的断开：连接池里可以复用到下一个请求。"""
+        if self._closed:
+            return
+        self._closed = True
+        raw = self._raw
+        self._raw = None
+        if raw is None:
+            return
+        if self._pooled:
+            _release_raw(raw)
+        else:
+            raw.close()
 
     @property
     def raw(self):
         return self._raw
 
 
-def connect() -> Connection:
-    """建立一次会话：FOUND_ROWS 对齐 SQLite 的影响行数口径，隔离级别用 READ COMMITTED。"""
+# 空闲连接池：握手 + 4 条 SET 大约 30-50ms，占 /api/health 这类轻接口的绝大部分耗时。
+# 池子只缓存已经初始化好的 raw 连接，取用时 ping 一次剔除被 MySQL 断掉的空闲连接。
+_POOL_LOCK = threading.Lock()
+_POOL: list = []
+
+
+def _pool_size() -> int:
+    try:
+        return max(1, min(32, int(get_env("MYSQL_POOL_SIZE", "8"))))
+    except (TypeError, ValueError):
+        return 8
+
+
+def _new_raw():
+    """真正建连并完成会话级设置；只有池空时才走这里。"""
     config = mysql_config()
     raw = pymysql.connect(
         **config,
@@ -307,7 +334,47 @@ def connect() -> Connection:
     # 对应原 SQLite 的 busy_timeout：锁等待 30 秒后报错，而不是长时间挂住请求。
     session.execute("SET SESSION innodb_lock_wait_timeout = 30")
     session.close()
-    return Connection(raw)
+    return raw
+
+
+def _acquire_raw():
+    with _POOL_LOCK:
+        while _POOL:
+            raw = _POOL.pop()
+            try:
+                raw.ping(reconnect=False)
+                return raw
+            except Exception:
+                try:
+                    raw.close()
+                except Exception:
+                    pass
+    return _new_raw()
+
+
+def _release_raw(raw) -> None:
+    """回滚未提交的事务后放回池子；池满或回滚失败则真正关闭。"""
+    try:
+        raw.rollback()
+    except Exception:
+        try:
+            raw.close()
+        except Exception:
+            pass
+        return
+    with _POOL_LOCK:
+        if len(_POOL) < _pool_size():
+            _POOL.append(raw)
+            return
+    try:
+        raw.close()
+    except Exception:
+        pass
+
+
+def connect() -> Connection:
+    """取一条可用会话：优先复用池内连接，池空时才重新握手。"""
+    return Connection(_acquire_raw())
 
 
 def database_size_bytes() -> int:
