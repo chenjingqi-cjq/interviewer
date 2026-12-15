@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿:root {
+﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿:root {
   /* ==== Ink & Signal：与主题无关的调色板与字体令牌 ==== */
   --paper: #F3F0E8;
   --paper-2: #EAE6DC;
@@ -3839,6 +3839,9 @@ html.display-large .timer-chip {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* 筛选组自身允许换行：1024 宽的笔记本上题库工具栏原来会把页面顶出横向滚动条。 */
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .admin-filter-group select {
@@ -8232,6 +8235,76 @@ td .mono {
 /* 后台数据条与进度条统一到主色，不再用纯文字色压成黑条 */
 .admin-progress-bar {
   background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+
+.admin-bar {
+  background: var(--accent);
+}
+
+/* 表格操作列：大厂中后台惯例是文字按钮，不用描边胶囊 */
+.admin-actions .btn,
+.admin-actions .btn.btn-small {
+  height: auto;
+  min-height: 28px;
+  margin-right: 4px;
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.admin-actions .btn:hover:not(:disabled) {
+  border: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.admin-actions .btn-danger,
+.admin-actions .btn-danger:hover:not(:disabled) {
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+}
+
+.admin-actions .btn-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+/* ---- 表格单元排版（2026-12-15）----
+   之前徽章与日期会被列宽压成两行（「普通用/户」「2026-/12-15/11:20」），
+   行高忽高忽低。这里统一：单元格与徽章一律单行，长文本交给 .admin-cell-text 截断。 */
+.admin-table th,
+.admin-table td {
+  white-space: nowrap;
+}
+
+.badge {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 例外：备注类说明文字允许折行，避免被截断看不到原因 */
+.admin-table td .admin-ban-note,
+.admin-table td p {
+  white-space: normal;
+}
+
+/* 列宽紧张时先收横向内边距与字号，尽量让 10 列在 1440 下一屏放下 */
+.admin-table {
+  font-size: 13.5px;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 8px 10px;
+}
+
+/* 摘要类长文本：单行截断 + 悬停看全文，避免把 9 列表格顶出卡片 */
+.admin-table .admin-cell-text {
+  max-width: 200px;
 }
 
 /* ================================================================

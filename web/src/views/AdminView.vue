@@ -88,6 +88,12 @@ const activeTab = computed(() => {
   return visibleTabs.value.length ? visibleTabs.value[0].key : "";
 });
 
+// 顶栏面包屑用的当前模块名。
+const activeLabel = computed(() => {
+  const hit = ALL_TABS.find((item) => item.key === activeTab.value);
+  return hit ? hit.label : "数据看板";
+});
+
 const SECTIONS = {
   dashboard: defineAsyncComponent(() => import("@/components/admin/AdminDashboard.vue")),
   users: defineAsyncComponent(() => import("@/components/admin/AdminUsers.vue")),
@@ -140,14 +146,9 @@ function onMobileChange(event) {
 </script>
 
 <template>
-  <div class="page admin-page">
-    <header class="page-head">
-      <h1 class="page-title">运营后台</h1>
-      <p class="page-desc">用户与内容管理、题库运营、数据分析与系统安全。</p>
-    </header>
-
+  <div class="admin-page admin-console">
     <template v-if="auth.hasAdminAccess">
-      <div v-if="!visibleTabs.length" class="card">
+      <div v-if="!visibleTabs.length" class="card admin-empty">
         <h2 style="margin: 0 0 8px">暂无可用模块</h2>
         <p class="muted" style="margin: 0 0 16px">当前账号未被分配任何运营后台模块权限。</p>
         <button type="button" class="btn btn-primary" @click="router.push('/')">返回首页</button>
@@ -155,6 +156,14 @@ function onMobileChange(event) {
 
       <div v-else class="admin-shell">
         <aside class="admin-side">
+          <div class="admin-brand">
+            <span class="admin-brand-mark" aria-hidden="true">AI</span>
+            <span class="admin-brand-text">
+              <strong>运营后台</strong>
+              <small>Console</small>
+            </span>
+          </div>
+
           <nav class="admin-side-nav" aria-label="运营后台导航">
             <div v-for="group in visibleGroups" :key="group.title" class="admin-nav-group">
               <p class="admin-nav-title">{{ group.title }}</p>
@@ -183,19 +192,33 @@ function onMobileChange(event) {
           </label>
         </aside>
 
-        <div class="admin-tab-panel admin-content">
-          <component :is="SECTIONS[activeTab]" :key="activeTab" />
+        <div class="admin-console-main">
+          <header class="admin-topbar">
+            <nav class="admin-crumbs" aria-label="位置">
+              <span class="admin-crumb-root">运营后台</span>
+              <span class="admin-crumb-sep" aria-hidden="true">/</span>
+              <span class="admin-crumb-current">{{ activeLabel }}</span>
+            </nav>
+            <div class="admin-topbar-right">
+              <a class="admin-topbar-link" href="#/home">返回用户端</a>
+              <span class="admin-topbar-user">{{ auth.user?.nickname || "管理员" }}</span>
+            </div>
+          </header>
 
-          <template v-if="activeTab === 'dashboard'">
-            <AdminHealth />
-            <AdminQuality />
-          </template>
-          <AdminQuestionFeedback v-if="activeTab === 'questions'" />
+          <div class="admin-tab-panel admin-content">
+            <component :is="SECTIONS[activeTab]" :key="activeTab" />
+
+            <template v-if="activeTab === 'dashboard'">
+              <AdminHealth />
+              <AdminQuality />
+            </template>
+            <AdminQuestionFeedback v-if="activeTab === 'questions'" />
+          </div>
         </div>
       </div>
     </template>
 
-    <div v-else class="card">
+    <div v-else class="card admin-empty">
       <h2 style="margin: 0 0 8px">无权限访问运营后台</h2>
       <p class="muted" style="margin: 0 0 16px">
         当前账号没有运营后台权限，请联系管理员开通。
@@ -206,55 +229,121 @@ function onMobileChange(event) {
 </template>
 
 <style scoped>
-.admin-shell {
-  display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
+/* ================================================================
+   运营后台：独立控制台骨架（参考 Arco Pro / TDesign Starter）
+   左 224 固定侧栏 + 右上 56 顶栏（面包屑）+ 内容区 24 留白。
+   只改布局与控件规格，模块组件、菜单项与所有操作按钮一个不动。
+   ================================================================ */
+
+.admin-console {
+  min-height: 100vh;
+  background: var(--bg);
 }
 
+.admin-empty {
+  margin: 32px;
+}
+
+.admin-shell {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+/* ---- 侧栏 ---- */
 .admin-side {
   position: sticky;
-  top: 84px;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 0 12px 16px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  box-sizing: border-box;
+}
+
+.admin-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.admin-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.admin-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.admin-brand-text strong {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.admin-brand-text small {
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .admin-side-nav {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  /* 目录独立滚动：内容再长也不会把侧栏顶出视口。 */
-  max-height: calc(100vh / var(--ui-zoom, 1) - 100px);
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 8px;
+  padding-right: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
 }
 
 .admin-nav-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .admin-nav-title {
-  margin: 4px 0 2px;
+  margin: 8px 0 2px;
   padding-left: 10px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-soft);
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
 }
 
 .admin-nav-btn {
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-soft);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -262,17 +351,95 @@ function onMobileChange(event) {
 
 .admin-nav-btn:hover {
   background: var(--surface-soft);
+  color: var(--text);
 }
 
-/* 选中态用主色实底，和全站「主色只出现在主操作与选中项」的规则一致 */
+/* 选中态：浅主色底 + 主色字，重量集中在文字而不是整块实底 */
 .admin-nav-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* ---- 右区：顶栏 + 内容 ---- */
+.admin-console-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.admin-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.admin-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.admin-crumb-root {
+  color: var(--text-muted);
+}
+
+.admin-crumb-sep {
+  color: var(--border-strong);
+}
+
+.admin-crumb-current {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 0 0 auto;
+}
+
+.admin-topbar-link {
+  color: var(--text-soft);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.admin-topbar-link:hover {
+  color: var(--accent);
+}
+
+.admin-topbar-user {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .admin-content {
   min-width: 0;
+  padding: 24px;
 }
 
 .admin-mobile-nav {
@@ -285,6 +452,7 @@ function onMobileChange(event) {
   width: 100%;
 }
 
+/* ---- 平板与手机：侧栏收成顶部下拉，内容满宽 ---- */
 @media (max-width: 900px) {
   .admin-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -292,6 +460,16 @@ function onMobileChange(event) {
 
   .admin-side {
     position: static;
+    height: auto;
+    padding: 0 16px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .admin-brand {
+    height: 52px;
+    border-bottom: 0;
+    padding: 0;
   }
 
   .admin-side-nav {
@@ -300,6 +478,43 @@ function onMobileChange(event) {
 
   .admin-mobile-nav {
     display: flex;
+  }
+
+  .admin-topbar {
+    position: static;
+    height: auto;
+    padding: 10px 16px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .admin-content {
+    padding: 16px;
+  }
+}
+
+/* 手机上：面包屑让位给下拉，统计卡保持两列而不是一张一行 */
+@media (max-width: 640px) {
+  .admin-crumbs {
+    display: none;
+  }
+
+  .admin-topbar-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .admin-content :deep(.admin-stats-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .admin-content :deep(.admin-stat-card) {
+    padding: 12px 14px;
+  }
+
+  .admin-content :deep(.admin-stat-value) {
+    font-size: 20px;
   }
 }
 
