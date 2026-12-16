@@ -5594,6 +5594,24 @@ body::before {
   transform: translateY(0) scale(0.985);
 }
 
+/* 关键操作按钮的按下反馈：点击落在按钮上就立刻有压下态。
+   窗口刚从后台恢复时，系统可能吞掉一次点击，有这个即时反馈用户能立刻分辨"没点上"，
+   而不是反复盲点。 */
+.room-btn:active:not(:disabled),
+.mini-btn:active:not(:disabled),
+.vr-btn:active:not(:disabled),
+.vr-mic:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+/* 最小化 / 切到其他应用时暂停整页背景动画（见 main.js 的 is-page-hidden）。
+   恢复窗口时不再需要重新合成大动画层，减少恢复瞬间的卡顿与点击落空。 */
+html.is-page-hidden body::before,
+html.is-page-hidden body::after,
+html.is-page-hidden .page > * {
+  animation-play-state: paused !important;
+}
+
 /* 卡片悬浮时的细微描边提亮 */
 .stat-card {
   transition: border-color 0.2s ease, background 0.2s ease;
