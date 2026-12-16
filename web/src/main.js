@@ -19,3 +19,24 @@ initI18n();
 listenSubscriptionRotation();
 // 软键盘避让：把 visualViewport 被遮挡的高度写成 --kb-inset。
 initKeyboardInset();
+
+// 窗口最小化或被切走时暂停整页动画：省电，也让恢复窗口时少一次大范围重绘。
+// 用 blur/focus 覆盖"切到别的应用"，用 visibilitychange 覆盖"最小化/切标签"。
+let pageBlurred = false;
+function syncPageHidden() {
+  document.documentElement.classList.toggle(
+    "is-page-hidden",
+    document.hidden || pageBlurred,
+  );
+}
+document.addEventListener("visibilitychange", syncPageHidden);
+window.addEventListener("blur", () => {
+  pageBlurred = true;
+  syncPageHidden();
+});
+window.addEventListener("focus", () => {
+  pageBlurred = false;
+  syncPageHidden();
+});
+syncPageHidden();
+
