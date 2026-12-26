@@ -63,7 +63,7 @@ from app.db import (
     seed_reference_data,
 )
 from app.models import error_response
-from app.services import content_guard, metrics, perf, retention, scheduler
+from app.services import content_guard, metrics, perf, report_worker, retention, scheduler
 
 load_env()
 # 静态资源长缓存开关：STATIC_CACHE=0 时全部退回 no-cache，便于紧急回滚。
@@ -215,6 +215,11 @@ def startup_retention_tasks():
         retention.cleanup()
     except Exception:
         logger.exception("startup_cleanup_failed")
+    try:
+        # 报告由进程内后台线程生成；上次进程退出时还在 generating 的报告需要重跑。
+        report_worker.resume_interrupted_generations()
+    except Exception:
+        logger.exception("startup_report_recovery_failed")
     try:
         scheduler.start()
     except Exception:

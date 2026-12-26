@@ -48,14 +48,14 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8010
 PowerShell 示例：
 
 ```powershell
-$env:LLM_API_KEY = "sk-xxx"
+$env:LLM_API_KEY = "<你的 API Key>"
 $env:LLM_BASE_URL = "https://api.openai.com/v1"
 $env:LLM_MODEL = "gpt-4o-mini"
 ```
 
 ## 自动降级
 
-未配置 `LLM_API_KEY`，或调用出现非 2xx、超时、返回内容无法解析为约定 JSON 时，系统自动回退到本地规则引擎，不重试、不阻塞请求。筛选、出题改写、单题评分、总结各环节独立降级，所有响应通过 `engine` 字段标记来源（`llm` 或 `fallback`）；`GET /api/health` 同样返回当前引擎状态。
+未配置 `LLM_API_KEY` 时直接使用本地规则引擎；调用出现非 2xx、超时或返回内容无法解析为约定 JSON 时，会按超时预算有限重试，仍失败再回退，因此网络挂起时单次请求最坏会等待数十秒。`DEMO_MODE=1` 时在调用入口直接短路，不发起任何外部模型请求。筛选、出题改写、单题评分、总结各环节独立降级，相关响应通过 `engine` 字段标记来源（`llm` 或 `fallback`）；`GET /api/health` 只返回运行与数据库状态，引擎状态可在管理端查看。
 
 ## 目录结构
 
@@ -69,11 +69,13 @@ backend/
     models.py         # Pydantic 模型与统一错误结构
     main.py           # FastAPI 入口与 Vue 静态资源托管
   tests/smoke_api.py  # 全链路 API 冒烟
-  data/backups/       # mysqldump 备份
 web/                  # Vue 3 源码；dist 由 FastAPI 托管到 / 与 /v2
 frontend/             # 原生版源码，仅保留作行为对照与回滚基准
-archive/sqlite-20261123/  # 已归档的 SQLite 数据库与历史备份
+miniprogram/          # 小程序端源码
+skills/               # AI 面试教练 Skill 定义
 ```
+
+运行时数据会写入 MySQL；源码包不包含本机数据库、用户上传文件或录像。
 
 ## 冒烟验证
 
@@ -113,19 +115,9 @@ docker compose ps
 
 `mysql_data` 保存容器 MySQL 数据，`app_data` 保存录像、上传文件与 SQL 备份。它们与本机数据库及 `./data` 完全隔离；首次启动只创建空库、表结构与基础数据，不会自动导入或覆盖本机 MySQL，也不会读取 SQLite。普通 `docker compose down` 保留命名卷，不要使用 `down -v`，除非确认要删除 Docker 内的数据。SQLite 迁移脚本只用于显式迁移历史数据，不参与应用启动。
 
-## 许可证与 open-core
+## 许可证
 
-**核心项目免费开源，采用 AGPL-3.0。** 另一部分私有附加内容不公开，需要的人联系作者后单独提供，默认免费，见：
-
-- [`LICENSE`](LICENSE)
-- [`PRIVATE-ADDON.md`](PRIVATE-ADDON.md)
-- [`OPEN-CORE.md`](OPEN-CORE.md)
-- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md)（仅在未来需要闭源再分发/商业托管时可选）
-- [`CLA.md`](CLA.md)
-- [`CONTACT.md`](CONTACT.md)
-- [`TRADEMARK.md`](TRADEMARK.md)
-
-核心代码（`backend/`、`web/`、`frontend/`、`miniprogram/`、`skills/`）以 AGPL-3.0 发布。学校多租户、企业 SSO、私有题库/公司包、高级运营分析等放在独立私有仓库/独立服务中，通过 API 与核心通信；不要把 AGPL 核心复制进私有部分后闭源分发。外部贡献需先接受 CLA，否则不能进入可商业再授权的核心。
+核心项目采用 AGPL-3.0，详见 [`LICENSE`](LICENSE)。第三方组件、字体与素材许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 源码获取（AGPL §13）
 
@@ -143,8 +135,8 @@ npm.cmd run build
 
 - 不要提交 `.env`、`backend/.env`、证书、数据库、录像或真实简历。
 - 默认管理员口令必须通过 `DEFAULT_ADMIN_PASSWORD` 设置，或使用首次启动生成的随机口令并立即修改。
-- 漏洞报告方式见 [`SECURITY.md`](SECURITY.md)；不要在公开 Issue 里贴密钥或用户数据。
-- 公司包中的公司名仅作面试练习参考，不代表合作、授权或官方标准，详见 [`TRADEMARK.md`](TRADEMARK.md)。
+- 不要在公开 Issue 里贴密钥、令牌或用户数据。
+- 公司包中的公司名仅作面试练习参考，不代表合作、授权或官方标准。
 - 第三方代码/字体/素材声明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 数据与演示

@@ -106,7 +106,7 @@ def weekly_report(user: dict = Depends(current_user)):
 
         training = conn.execute(
             "SELECT COUNT(*) AS total, "
-            "SUM(CASE WHEN tp.status = 1 THEN 1 ELSE 0 END) AS done "
+            "SUM(CASE WHEN tp.status = 2 THEN 1 ELSE 0 END) AS done "
             "FROM training_plans tp JOIN interviews i ON i.id = tp.interview_id "
             "WHERE i.user_id = ? AND tp.created_at >= ? AND tp.created_at < ?",
             (user["id"], start, end),

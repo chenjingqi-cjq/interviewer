@@ -20,7 +20,8 @@ from ..db import DATA_DIR
 logger = logging.getLogger("app.push")
 
 PRIVATE_KEY_FILE = Path(DATA_DIR) / "vapid_private.pem"
-DEFAULT_SUBJECT = "mailto:admin@example.com"
+# 占位主题，不是真实联系方式；部署时请通过 VAPID_SUBJECT 配置实际主题。
+DEFAULT_SUBJECT = "https://example.invalid/"
 
 # 只允许主流浏览器推送服务的 HTTPS 端点，避免用户把订阅地址指向内网形成 SSRF。
 _ALLOWED_PUSH_SUFFIXES = (

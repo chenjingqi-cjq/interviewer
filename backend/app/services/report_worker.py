@@ -246,3 +246,34 @@ def start_report_generation(
         name=f"report-worker-{interview_id}",
     )
     thread.start()
+
+
+def resume_interrupted_generations() -> int:
+    """启动时把上个进程中断的当前报告重新入队。
+
+    本服务是单进程 uvicorn，启动阶段不会已有活跃 worker，因此所有
+    is_current=1 且仍为 generating 的报告都可以安全重跑。重跑会覆盖原占位行；
+    进度时间戳同时刷新，避免刚恢复又被补偿任务按旧时间误判失败。
+    """
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT r.id AS report_id, r.interview_id, i.user_id "
+            "FROM reports r JOIN interviews i ON i.id = r.interview_id "
+            "WHERE r.status = 'generating' AND r.is_current = 1 "
+            "ORDER BY r.id ASC"
+        ).fetchall()
+    ids = []
+    for row in rows:
+        report_id = int(row["report_id"])
+        ids.append(report_id)
+        try:
+            start_report_generation(
+                int(row["interview_id"]),
+                report_id,
+                int(row["user_id"]) if row["user_id"] is not None else None,
+            )
+        except Exception:
+            logger.exception("report_recovery_enqueue_failed report=%s", report_id)
+    if ids:
+        logger.info("report_recovery_requeued count=%s report_ids=%s", len(ids), ids[:20])
+    return len(ids)

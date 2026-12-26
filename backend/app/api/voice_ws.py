@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from ..db import db_session, loads
 from ..services import ai_log, analytics, asr, llm, tts
 from ..services.auth import resolve_session
+from .auth import _legal_state, av_capture_revoked
 
 router = APIRouter(tags=["voice"])
 logger = logging.getLogger("app.voice_ws")
@@ -76,6 +77,19 @@ def _resolve_user(token: str) -> dict | None:
     with db_session() as conn:
         user = resolve_session(conn, token)
     return dict(user) if user is not None else None
+
+
+def _voice_access_denial(user_id: int) -> tuple[str, str] | None:
+    """WebSocket 也必须执行 HTTP 接口的用户协议与音视频授权门禁。"""
+    with db_session() as conn:
+        if not _legal_state(conn, user_id)["accepted"]:
+            return "TERMS_REQUIRED", "请先阅读并同意《用户协议》与《隐私政策》"
+        if av_capture_revoked(conn, user_id):
+            return (
+                "CONSENT_REVOKED",
+                "已撤回音视频采集授权，无法继续使用语音面试",
+            )
+    return None
 
 
 def _tts_rate(value: Any) -> float:
@@ -542,6 +556,16 @@ async def voice_ws(websocket: WebSocket) -> None:
             },
         )
         await websocket.close(code=4401)
+        return
+
+    denied = await run_in_threadpool(_voice_access_denial, int(user["id"]))
+    if denied is not None:
+        code, message = denied
+        await _send(
+            websocket, lock,
+            {"type": "error", "code": code, "message": message, "fatal": True},
+        )
+        await websocket.close(code=4403)
         return
 
     try:

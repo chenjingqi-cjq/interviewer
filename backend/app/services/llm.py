@@ -339,7 +339,7 @@ def complete_json(
         )
         return result
     key = api_key()
-    if not key and not is_local_ft():
+    if demo_mode() or (not key and not is_local_ft()):
         ai_log.log_ai_call(
             scene,
             model="fallback",
@@ -349,7 +349,9 @@ def complete_json(
             status="success",
             interview_id=interview_id,
         )
-        raise LLMFallback("missing_LLM_API_KEY")
+        # DEMO_MODE 必须在任何外呼前短路。之前只看是否配置了 Key，
+        # 会在离线演示时仍发起三次请求，按超时预算卡住约一分钟。
+        raise LLMFallback("demo_mode" if demo_mode() else "missing_LLM_API_KEY")
 
     payload = {
         "model": model_name(),
