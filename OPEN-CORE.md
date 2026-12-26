@@ -12,7 +12,7 @@ teae 采用 **AGPL-3.0 核心 + 私有附加内容 + 可选商业授权** 模式
 - `frontend/`：旧原生前端，仅作行为对照
 - `miniprogram/`：小程序端
 - `skills/`：可分发 Agent Skill
-- `docs/`、`README.md`、CI 配置与基础部署
+- `README.md`、CI 配置与基础部署
 
 核心必须保持可独立运行；不能为了企业版而把核心改成必须依赖闭源模块。
 
