@@ -43,7 +43,15 @@ Thumbs.db
 backend/backend.pid
 backend/_probe.*
 backend/*.bak-*
-competition/roadshow/
+# ---- internal documents / competitor research (never publish) ----
+competition/
+docs/
+*竞品*
+*.mov
+*.webm
+*.avi
+*.mkv
+*.m4v
 docs/ui-baseline/
 
 # ---- generated quality report (keep golden_set.json) ----
