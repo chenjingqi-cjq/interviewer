@@ -2,12 +2,10 @@
 """生成演示账号与样例报告（P0-4）。
 
 用法（后端已在 127.0.0.1:8010 运行）：
+    $env:DEMO_SEED_PASSWORD = "<你的本地演示口令>"
     python scripts/seed_demo.py
 
-会创建/复用 3 个求职者账号，各生成 1 场已完成的 5 题面试与报告：
-    demo_pm  / Demo123456!  产品经理
-    demo_ops / Demo123456!  运营专员
-    demo_tech/ Demo123456!  后端开发工程师
+会创建/复用 3 个求职者账号，各生成 1 场已完成的 5 题面试与报告（用户名 demo_pm / demo_ops / demo_tech，口令取 DEMO_SEED_PASSWORD 环境变量）。
 
 脚本只调用公开 API，不直接写数据库；重复执行会跳过已完成的同岗位样例。
 """
@@ -15,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -22,7 +21,9 @@ import urllib.request
 import uuid
 
 BASE = "http://127.0.0.1:8010"
-PASSWORD = "Demo123456!"
+PASSWORD = os.environ.get("DEMO_SEED_PASSWORD", "").strip()
+if not PASSWORD:
+    raise SystemExit("请先设置环境变量 DEMO_SEED_PASSWORD 后再运行本脚本。")
 TOKEN = {"v": ""}
 
 PROFILES = [

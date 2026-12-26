@@ -22,14 +22,9 @@ def _is_public_ip(value: str) -> bool:
         ip = ipaddress.ip_address(value)
     except ValueError:
         return False
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    )
+    # is_global 能排除 100.64.0.0/10（云上元数据常用地址）等非公网段；
+    # 之前只枚举几类私有地址，100.100.100.200 会被误判成公网。
+    return bool(ip.is_global and not ip.is_multicast)
 
 
 def validate_public_url(url: str) -> None:

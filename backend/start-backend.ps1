@@ -1,4 +1,4 @@
-﻿Set-Location $PSScriptRoot
+Set-Location $PSScriptRoot
 
 # --- single instance guard -------------------------------------------------
 # Only one supervisor loop may run. A duplicate exits immediately instead of
@@ -16,8 +16,8 @@ try {
     if ($h.status -eq 'ok') { exit 0 }
 } catch { }
 
-$backendRoot = "D:\TRAE\teae\backend"
-$pythonExe = "C:\Users\Lenovo\AppData\Local\Programs\Python\Python312\python.exe"
+$backendRoot = if ($env:TEAE_BACKEND_ROOT) { $env:TEAE_BACKEND_ROOT } else { $PSScriptRoot }
+$pythonExe = if ($env:PYTHON_EXE) { $env:PYTHON_EXE } else { "python" }
 $log = "$backendRoot\uvicorn-run.log"
 Set-Location $backendRoot
 

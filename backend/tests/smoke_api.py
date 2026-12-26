@@ -91,6 +91,7 @@ TOKEN["v"] = (auth or {}).get("token") or ""
 
 resumes, _ = call("GET", "/api/resumes", quiet=True)
 items = (resumes or {}).get("items") or []
+created_resume = False
 if items:
     resume_id = int(items[0].get("id") or 0)
 else:
@@ -104,10 +105,12 @@ else:
     uploaded, _ = call(
         "POST",
         "/api/resumes",
-        multipart={"file": ("smoke_resume.txt", text), "fields": {}},
+        multipart={"file": ("smoke_resume.txt", text), "fields": {
+            "job_title": "MySQL 冒烟岗位", "jd_text": "python fastapi mysql redis docker"}},
         quiet=True,
     )
     resume_id = int((uploaded or {}).get("id") or 0)
+    created_resume = bool(resume_id)
 print("resume_id=", resume_id)
 
 base = {"resume_id": resume_id, "mode": "practice", "question_count": 5,
@@ -157,10 +160,20 @@ for _ in range(12):
 print("answered=", answered)
 
 call("POST", "/api/interviews/%s/finish" % iid, {"confirm": True}, expect=(200, 409))
+report_ready = False
+for _ in range(90):
+    state_payload, _ = call("GET", "/api/interviews/%s/report/status" % iid, quiet=True, expect=(200, 202, 409))
+    if (state_payload or {}).get("status") == "ready":
+        report_ready = True
+        break
+    time.sleep(1)
+if not report_ready:
+    FAILS.append(("GET", "/api/interviews/%s/report/status" % iid, "timeout", "report not ready in 90s"))
 report, rstatus = call("GET", "/api/interviews/%s/report" % iid, expect=(200, 202, 409))
 print("report_status=", rstatus, "total_score=", (report or {}).get("total_score"),
       "dimensions=", len((report or {}).get("dimension_scores") or {}))
-call("GET", "/api/interviews/%s/report/status" % iid, quiet=True)
+if (report or {}).get("total_score") is None or len((report or {}).get("dimension_scores") or {}) < 1:
+    FAILS.append(("GET", "/api/interviews/%s/report" % iid, rstatus, "report is not complete"))
 call("GET", "/api/interviews/%s/report.pdf" % iid, expect=(200,), quiet=True)
 call("POST", "/api/interviews/%s/report/feedback" % iid,
      {"rating": "helpful", "categories": ["accuracy"], "message": "MySQL 冒烟反馈"},
@@ -235,6 +248,8 @@ call("POST", "/api/admin/jobs/%s/run" % job_id, {}, expect=(200,), quiet=True)
 for row_id in imported_ids:
     call("DELETE", "/api/admin/questions/%s" % row_id, expect=(200, 404), quiet=True)
 call("DELETE", "/api/interviews/%s" % iid, expect=(204, 200))
+if created_resume:
+    call("DELETE", "/api/resumes/%s" % resume_id, expect=(200, 204, 404), quiet=True)
 listing, _ = call("GET", "/api/interviews?page=1&page_size=1", quiet=True)
 bank, _ = call("GET", "/api/admin/questions?page=1&page_size=1", quiet=True)
 print("interviews_after=", listing.get("total"), "bank_after=", bank.get("total"))

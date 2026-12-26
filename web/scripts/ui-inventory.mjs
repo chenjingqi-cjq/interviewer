@@ -5,6 +5,7 @@
  * 对两次 JSON 做集合差，确保"按钮 / 链接 / 输入只增不减"。
  *
  * 用法（在 web 目录下）：
+ *   $env:UI_INVENTORY_PASSWORD = "<本地测试账号密码>"
  *   node scripts/ui-inventory.mjs
  *   node scripts/ui-inventory.mjs --tag before
  *   node scripts/ui-inventory.mjs --tag after
@@ -24,9 +25,17 @@ const BASE = (() => {
   const index = args.indexOf("--base");
   return index >= 0 && args[index + 1] ? args[index + 1] : "http://127.0.0.1:8010";
 })();
-const CHROME =
-  process.env.UI_CHROME_PATH ||
-  "C:\\Users\\Lenovo\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe";
+const CHROME = process.env.UI_CHROME_PATH || "";
+if (!CHROME) {
+  console.error("请先设置环境变量 UI_CHROME_PATH 后再运行 UI 基线采集脚本。");
+  process.exit(1);
+}
+const UI_USERNAME = process.env.UI_INVENTORY_USER || "local";
+const UI_PASSWORD = process.env.UI_INVENTORY_PASSWORD || "";
+if (!UI_PASSWORD) {
+  console.error("请先设置环境变量 UI_INVENTORY_PASSWORD 后再运行 UI 基线采集脚本。");
+  process.exit(1);
+}
 
 const OUT = path.resolve(process.cwd(), "..", "docs", "ui-baseline");
 const SHOT_DIR = path.join(OUT, "shots", tag);
@@ -144,7 +153,7 @@ const COLLECT = () => {
 const login = await fetch(`${BASE}/api/auth/login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ username: "local", password: "local123" }),
+  body: JSON.stringify({ username: UI_USERNAME, password: UI_PASSWORD }),
 }).then((r) => r.json());
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });

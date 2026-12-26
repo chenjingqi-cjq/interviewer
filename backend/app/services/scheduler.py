@@ -41,8 +41,9 @@ def _job_report_compensation() -> dict:
             int(row[0])
             for row in conn.execute(
                 "SELECT id FROM reports WHERE status = 'generating' "
-                "AND created_at < ?",
-                (cutoff,),
+                "AND created_at < ? "
+                "AND (progress_updated_at IS NULL OR progress_updated_at < ?)",
+                (cutoff, cutoff),
             ).fetchall()
         ]
         for report_id in ids:

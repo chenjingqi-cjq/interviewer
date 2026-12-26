@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import re
+import secrets
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
@@ -16,8 +18,9 @@ from .auth import current_user
 
 router = APIRouter(prefix="/api/classes", tags=["classes"])
 
-# 邀请码只用于“学生主动加入班级”，不泄露班级数据；用固定域分隔做派生，便于随班级 id 稳定复现。
-_JOIN_SECRET = "teae-class-join-v1"
+# 邀请码只用于“学生主动加入班级”，不泄露班级数据；密钥走环境变量。
+# 未设置 CLASS_JOIN_SECRET 时，使用仅当前进程有效的随机值（重启后旧邀请码失效）。
+_JOIN_SECRET = (os.environ.get("CLASS_JOIN_SECRET") or "").strip() or secrets.token_hex(32)
 _JOIN_RE = re.compile(r"^(\d{1,10})-([0-9a-f]{8})$")
 
 
