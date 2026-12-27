@@ -1,4 +1,4 @@
-﻿name: Quality Gate
+name: Quality Gate
 
 on:
   workflow_dispatch:
@@ -64,7 +64,7 @@ jobs:
         run: python scripts/eval_quality.py
       - name: Upload quality report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: quality-report
           path: backend/eval/last_report.json
