@@ -5,6 +5,7 @@
  * 它们变成响应式状态，供路由守卫与顶栏消费。
  */
 import { defineStore } from "pinia";
+import { localeState } from "@/i18n/index.js";
 import {
   acceptLegal as acceptLegalRequest,
   claimGuest as claimGuestRequest,
@@ -37,10 +38,16 @@ export const useAuthStore = defineStore("auth", {
 
   getters: {
     isLoggedIn: (state) => Boolean(state.token),
-    displayName: (state) =>
-      (state.user && (state.user.nickname || state.user.username)) || "用户",
+    // 英文模式不显示中文昵称/默认称呼；回退到 ASCII 用户名，头像首字母一起避免中文。
+    displayName: (state) => {
+      const raw = (state.user && (state.user.nickname || state.user.username)) || "用户";
+      if (localeState.locale === "en" && /[\u4e00-\u9fff]/.test(raw)) {
+        return (state.user && state.user.username) || "User";
+      }
+      return raw;
+    },
     initial() {
-      return Array.from(String(this.displayName))[0] || "用";
+      return Array.from(String(this.displayName))[0] || (localeState.locale === "en" ? "U" : "用");
     },
     isGuest: (state) => Boolean(state.user && state.user.is_guest),
     // 运营后台仅对管理员账号开放：其他 RBAC 角色即使带权限也不进入后台。

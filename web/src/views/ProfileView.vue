@@ -43,10 +43,6 @@ const SERVER_CONSENT_COPY = {
   },
 };
 
-function initialOf(user) {
-  const name = (user && (user.nickname || user.username)) || "用";
-  return Array.from(name)[0] || "用";
-}
 function roleLabel(user) {
   if (!user) return "—";
   if (user.is_guest) return english.value ? "Guest" : "游客";
@@ -505,10 +501,10 @@ function scrollToProfileSection(id) {
         </div>
       </div>
       <div class="profile-identity">
-        <span class="profile-avatar" :style="avatarStyle" aria-hidden="true">{{ initialOf(auth.user) }}</span>
+        <span class="profile-avatar" :style="avatarStyle" aria-hidden="true">{{ auth.initial }}</span>
         <div>
           <h2 class="profile-name">
-            {{ (auth.user && (auth.user.nickname || auth.user.username)) || "未登录" }}
+            {{ auth.displayName }}
             <span v-if="auth.user && auth.user.is_guest" class="badge badge-ongoing profile-guest-badge">{{ english ? "Guest" : "游客" }}</span>
           </h2>
           <p class="muted">{{ (auth.user && auth.user.username) || "—" }} · {{ roleLabel(auth.user) }}</p>

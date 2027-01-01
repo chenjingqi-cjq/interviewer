@@ -783,9 +783,9 @@ def _enrich_text(question: dict, project_name: str) -> str:
     return text
 
 
-# 近 N 场用过的题降权而不是直接排除：单元格题量小（behavior 只有 2 条），
-# 硬排除会让后面的槽位无题可抽。
-RECENT_AVOID_INTERVIEWS = 5
+# 题库充足时优先避开该用户同方向所有历史场次用过的题，题库耗尽才允许复用。
+# 保留上限避免被异常超长历史拖慢；正常使用下远达不到这个数量。
+RECENT_AVOID_INTERVIEWS = 500
 
 
 def _is_used(question_id: int, used_ids: set[int]) -> bool:
@@ -801,18 +801,41 @@ def _is_used(question_id: int, used_ids: set[int]) -> bool:
     )
 
 
+def _fresh_first(candidates: list[dict], recent_ids: set[int] | None) -> list[dict]:
+    """Prefer questions not used in the recent sessions, but keep the category available.
+
+    The bank has some small categories (for example only two questions for a
+    behaviour slot), so a hard ban would eventually leave a slot empty.  If the
+    current category still has fresh questions, use only those; otherwise fall
+    back to the recently-used candidates in the same category.
+    """
+    recent = recent_ids or set()
+    if not candidates or not recent:
+        return candidates
+    fresh = [question for question in candidates if not _is_used(question["id"], recent)]
+    return fresh or candidates
+
+
 def _recent_used_ids(user_id: int | None, domain: str) -> set[int]:
     """取该用户同方向最近几场已经问过的题目 id（抽题内部 id 口径）。"""
     if not user_id:
         return set()
     try:
         with db_session() as conn:
+            # MySQL 不支持在 IN (子查询) 中使用 LIMIT；先取最近几场，再查题目。
+            sessions = conn.execute(
+                "SELECT id FROM interviews WHERE user_id = ? AND domain = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (user_id, domain, RECENT_AVOID_INTERVIEWS),
+            ).fetchall()
+            session_ids = [int(row["id"]) for row in sessions]
+            if not session_ids:
+                return set()
+            placeholders = ",".join("?" for _ in session_ids)
             rows = conn.execute(
                 "SELECT bank_id FROM questions WHERE bank_id IS NOT NULL "
-                "AND interview_id IN ("
-                "SELECT id FROM interviews WHERE user_id = ? AND domain = ? "
-                "ORDER BY id DESC LIMIT ?)",
-                (user_id, domain, RECENT_AVOID_INTERVIEWS),
+                f"AND interview_id IN ({placeholders})",
+                session_ids,
             ).fetchall()
     except Exception:
         return set()
@@ -849,6 +872,17 @@ def _choose(
     if not candidates:
         return None
     recent = recent_ids or set()
+    fresh = [q for q in candidates if not _is_used(q["id"], recent)]
+    if fresh:
+        candidates = fresh
+    elif recent:
+        # 当前类别都碰过了：优先从整个题库里找新题，而不是直接重复旧题。
+        fresh_any = [
+            q for q in pool
+            if not _is_used(q["id"], used_ids) and not _is_used(q["id"], recent)
+        ]
+        if fresh_any:
+            candidates = fresh_any
     ranking = order or {}
     available = available_skills or set()
     covered = covered_skills or set()
@@ -1051,6 +1085,7 @@ def _repair_skill_coverage(
     priority: set[str],
     project_name: str,
     order: dict[int, int],
+    recent_ids: set[int] | None = None,
 ) -> list[dict]:
     """在保留自我介绍/动机题的前提下，用技能命中题替换泛题。
 
@@ -1089,6 +1124,14 @@ def _repair_skill_coverage(
         ]
         if not candidates:
             continue
+        fresh = [
+            q for q in candidates
+            if not _is_used(q["id"], recent_ids or set())
+        ]
+        if not fresh:
+            # 这个技能的题近几场都问过了；宁可这次少覆盖一个技能，也不重复旧题。
+            continue
+        candidates = fresh
         candidates.sort(
             key=lambda question: (
                 -len(tags_of(question) & (priority - covered)),
@@ -1294,17 +1337,24 @@ def pick_questions(
                 if q["category"] == category and not _is_used(q["id"], used_ids)
             ]
             if candidates:
-                candidates.sort(
-                    key=lambda q: (
-                        0 if q.get("bank_id") else 1,
-                        0 if q["difficulty"] == desired else 1,
-                        0 if not _is_used(q["id"], recent_ids or set()) else 1,
-                        0 if hits.get(q["id"], 0) else 1,
-                        order.get(q["id"], q["id"]),
+                fresh = [
+                    q for q in candidates
+                    if not _is_used(q["id"], recent_ids or set())
+                ]
+                # 焦点题如果全都在最近几场用过，就让位给常规抽题里的新题，
+                # 不要为了“补弱项”把同一道题反复端上来。
+                if fresh:
+                    candidates = fresh
+                    candidates.sort(
+                        key=lambda q: (
+                            0 if q.get("bank_id") else 1,
+                            0 if q["difficulty"] == desired else 1,
+                            0 if hits.get(q["id"], 0) else 1,
+                            order.get(q["id"], q["id"]),
+                        )
                     )
-                )
-                question = candidates[0]
-                focused = True
+                    question = candidates[0]
+                    focused = True
         if question is None:
             # 先题库、再静态题库、最后跨方向兜底，实现“优先读库、不足补齐”。
             question = _choose(
@@ -1351,7 +1401,7 @@ def pick_questions(
             }
         )
     picked = _repair_skill_coverage(
-        picked, pool, available_folded, priority_folded, project_name, order
+        picked, pool, available_folded, priority_folded, project_name, order, recent_ids
     )
     if stress:
         _stress_wrap(picked)
@@ -1387,6 +1437,7 @@ def pick_replacement(
                 candidates = same
         if not candidates:
             continue
+        candidates = _fresh_first(candidates, recent)
         random.shuffle(candidates)
         # 稳定排序把近几场问过的整组压到最后，同组内仍是随机顺序。
         candidates.sort(key=lambda question: 0 if not _is_used(question["id"], recent) else 1)
@@ -1437,6 +1488,7 @@ def pick_dimension_replacement(
         ]
         if not candidates:
             continue
+        candidates = _fresh_first(candidates, recent)
         candidates.sort(
             key=lambda question: (
                 0 if not _is_used(question["id"], recent or set()) else 1,

@@ -53,8 +53,68 @@ const TRANSLATE_ATTRS = ["placeholder", "title", "aria-label", "alt"];
 const SKIP_SELECTOR =
   "script,style,code,pre,textarea,input,kbd,samp,[contenteditable='true'],[data-no-i18n]";
 
+/** 把中文知识点名嵌入英文任务模板前先翻译；已是英文的技术名原样保留。 */
+function englishTerm(value) {
+  const raw = String(value || "").trim();
+  if (DICT && DICT[raw]) return DICT[raw];
+  if (!raw || !HAS_CJK.test(raw)) return raw;
+  return translateString(raw) || raw;
+}
+
 // 动态文案兜底：优先命中完整字典，命中不到时按这些规则翻译。
 const PATTERNS = [
+  [
+    /^第 (\d+) 天：复习「(.+)」核心概念，用自己的话写 3 条要点$/,
+    (_raw, day, kp) => `Day ${day}: Review the core concepts of “${englishTerm(kp)}” and write three key points in your own words`,
+  ],
+  [
+    /^第 (\d+) 天：完成一道「(.+)」专项练习题，并记录易错点$/,
+    (_raw, day, kp) => `Day ${day}: Complete one focused practice question on “${englishTerm(kp)}” and note common mistakes`,
+  ],
+  [
+    /^第 (\d+) 天：整理「(.+)」常见面试追问与应对思路$/,
+    (_raw, day, kp) => `Day ${day}: List common interview follow-ups on “${englishTerm(kp)}” and how you would answer them`,
+  ],
+  [
+    /^第 (\d+) 天：模拟作答一道「(.+)」面试题并录音复盘$/,
+    (_raw, day, kp) => `Day ${day}: Record a mock answer to a “${englishTerm(kp)}” question and review it`,
+  ],
+  [
+    /^第 (\d+) 天：阅读「(.+)」相关资料，输出一份对比笔记$/,
+    (_raw, day, kp) => `Day ${day}: Read reference material on “${englishTerm(kp)}” and write a comparison note`,
+  ],
+  [
+    /^第 (\d+) 天：把「(.+)」知识点讲给他人听，检验表达是否清晰$/,
+    (_raw, day, kp) => `Day ${day}: Explain “${englishTerm(kp)}” to someone else and check whether it sounds clear`,
+  ],
+  [
+    /^第 (\d+) 天：复盘本周「(.+)」学习成果，制定下周巩固计划$/,
+    (_raw, day, kp) => `Day ${day}: Review this week's progress on “${englishTerm(kp)}” and plan next week's reinforcement`,
+  ],
+  [
+    /^同岗位参考带 ([\d.]+)–([\d.]+) 分（本人 (\d+) 场均分 ([\d.]+)，非行业标准）$/,
+    (_raw, low, high, sessions, average) =>
+      `Same-role reference range ${low}–${high} pts (your ${sessions} sessions average ${average}; not an industry benchmark)`,
+  ],
+  [/^上次重点 · (.+?) · (.+)$/, (_raw, job, date) => `Last focus · ${englishTerm(job)} · ${date}`],
+  [
+    /^The report for "(.+)" is ready\. Open it to see your score and suggestions\.$/,
+    (_raw, job) => `The report for “${englishTerm(job)}” is ready. Open it to see your score and suggestions.`,
+  ],
+  [
+    /^(\d+) appearances? · (.+)$/,
+    (_raw, count, names) =>
+      `${count} ${String(count) === "1" ? "appearance" : "appearances"} · ${names
+        .split(" / ")
+        .map(englishTerm)
+        .join(" / ")}`,
+  ],
+  [/^证据验证-(\d+)$/, "Evidence test-$1"],
+  [
+    /^优先补「(.+)」（(\d+) 分）$/,
+    (_raw, kp, score) => `Focus next on “${englishTerm(kp)}” (${score} pts)`,
+  ],
+  [/^本场会把「(.+)」作为出题重点。$/, (_raw, kp) => `This session will focus on “${englishTerm(kp)}”.`],
   [/^追问 (\d+) \/ (\d+)$/, "Follow-up $1 of $2"],
   [/^本题 (\d+) 分$/, "Question score: $1"],
   [/^已记录 (\d+) 字，再补充一点就可以提交。$/, "$1 characters recorded. Add a little more to submit."],
@@ -75,7 +135,7 @@ const PATTERNS = [
   [/^(\d+) 场$/, "$1 sessions"],
   [/^第 (\d+) 题$/, "Question $1"],
   [/^第 (\d+) 天$/, "Day $1"],
-  [/^(\d+) 分$/, "$1 pts"],
+  [/^(\d+(?:\.\d+)?) 分$/, "$1 pts"],
   [/^近 (\d+) 天$/, "Last $1 days"],
   [/^([+-]?\d+) 较上一场$/, "$1 vs last session"],
   [/^第 (\d+) \/ (\d+) 步$/, "Step $1 of $2"],
@@ -153,7 +213,7 @@ const PATTERNS = [
   [/^把「(.+)」相关错题重练一遍。$/, 'Redo the wrong answers related to "$1".'],
   [/^完成训练计划里剩下的 (\d+) 项任务。$/, "Finish the remaining $1 tasks in your training plan."],
   [
-    /^再练一场，重点看平均分是否高于本周 (\d+) 分。$/,
+    /^再练一场，重点看平均分是否高于本周 (\d+(?:\.\d+)?) 分。$/,
     "Practice once more and check whether your average beats this week's $1 pts.",
   ],
   [
@@ -205,11 +265,11 @@ const PATTERNS = [
     /^今日 (\d+) 项 · 累计待完成 (\d+) \/ (\d+) · 完成度 (\d+)%$/,
     "Today: $1 · Pending $2 / $3 · $4% complete",
   ],
-  [/^(.+) · 第 (\d+) 天$/, "$1 · Day $2"],
+  [/^(.+) · 第 (\d+) 天$/, (_raw, kp, day) => `${englishTerm(kp)} · Day ${day}`],
   [/^待加强 (\d+)$/, "Needs work $1"],
   [/^基本掌握 (\d+)$/, "Basic $1"],
   [/^熟练 (\d+)$/, "Proficient $1"],
-  [/^(.+) (\d+) 分$/, "$1 $2 pts"],
+  [/^(.+) (\d+) 分$/, (_raw, label, points) => `${englishTerm(label)} ${points} pts`],
   [/^(\d+) 题 · (\d+) 分 (\d+) 秒 · 快速$/, "$1 questions · $2 min $3 sec · Quick"],
   [/^第 (\d+)→(\d+) 题难度 (.+)→(.+)（得分 (\d+)）$/, "Question $1→$2 difficulty $3→$4 (score $5)"],
   [/^当时原话：(.+)$/, "Your words: $1"],
