@@ -1798,7 +1798,7 @@ function handleGlobalKeydown(event) {
   else startSpeechInput();
 }
 // 文字作答时题目正文已在题目卡中，贴底字幕只会重复题面并压住操作区；
-// 字幕只服务语音作答，且位置在样式中移出底部操作区。
+// 语音作答保留学校版的底部字幕位置，不再在文字模式下渲染字幕。
 const subtitleText = computed(() =>
   voiceSelected.value && ui.display.subtitles && speechTarget.value ? speechTarget.value.text : "",
 );
@@ -5787,24 +5787,15 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
 }
 
 .interview-page .subtitle-bar {
-  top: 72px;
-  right: clamp(16px, 3vw, 40px);
-  bottom: auto;
+  right: 28px;
+  bottom: 16px;
   left: auto;
-  max-width: min(420px, calc(100vw - 32px));
-  transform: none;
+  max-width: 560px;
   border: 1px solid var(--cue-line);
   border-radius: 2px;
   background: var(--cue-paper);
   color: var(--cue-ink-2);
   font-size: 11px;
-}
-
-/* 小屏上已有题面与实时转写，不再显示浮动字幕，避免遮挡作答操作区。 */
-@media (max-width: 900px) {
-  .interview-page .subtitle-bar {
-    display: none;
-  }
 }
 
 @media (max-width: 900px) {
