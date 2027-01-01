@@ -27,7 +27,7 @@ SETTING_SPECS = (
         "key": "max_interviews_per_day",
         "label": "每人每日面试上限",
         "type": "int",
-        "default": "10",
+        "default": "0",
         "description": "单个用户 24 小时内可创建的面试场数，0 表示不限制。",
     },
     {

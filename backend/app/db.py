@@ -483,7 +483,7 @@ _DEFAULT_SYS_DICTS = [
     # 系统参数：运营后台「系统参数」页读写，同时在注册/游客/面试创建处生效。
     ("setting", "allow_register", "允许账号注册", "1", 1),
     ("setting", "allow_guest", "允许游客体验", "1", 2),
-    ("setting", "max_interviews_per_day", "每人每日面试上限", "10", 3),
+    ("setting", "max_interviews_per_day", "每人每日面试上限", "0", 3),
 ]
 
 # 默认定时任务：报告补偿每小时，数据统计与过期清理每天，训练提醒每小时，

@@ -1485,7 +1485,7 @@ def _create_interview(
                 )
 
         # 每日面试上限：由运营后台「系统参数」配置，0 表示不限制。
-        daily_limit = as_int(get_setting(conn, "max_interviews_per_day"), 10)
+        daily_limit = as_int(get_setting(conn, "max_interviews_per_day"), 0)
         if not skip_limits and daily_limit > 0:
             cutoff_24h = (
                 datetime.now() - timedelta(hours=24)

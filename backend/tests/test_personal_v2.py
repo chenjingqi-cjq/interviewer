@@ -9,6 +9,7 @@ from __future__ import annotations
 import unittest
 
 from app.services import interviewer, question_bank
+from app.services.settings import DEFAULT_SETTINGS, SETTING_SPECS
 
 
 class QuestionTextGuardTests(unittest.TestCase):
@@ -174,6 +175,33 @@ class QuestionVarietyTests(unittest.TestCase):
         )
         self.assertEqual(chosen["id"], 2)
 
+    def test_exhausted_history_reuses_a_question_instead_of_blocking_creation(self):
+        pool = [
+            {
+                "id": 1,
+                "category": "technical",
+                "difficulty": "mid",
+                "text": "请说明你如何优化 MySQL 慢查询，并给出可验证的结果。",
+                "skill_tags": [],
+            },
+            {
+                "id": 2,
+                "category": "technical",
+                "difficulty": "mid",
+                "text": "请说明 Redis 持久化 RDB 与 AOF 的取舍。",
+                "skill_tags": [],
+            },
+        ]
+        recent = question_bank._RecentUsage(
+            {q["id"] for q in pool},
+            text_signatures=[question_bank._question_signature(q["text"]) for q in pool],
+        )
+        chosen = question_bank._choose(
+            "technical", "mid", set(), None, {}, pool, recent_ids=recent
+        )
+        self.assertIsNotNone(chosen)
+        self.assertIn(chosen["id"], {q["id"] for q in pool})
+
 
 class RuleEngineUpgradeTests(unittest.TestCase):
     def test_strong_star_answer_gets_full_evidence_and_structure(self):
@@ -226,6 +254,16 @@ class RuleEngineUpgradeTests(unittest.TestCase):
         self.assertTrue(echo["signals"]["echo"])
         self.assertLessEqual(echo["score"], 35)
         self.assertTrue(any("repeats the question" in item for item in echo["improvements"]))
+
+
+class InterviewCreationDefaultsTests(unittest.TestCase):
+    def test_logged_in_daily_limit_defaults_to_unlimited(self):
+        self.assertEqual(DEFAULT_SETTINGS["max_interviews_per_day"], "0")
+        spec = next(item for item in SETTING_SPECS if item["key"] == "max_interviews_per_day")
+        self.assertEqual(spec["default"], "0")
+
+    def test_guest_experience_limit_is_still_kept(self):
+        self.assertEqual(DEFAULT_SETTINGS["guest_interview_limit"], "2")
 
 
 if __name__ == "__main__":
