@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿:root {
+﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿:root {
   /* ==== Ink & Signal：与主题无关的调色板与字体令牌 ==== */
   --paper: #F3F0E8;
   --paper-2: #EAE6DC;
@@ -8440,4 +8440,21 @@ td .mono {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-soft);
+}
+
+/* 三端适配收口（置于文件末尾，覆盖前面遗留的固定宽高声明）。 */
+@media (max-width: 760px) {
+  .theme-toggle.lang-toggle {
+    width: auto;
+    min-width: 48px;
+    height: 36px;
+    padding: 0 7px;
+    flex: 0 0 auto;
+  }
+
+  .admin-actions .btn,
+  .admin-actions .btn.btn-small {
+    min-height: 44px;
+    padding: 0 8px;
+  }
 }

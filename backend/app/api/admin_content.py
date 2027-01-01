@@ -22,6 +22,9 @@ from ..services.job_domain import normalize_domain
 from ..services.question_bank import QUESTION_CATEGORIES, job_family_of, normalize_category
 from .auth import require_admin, require_permission, require_permission_view
 
+MAX_QUESTION_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_QUESTION_IMPORT_ROWS = 5000
+
 # 运营后台整体只对管理员开放；public_router 保持公开只读，不受影响。
 router = APIRouter(
     prefix="/api/admin", tags=["admin-content"], dependencies=[Depends(require_admin)]
@@ -649,7 +652,11 @@ async def admin_import_questions(
     _admin: dict = Depends(require_permission("questions")),
 ):
     """CSV 导入题库，逐行容错：缺字段的行计入 errors，不影响其他行。"""
-    raw = await file.read()
+    if file.size is not None and file.size > MAX_QUESTION_IMPORT_BYTES:
+        return error_response("PAYLOAD_TOO_LARGE", "题库 CSV 不能超过 5MB", 413)
+    raw = await file.read(MAX_QUESTION_IMPORT_BYTES + 1)
+    if len(raw) > MAX_QUESTION_IMPORT_BYTES:
+        return error_response("PAYLOAD_TOO_LARGE", "题库 CSV 不能超过 5MB", 413)
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -659,6 +666,13 @@ async def admin_import_questions(
         return error_response(
             "INVALID_ARGUMENT", "CSV 表头需包含 text 字段", 422
         )
+    if sum(1 for _ in reader) > MAX_QUESTION_IMPORT_ROWS:
+        return error_response(
+            "PAYLOAD_TOO_LARGE",
+            f"题库 CSV 最多导入 {MAX_QUESTION_IMPORT_ROWS} 行",
+            413,
+        )
+    reader = csv.DictReader(io.StringIO(text))
 
     imported = 0
     skipped = 0

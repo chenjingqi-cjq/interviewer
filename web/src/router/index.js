@@ -124,7 +124,7 @@ router.beforeEach(async (to) => {
     if (auth.isLoggedIn && !auth.user) {
       await auth.refreshMe().catch(() => {});
     }
-    if (auth.user && auth.user.role === "admin") {
+    if (auth.user && auth.hasAdminAccess) {
       return { path: "/admin" };
     }
     return true;
@@ -138,7 +138,7 @@ router.beforeEach(async (to) => {
     if (!auth.user) {
       await auth.refreshMe().catch(() => {});
     }
-    if (!auth.user || auth.user.role !== "admin") {
+    if (!auth.hasAdminAccess) {
       // 当前是普通用户会话时，去后台登录页换管理员账号，不要送回用户端。
       return { path: "/admin/login", query: { next: to.fullPath } };
     }

@@ -111,11 +111,13 @@ async def import_positions(
 ):
     if source not in ("dataset", "enterprise"):
         return error_response("INVALID_ARGUMENT", "来源仅支持 dataset / enterprise", 422)
-    data = await file.read()
+    if file.size is not None and file.size > MAX_FILE_BYTES:
+        return error_response("INVALID_ARGUMENT", "文件超过 20MB 限制", 413)
+    data = await file.read(MAX_FILE_BYTES + 1)
     if not data:
         return error_response("INVALID_ARGUMENT", "文件为空", 422)
     if len(data) > MAX_FILE_BYTES:
-        return error_response("INVALID_ARGUMENT", "文件超过 20MB 限制", 422)
+        return error_response("INVALID_ARGUMENT", "文件超过 20MB 限制", 413)
     try:
         result = job_sync.run_file_sync(
             data,

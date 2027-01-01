@@ -6,10 +6,15 @@ Run from backend/:
 
 from __future__ import annotations
 
+import io
 import unittest
+import zipfile
 
 from app.services import interviewer, question_bank
 from app.services.settings import DEFAULT_SETTINGS, SETTING_SPECS
+from app.services.archive_guard import ArchiveTooLarge, validate_office_archive
+from app.api.interviews import AnswerRequest
+from pydantic import ValidationError
 
 
 class QuestionTextGuardTests(unittest.TestCase):
@@ -264,6 +269,19 @@ class InterviewCreationDefaultsTests(unittest.TestCase):
 
     def test_guest_experience_limit_is_still_kept(self):
         self.assertEqual(DEFAULT_SETTINGS["guest_interview_limit"], "2")
+
+
+class InputBudgetTests(unittest.TestCase):
+    def test_oversized_answer_is_rejected_by_schema(self):
+        with self.assertRaises(ValidationError):
+            AnswerRequest(answer="A" * 20001)
+
+    def test_office_zip_bomb_is_rejected_before_parsing(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", "A" * 200000)
+        with self.assertRaises(ArchiveTooLarge):
+            validate_office_archive(buffer.getvalue(), max_member=100000)
 
 
 if __name__ == "__main__":

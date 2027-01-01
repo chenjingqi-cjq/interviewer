@@ -1,5 +1,6 @@
 {
   "navigationBarTitleText": "同岗位成长",
   "navigationBarBackgroundColor": "#f4f6fb",
-  "navigationBarTextStyle": "black"
+  "navigationBarTextStyle": "black",
+  "enablePullDownRefresh": true
 }

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..db import IntegrityError, db_session, dumps, loads
 from ..models import error_response
@@ -43,23 +43,26 @@ from .auth import current_user
 router = APIRouter(prefix="/api/interviews", tags=["interviews"])
 logger = logging.getLogger("app.interviews")
 
+MAX_ANSWER_CHARS = 20000
+MAX_CODE_CHARS = 50000
+
 
 class CreateInterviewRequest(BaseModel):
     resume_id: int
-    jd_text: str = ""
+    jd_text: str = Field("", max_length=30000)
     question_count: int = 6
     mode: str = "normal"
     difficulty: str = "adaptive"
     duration_minutes: int = 0
-    job_title: str = ""
+    job_title: str = Field("", max_length=200)
     settings: dict | None = None
     confirm_notice: bool = False
     client_token: str | None = None
-    focus_knowledge: str | None = None
+    focus_knowledge: str | None = Field(default=None, max_length=200)
     # 留空时沿用 settings.language；显式传入才覆盖，避免旧前端只传 settings 时被强制成中文。
     language: str = ""
     # 多轮面试：按顺序传入轮次标签（如 ["HR 面", "业务面", "终面"]），长度大于 1 时启用。
-    round_plan: list[str] | None = None
+    round_plan: list[str] | None = Field(default=None, max_length=12)
     # 极速模式：先用本地题库题建会话并立即返回，题面改写交给后台线程回填。
     defer_rewrite: bool = False
 
@@ -72,10 +75,10 @@ class FeedbackRequest(BaseModel):
 
 
 class AnswerRequest(BaseModel):
-    answer: str = ""
-    code: str = ""
-    follow_up_answer: str | None = None
-    follow_up2_answer: str | None = None
+    answer: str = Field("", max_length=MAX_ANSWER_CHARS)
+    code: str = Field("", max_length=MAX_CODE_CHARS)
+    follow_up_answer: str | None = Field(default=None, max_length=MAX_ANSWER_CHARS)
+    follow_up2_answer: str | None = Field(default=None, max_length=MAX_ANSWER_CHARS)
     timeout: bool = False
     delivery: dict | None = None
     # 客户端正在作答的题号：用于幂等校验，防止响应丢失后的重试被记到下一题。

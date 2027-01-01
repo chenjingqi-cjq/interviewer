@@ -209,7 +209,9 @@ Page({
           question: question ? question.text : '',
           questionIndex: question ? question.idx : Number(data.answered_count || 0) + 1,
           total: Number(data.question_total) || 5,
-          submitting: false
+          submitting: false,
+          feedback: null,
+          analysisOpen: false
         });
         if (!question) {
           that.setData({ phase: 'done' });
@@ -241,7 +243,7 @@ Page({
   },
 
   toggleRecord: function () {
-    if (this.data.submitting) return;
+    if (this.data.submitting || this.data.recognizing) return;
     if (this.data.recording) {
       this.stopRecording();
       return;

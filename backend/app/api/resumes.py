@@ -14,7 +14,7 @@ from ..models import error_response
 from ..services.cascade import purge_interviews
 from ..services.diagnosis import diagnose_resume
 from ..services.job_domain import detect_domain
-from ..services.resume_parser import ResumeParseError, validate_and_extract
+from ..services.resume_parser import MAX_FILE_SIZE, ResumeParseError, validate_and_extract
 from .auth import current_user
 
 router = APIRouter(prefix="/api/resumes", tags=["resumes"])
@@ -55,11 +55,15 @@ def upload_resume(
     job_title = (job_title or "").strip()
     if not job_title:
         return error_response("JOB_TITLE_REQUIRED", "请选择或填写岗位名称", 422)
+    if file.size is not None and file.size > MAX_FILE_SIZE:
+        return error_response("FILE_TOO_LARGE", "文件大小不能超过 5MB", 400)
 
     try:
-        data = file.file.read()
+        data = file.file.read(MAX_FILE_SIZE + 1)
     finally:
         file.file.close()
+    if len(data) > MAX_FILE_SIZE:
+        return error_response("FILE_TOO_LARGE", "文件大小不能超过 5MB", 400)
 
     try:
         file_type, text, parsed = validate_and_extract(file.filename or "", data)

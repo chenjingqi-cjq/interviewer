@@ -15,7 +15,7 @@ from ..db import db_session, dumps, loads
 from ..models import error_response
 from ..services.cascade import purge_interviews
 from ..services.job_domain import detect_domain, domain_label
-from ..services.resume_parser import ResumeParseError, validate_and_extract
+from ..services.resume_parser import MAX_FILE_SIZE, ResumeParseError, validate_and_extract
 from ..services.screening import screen_resume
 from .auth import current_user
 
@@ -215,9 +215,16 @@ def create_batch(
         for upload in files:
             filename = upload.filename or "未命名"
             try:
-                data = upload.file.read()
+                data = upload.file.read(MAX_FILE_SIZE + 1)
             finally:
                 upload.file.close()
+            if len(data) > MAX_FILE_SIZE:
+                conn.execute(
+                    "INSERT INTO batch_items (batch_id, resume_id, filename, status, "
+                    "error, created_at) VALUES (?, NULL, ?, 'error', ?, ?)",
+                    (batch_id, filename, "文件大小不能超过 5MB", created_at),
+                )
+                continue
             try:
                 file_type, text, parsed = validate_and_extract(filename, data)
             except ResumeParseError as exc:

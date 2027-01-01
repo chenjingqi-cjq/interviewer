@@ -69,7 +69,17 @@ GUEST_COOKIE_NAME = "teae_guest_id"
 GUEST_COOKIE_MAX_AGE = 180 * 24 * 60 * 60
 GUEST_IP_DAILY_LIMIT_DEFAULT = 20
 PHONE_CODE_PURPOSES = ("login", "bind")
-CLAIM_TABLES = ("resumes", "interviews", "batches", "screenings", "training_plans")
+CLAIM_TABLES = (
+    "resumes",
+    "interviews",
+    "batches",
+    "screenings",
+    "training_plans",
+    "recordings",
+    "resume_analysis",
+    "notifications",
+    "job_templates",
+)
 
 
 def _guest_device_hash(token: str) -> str:
@@ -91,6 +101,7 @@ def _guest_ip_hash(request: Request) -> str:
 
 WECHAT_STATE_TTL_SECONDS = 300
 WECHAT_TICKET_TTL_SECONDS = 60
+WECHAT_TICKET_COOKIE = "teae_wx_ticket"
 # 面试功能授权：音视频采集 / AI 评估，无记录视为未授予，可独立撤回。
 # 注意：隐私政策（privacy）属于法律协议层面，由 LEGAL_CONSENT_TYPES 与 legal gate
 # 统一管理，不在此列——避免撤回面试功能授权时意外导致法律协议同意失效。
@@ -234,9 +245,9 @@ def _load_user_permissions(user: dict) -> list[str]:
 
 
 def require_admin(request: Request) -> dict:
-    """管理员依赖：在 current_user 基础上校验 role=admin，否则 403 FORBIDDEN。"""
+    """后台总闸：旧管理员或持有任一 RBAC 权限的角色都放行；细粒度权限由各路由校验。"""
     user = current_user(request)
-    if user.get("role") != "admin":
+    if user.get("role") != "admin" and not _load_user_permissions(user):
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return user
 
@@ -566,7 +577,7 @@ def _issue_wechat_ticket(conn, user_id: int) -> str:
     return ticket
 
 
-def _handle_wechat_callback(kind: str, code: str, state: str) -> RedirectResponse:
+def _handle_wechat_callback(kind: str, code: str, state: str, request: Request) -> RedirectResponse:
     appid, secret = _wechat_credentials(kind)
     if not appid or not secret:
         return _wechat_failure()
@@ -590,7 +601,18 @@ def _handle_wechat_callback(kind: str, code: str, state: str) -> RedirectRespons
             "UPDATE users SET last_login_at = ? WHERE id = ?", (_now(), user["id"])
         )
         ticket = _issue_wechat_ticket(conn, int(user["id"]))
-    return _login_redirect({"wx_ticket": ticket})
+    response = _login_redirect({"wx_ticket": ticket})
+    # 票只能在这个浏览器换取会话，阻止把攻击者自己的 ticket 链接发给受害者。
+    response.set_cookie(
+        WECHAT_TICKET_COOKIE,
+        hashlib.sha256(ticket.encode("utf-8")).hexdigest(),
+        max_age=WECHAT_TICKET_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=app_base_url().startswith("https://"),
+        path="/api/auth/wechat",
+    )
+    return response
 
 
 @router.post("/register")
@@ -812,9 +834,9 @@ def claim_guest_data(payload: ClaimRequest, user: dict = Depends(current_user)):
     guest_token = (payload.guest_token or "").strip()
     with db_session() as conn:
         session_row = conn.execute(
-            "SELECT * FROM sessions WHERE token IN (?, ?) AND revoked = 0 "
+            "SELECT * FROM sessions WHERE token = ? AND revoked = 0 "
             "AND expires_at > ?",
-            (hash_token(guest_token), guest_token, _now()),
+            (hash_token(guest_token), _now()),
         ).fetchone()
         if session_row is None:
             return error_response("NOT_FOUND", "游客会话不存在或已合并", 404)
@@ -854,8 +876,8 @@ def logout(request: Request, _user: dict = Depends(current_user)):
     token = _bearer_token(request)
     with db_session() as conn:
         conn.execute(
-            "UPDATE sessions SET revoked = 1 WHERE token IN (?, ?)",
-            (hash_token(token), token),
+            "UPDATE sessions SET revoked = 1 WHERE token = ?",
+            (hash_token(token),),
         )
     return Response(status_code=204)
 
@@ -1222,8 +1244,8 @@ def wechat_open_url(redirect: str = ""):
 
 
 @router.get("/wechat/open/callback")
-def wechat_open_callback(code: str = "", state: str = ""):
-    return _handle_wechat_callback("open", code, state)
+def wechat_open_callback(request: Request, code: str = "", state: str = ""):
+    return _handle_wechat_callback("open", code, state, request)
 
 
 @router.get("/wechat/mp/authorize")
@@ -1252,18 +1274,22 @@ def wechat_mp_authorize(redirect: str = ""):
 
 
 @router.get("/wechat/mp/callback")
-def wechat_mp_callback(code: str = "", state: str = ""):
-    return _handle_wechat_callback("mp", code, state)
+def wechat_mp_callback(request: Request, code: str = "", state: str = ""):
+    return _handle_wechat_callback("mp", code, state, request)
 
 
 @router.post("/wechat/exchange")
-def wechat_exchange(payload: WechatTicketRequest, request: Request):
+def wechat_exchange(payload: WechatTicketRequest, request: Request, response: Response):
     """用回调下发的一次性 ticket 换取登录会话，ticket 60 秒内有效。"""
     invalid = error_response(
         "WECHAT_TICKET_INVALID", "微信登录凭证无效或已过期，请重新登录", 401
     )
     ticket = (payload.ticket or "").strip()
     if not ticket:
+        return invalid
+    cookie_digest = request.cookies.get(WECHAT_TICKET_COOKIE) or ""
+    expected_digest = hashlib.sha256(ticket.encode("utf-8")).hexdigest()
+    if not cookie_digest or not secrets.compare_digest(cookie_digest, expected_digest):
         return invalid
     with db_session() as conn:
         row = conn.execute(
@@ -1286,14 +1312,20 @@ def wechat_exchange(payload: WechatTicketRequest, request: Request):
         status_error = _status_error(conn, user)
         if status_error is not None:
             return status_error
-        conn.execute("UPDATE oauth_tickets SET used = 1 WHERE id = ?", (row["id"],))
+        consumed = conn.execute(
+            "UPDATE oauth_tickets SET used = 1 WHERE id = ? AND used = 0", (row["id"],)
+        )
+        if not consumed.rowcount:
+            return invalid
         session = _session_payload(conn, user["id"], request)
+    response.delete_cookie(WECHAT_TICKET_COOKIE, path="/api/auth/wechat")
     return {**session, "user": _user_dict(user)}
 
 
 @router.get("/sessions")
 def list_sessions(request: Request, user: dict = Depends(current_user)):
     token = _bearer_token(request)
+    current_hash = hash_token(token)
     now = datetime.now()
     with db_session() as conn:
         rows = conn.execute(
@@ -1315,7 +1347,7 @@ def list_sessions(request: Request, user: dict = Depends(current_user)):
                 "created_at": row["created_at"],
                 "last_seen_at": row["last_seen_at"],
                 "expires_at": row["expires_at"],
-                "current": row["token"] == token,
+                "current": row["token"] == current_hash,
             }
         )
     return {"items": items}

@@ -72,7 +72,7 @@
   <view class="dock" wx:if="{{phase === 'ready'}}">
     <view class="dock-main">
       <view
-        class="mic {{recording ? 'on' : ''}} {{submitting ? 'disabled' : ''}}"
+        class="mic {{recording ? 'on' : ''}} {{submitting || recognizing ? 'disabled' : ''}}"
         bindtap="toggleRecord"
       >
         <text class="mic-text">{{recording ? '正在听，点此结束' : recognizing ? '正在识别…' : '点我说话'}}</text>

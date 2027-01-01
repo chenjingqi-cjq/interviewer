@@ -50,8 +50,13 @@ export const useAuthStore = defineStore("auth", {
       return Array.from(String(this.displayName))[0] || (localeState.locale === "en" ? "U" : "用");
     },
     isGuest: (state) => Boolean(state.user && state.user.is_guest),
-    // 运营后台仅对管理员账号开放：其他 RBAC 角色即使带权限也不进入后台。
-    hasAdminAccess: (state) => Boolean(state.user && state.user.role === "admin"),
+    // 旧管理员与持有任意 RBAC 模块权限的角色都能进后台；接口再校验具体权限。
+    hasAdminAccess: (state) =>
+      Boolean(
+        state.user &&
+          (state.user.role === "admin" ||
+            (Array.isArray(state.user.permissions) && state.user.permissions.length > 0)),
+      ),
   },
 
   actions: {

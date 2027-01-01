@@ -13,17 +13,19 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from ..models import error_response
 from ..services import llm
+from .auth import _ip_limited, optional_user
 
 router = APIRouter(prefix="/api/i18n", tags=["i18n"])
 
 _HAS_CJK = re.compile(r"[\u3400-\u9fff]")
 _CJK_RUN = re.compile(r"[\u3400-\u9fff]+")
 _MAX_TEXTS = 120
+_MAX_TEXT_CHARS = 3000
 _MAX_TOTAL_CHARS = 12000
 _BATCH_CHARS = 600
 _BATCH_ITEMS = 18
@@ -164,10 +166,12 @@ def _translate_chunk(texts: list[str]) -> dict[str, str]:
 
 
 @router.post("/translate")
-def translate_texts(payload: TranslateRequest):
+def translate_texts(payload: TranslateRequest, request: Request, user: dict | None = Depends(optional_user)):
     texts = [str(item or "").strip() for item in payload.texts]
     if not texts:
         return error_response("INVALID_ARGUMENT", "texts 不能为空", 422)
+    if any(len(item) > _MAX_TEXT_CHARS for item in texts):
+        return error_response("INVALID_ARGUMENT", "单条待翻译文本过长", 422)
     if sum(len(item) for item in texts) > _MAX_TOTAL_CHARS:
         return error_response("INVALID_ARGUMENT", "一次翻译的文本过长", 422)
     if not llm.is_enabled():
@@ -176,6 +180,12 @@ def translate_texts(payload: TranslateRequest):
     with _cache_lock:
         missing = [text for text in texts if text and _HAS_CJK.search(text) and text not in _cache]
     unique_missing = list(dict.fromkeys(missing))
+    # 缓存命中不触发 LLM，也不占限流额度；只有真正要产生费用的未命中请求才限流。
+    if unique_missing:
+        scope = f"i18n-translate:user:{user['id']}" if user else "i18n-translate:anon"
+        limited = _ip_limited(request, scope, 12 if user else 3, 60)
+        if limited is not None:
+            return limited
     try:
         if unique_missing:
             batches = _batches(unique_missing)

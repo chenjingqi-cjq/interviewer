@@ -129,7 +129,7 @@ onMounted(() => load(1));
       <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 
       <div v-if="loading" class="empty">正在整理你的错题…</div>
-      <div v-else-if="!items.length" class="empty">
+      <div v-else-if="!items.length && !errorMessage" class="empty">
         <p class="empty-title">{{ status === "mastered" ? "还没有标记掌握的题" : "暂时没有错题" }}</p>
         <p class="muted">完成一场面试后，低于 60 分的题会自动收进来。</p>
         <router-link class="btn btn-primary btn-large" to="/upload">去练一场</router-link>

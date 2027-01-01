@@ -159,6 +159,15 @@ function upload(url, filePath, formData, options) {
           body = {};
         }
         const info = errorOf(body);
+        if (res.statusCode === 401 || info.code === 'UNAUTHORIZED') {
+          clearAuth();
+          goLogin();
+          const authError = new Error('登录状态已失效，请重新登录');
+          authError.code = 'UNAUTHORIZED';
+          authError.status = 401;
+          reject(authError);
+          return;
+        }
         if (res.statusCode >= 200 && res.statusCode < 300) {
           resolve(body || {});
           return;

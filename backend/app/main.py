@@ -69,6 +69,7 @@ from app.services import content_guard, metrics, perf, report_worker, retention,
 load_env()
 # 静态资源长缓存开关：STATIC_CACHE=0 时全部退回 no-cache，便于紧急回滚。
 _STATIC_CACHE_ENABLED = os.environ.get("STATIC_CACHE", "1") != "0"
+_MAX_JSON_REQUEST_BYTES = 1024 * 1024
 
 logger = logging.getLogger("app.main")
 
@@ -135,6 +136,20 @@ async def security_headers(request, call_next):
         "Permissions-Policy", "camera=(self), microphone=(self), geolocation=()"
     )
     return response
+
+
+@app.middleware("http")
+async def limit_json_body(request, call_next):
+    """JSON 请求先按 Content-Length 拒超大包；上传走 multipart 并有各自限额。"""
+    content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if content_type == "application/json" and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        try:
+            content_length = int(request.headers.get("content-length") or "0")
+        except ValueError:
+            content_length = 0
+        if content_length > _MAX_JSON_REQUEST_BYTES:
+            return error_response("PAYLOAD_TOO_LARGE", "请求内容过大", 413)
+    return await call_next(request)
 
 
 @app.middleware("http")

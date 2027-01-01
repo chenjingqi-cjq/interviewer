@@ -12,6 +12,7 @@ import json
 import re
 
 from ..resume_parser import match_skills
+from ..archive_guard import ArchiveTooLarge, validate_office_archive
 from .base import NormalizedPosition
 from .normalize import (
     CANONICAL_INDUSTRIES,
@@ -150,6 +151,10 @@ def parse_file(data: bytes, filename: str) -> list[dict]:
         reader = csv.DictReader(io.StringIO(text), dialect=dialect)
         return [dict(row) for row in reader]
     if name.endswith(".xlsx"):
+        try:
+            validate_office_archive(data, max_total=120 * 1024 * 1024, max_entries=20000)
+        except ArchiveTooLarge as exc:
+            raise ValueError(str(exc)) from exc
         try:
             from openpyxl import load_workbook
         except ImportError as exc:  # pragma: no cover - 依赖缺失时给出可操作提示

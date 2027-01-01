@@ -9,6 +9,8 @@ from pathlib import Path
 from docx import Document
 from pypdf import PdfReader
 
+from .archive_guard import ArchiveTooLarge, validate_office_archive
+
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
 MAX_FILE_SIZE = 5 * 1024 * 1024
 MAX_TEXT_LENGTH = 50000
@@ -255,6 +257,10 @@ def _extract_pdf(data: bytes) -> str:
 
 
 def _extract_docx(data: bytes) -> str:
+    try:
+        validate_office_archive(data)
+    except ArchiveTooLarge as exc:
+        raise ResumeParseError("FILE_TOO_COMPLEX", str(exc), 422) from exc
     try:
         document = Document(io.BytesIO(data))
     except Exception:

@@ -117,6 +117,11 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 与 BottomNav 同屏时让到导航上方，避免被固定底栏盖住。 */
+:global(.has-bottom-nav) .to-top {
+  bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .to-top,
   .to-top-enter-active,

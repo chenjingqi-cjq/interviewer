@@ -197,15 +197,6 @@ def resolve_session(conn, token: str):
     hashed = hash_token(token)
     row = conn.execute("SELECT * FROM sessions WHERE token = ?", (hashed,)).fetchone()
     if row is None:
-        # 兼容升级前已签发的明文令牌：命中后立即迁移为哈希存储。
-        row = conn.execute(
-            "SELECT * FROM sessions WHERE token = ?", (token,)
-        ).fetchone()
-        if row is not None:
-            conn.execute(
-                "UPDATE sessions SET token = ? WHERE id = ?", (hashed, row["id"])
-            )
-    if row is None:
         return None
     if row["revoked"]:
         return None

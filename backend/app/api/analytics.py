@@ -48,8 +48,8 @@ def _clean_anon_id(raw: str | None) -> str:
 
 
 def _anon_key(anon_id: str, request: Request) -> str:
-    if anon_id:
-        return anon_id
+    # anon_id 由客户端自填，不能作为限流身份（换一个字符串就能绕过）。
+    # 匿名配额只认服务端看到的来源地址。
     host = request.client.host if request.client else "unknown"
     return f"ip:{host}"
 
@@ -91,6 +91,16 @@ def _clean_props(props: dict) -> dict:
             value = text
         elif key == "logged_in":
             value = bool(value)
+        elif isinstance(value, bool):
+            value = value
+        elif isinstance(value, (int, float)):
+            if not (-1_000_000_000 <= value <= 1_000_000_000):
+                continue
+            value = value
+        elif isinstance(value, str):
+            value = value.strip()[:80]
+        else:
+            continue
         clean[key] = value
     return clean
 

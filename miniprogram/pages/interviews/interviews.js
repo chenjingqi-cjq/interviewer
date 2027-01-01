@@ -42,6 +42,12 @@ Page({
     this.loadPage(1);
   },
 
+  onShow: function () {
+    if (this.data.loaded) {
+      this.loadPage(1, true);
+    }
+  },
+
   onPullDownRefresh: function () {
     this.loadPage(1, true);
   },
