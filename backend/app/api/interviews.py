@@ -643,7 +643,7 @@ def _report_question_items(
         items.append(
             {
                 "idx": row["idx"],
-                "text": row["text"],
+                "text": interviewer.clean_question_text(row["text"]),
                 "category": row["category"],
                 "category_label": interviewer.category_label(row["category"], language),
                 "dimension": row["dimension"],
@@ -672,7 +672,7 @@ def _question_dict(row, language: str = "zh") -> dict:
     follow_up = None
     if row["follow_up_text"]:
         follow_up = {
-            "text": row["follow_up_text"],
+            "text": interviewer.clean_question_text(row["follow_up_text"]),
             "dimension": row["dimension"],
             "answer": row["follow_up_answer"],
             "score": row["follow_up_score"],
@@ -684,7 +684,7 @@ def _question_dict(row, language: str = "zh") -> dict:
     follow_up2 = None
     if "follow_up2_text" in keys and row["follow_up2_text"]:
         follow_up2 = {
-            "text": row["follow_up2_text"],
+            "text": interviewer.clean_question_text(row["follow_up2_text"]),
             "dimension": row["dimension"],
             "answer": row["follow_up2_answer"],
             "score": row["follow_up2_score"],
@@ -695,7 +695,7 @@ def _question_dict(row, language: str = "zh") -> dict:
         }
     return {
         "idx": row["idx"],
-        "text": row["text"],
+        "text": interviewer.clean_question_text(row["text"]),
         "category": row["category"],
         "category_label": interviewer.category_label(row["category"], language),
         "dimension": row["dimension"],
@@ -723,7 +723,7 @@ def _public_question(row, language: str = "zh") -> dict:
     keys = row.keys()
     return {
         "idx": row["idx"],
-        "text": row["text"],
+        "text": interviewer.clean_question_text(row["text"]),
         "category": row["category"],
         "category_label": interviewer.category_label(row["category"], language),
         "dimension": row["dimension"],

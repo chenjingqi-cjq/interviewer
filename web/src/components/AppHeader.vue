@@ -18,12 +18,11 @@ const isCandidate = computed(() => route.meta.candidate === true);
 const NAV_ITEMS = computed(() => {
   if (isCandidate.value) {
     const items = [
-      { key: "new", label: "怎么练", to: "/start" },
-      { key: "jobs", label: "岗位库", to: "/jobs" },
+      { key: "home", label: "首页", to: "/home" },
     ];
-    // 成长需要历史面试数据，游客不展示入口，避免点进去只剩登录页。
+    // 练习记录需要登录；游客只保留首页和示例报告。
     if (auth.isLoggedIn && !auth.isGuest) {
-      items.push({ key: "growth", label: "成长", to: "/growth" });
+      items.push({ key: "history", label: "练习档案", to: "/history" });
     }
     items.push({ key: "sample", label: "示例报告", to: "/report/sample" });
     return items;
@@ -41,6 +40,9 @@ const NAV_ITEMS = computed(() => {
 });
 
 function isNavActive(item) {
+  if (item.key === "home") {
+    return route.path === "/home";
+  }
   if (item.key === "new") {
     // 上传、准备、答题、简历诊断都属于「新建面试」这条线。
     return ["/upload", "/prepare", "/interview", "/screening", "/diagnosis", "/start"].some(
@@ -48,7 +50,7 @@ function isNavActive(item) {
     );
   }
   if (item.key === "history") {
-    return route.path === "/history";
+    return route.path === "/history" || route.path === "/growth";
   }
   if (item.key === "growth") {
     return route.path === "/growth";
@@ -300,7 +302,7 @@ function acceptMode(event) {
             </svg>
           </button>
           <RouterLink v-if="!auth.isLoggedIn" class="header-login-link" to="/login">登录</RouterLink>
-          <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" :to="isCandidate ? '/start' : '/prepare?quick=1'">
+          <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" :to="isCandidate ? '/home' : '/prepare?quick=1'">
             免费练一场
           </RouterLink>
           <template v-else>
@@ -353,26 +355,8 @@ function acceptMode(event) {
                   v-if="!auth.hasAdminAccess"
                   class="user-dropdown-item"
                   role="menuitem"
-                  to="/upload"
-                >新建面试</RouterLink>
-                <RouterLink
-                  v-if="!auth.hasAdminAccess"
-                  class="user-dropdown-item"
-                  role="menuitem"
-                  to="/batches"
-                >批量筛选</RouterLink>
-                <RouterLink
-                  v-if="!auth.hasAdminAccess"
-                  class="user-dropdown-item"
-                  role="menuitem"
                   to="/history"
-                >历史记录</RouterLink>
-                <RouterLink
-                  v-if="!auth.hasAdminAccess"
-                  class="user-dropdown-item"
-                  role="menuitem"
-                  to="/growth"
-                >成长</RouterLink>
+                >练习档案</RouterLink>
                 <RouterLink
                   v-if="!auth.hasAdminAccess"
                   class="user-dropdown-item"

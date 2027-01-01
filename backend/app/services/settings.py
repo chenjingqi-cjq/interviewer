@@ -30,6 +30,20 @@ SETTING_SPECS = (
         "default": "10",
         "description": "单个用户 24 小时内可创建的面试场数，0 表示不限制。",
     },
+    {
+        "key": "guest_interview_limit",
+        "label": "单个游客可体验场数",
+        "type": "int",
+        "default": "2",
+        "description": "同一浏览器游客身份可创建的面试场数；退出后重新进入仍是同一个身份。",
+    },
+    {
+        "key": "guest_ip_daily_limit",
+        "label": "同网络每日游客身份上限",
+        "type": "int",
+        "default": "20",
+        "description": "同一网络 24 小时内新建的游客身份上限，0 表示不限制；演示账号不受影响。",
+    },
 )
 
 DEFAULT_SETTINGS = {spec["key"]: spec["default"] for spec in SETTING_SPECS}

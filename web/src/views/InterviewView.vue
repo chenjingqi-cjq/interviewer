@@ -501,6 +501,17 @@ function growTextarea(event) {
   if (!el) return;
   el.style.height = "auto";
   el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  // 文本框长高后，底部操作条可能越过视口下沿（尤其手机端）。
+  // 把整张作答卡滚回可视区域，保证“重置/跳过/发送”仍然完整可点。
+  requestAnimationFrame(() => {
+    const form = el.closest("form.compose");
+    if (!form) return;
+    const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const bottom = form.getBoundingClientRect().bottom;
+    if (bottom > viewportHeight - 8) {
+      window.scrollBy({ top: bottom - viewportHeight + 16, behavior: "smooth" });
+    }
+  });
 }
 
 /* ---------------- 草稿（sessionStorage，刷新可恢复） ---------------- */
@@ -1786,7 +1797,11 @@ function handleGlobalKeydown(event) {
   if (recognizing.value) stopSpeechInput();
   else startSpeechInput();
 }
-const subtitleText = computed(() => (ui.display.subtitles && speechTarget.value ? speechTarget.value.text : ""));
+// 文字作答时题目正文已在题目卡中，贴底字幕只会重复题面并压住操作区；
+// 字幕只服务语音作答，且位置在样式中移出底部操作区。
+const subtitleText = computed(() =>
+  voiceSelected.value && ui.display.subtitles && speechTarget.value ? speechTarget.value.text : "",
+);
 
 /* ---------------- 前后台 / 断网 ---------------- */
 function handleVisibilityChange() {
@@ -5772,15 +5787,24 @@ html[data-theme="light"] .page.interview-page :deep(.alert-info) {
 }
 
 .interview-page .subtitle-bar {
-  right: 28px;
-  bottom: 16px;
+  top: 72px;
+  right: clamp(16px, 3vw, 40px);
+  bottom: auto;
   left: auto;
-  max-width: 560px;
+  max-width: min(420px, calc(100vw - 32px));
+  transform: none;
   border: 1px solid var(--cue-line);
   border-radius: 2px;
   background: var(--cue-paper);
   color: var(--cue-ink-2);
   font-size: 11px;
+}
+
+/* 小屏上已有题面与实时转写，不再显示浮动字幕，避免遮挡作答操作区。 */
+@media (max-width: 900px) {
+  .interview-page .subtitle-bar {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {

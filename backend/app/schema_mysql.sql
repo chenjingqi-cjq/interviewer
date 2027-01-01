@@ -24,8 +24,12 @@ CREATE TABLE IF NOT EXISTS `users` (
     `banned_until` LONGTEXT,
     `role_id` BIGINT,
     `delete_at` VARCHAR(32),
+    `guest_device_hash` VARCHAR(64) DEFAULT NULL,
+    `guest_ip_hash` VARCHAR(64) DEFAULT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_users_username` (`username`),
+    KEY `idx_users_guest_device` (`guest_device_hash`),
+    KEY `idx_users_guest_ip` (`guest_ip_hash`),
     KEY `idx_users_wechat_unionid` (`wechat_unionid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

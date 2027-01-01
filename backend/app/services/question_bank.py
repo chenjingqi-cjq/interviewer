@@ -999,6 +999,7 @@ def _bank_questions(domain: str) -> list[dict]:
     except Exception:
         return []
     questions: list[dict] = []
+    seen_texts: set[str] = set()
     for row in rows:
         # 中文写法先收敛到词表；仍识别不了的保留原值，
         # 让它像以前一样落在计划之外，而不是被强行当成技术题。
@@ -1010,6 +1011,10 @@ def _bank_questions(domain: str) -> list[dict]:
         text = (row["text"] or "").strip()
         if not text:
             continue
+        text_key = re.sub(r"[\W_]+", "", text, flags=re.UNICODE).casefold()
+        if text_key in seen_texts:
+            continue
+        seen_texts.add(text_key)
         questions.append(
             {
                 "id": _BANK_ID_OFFSET + int(row["id"]),

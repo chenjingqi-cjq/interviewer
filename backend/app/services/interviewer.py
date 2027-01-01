@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
+from difflib import SequenceMatcher
 
 from ..db import db_session, loads
 from ..services import llm
@@ -154,23 +156,101 @@ _GENERIC_SUGGESTIONS_EN = [
 _QUESTION_SYSTEM = (
     "你是资深技术面试官，请把给定题目改写得更有针对性，保持原意与类别不变，"
     "并保持题目所属岗位方向（IT 类或水生医学类）的术语，不要引入其他行业词汇，"
-    "不要新增题目，不要改变题号数量。"
+    "不要新增题目，不要改变题号数量。每条只写可直接向候选人提出的纯题目正文："
+    "不得带【self_intro】等类别标签、编号、引号、Markdown 或思考过程；"
+    "一道题只问一个核心问题，表述自然、具体，避免几个候选问法只换措辞。"
 )
 _QUESTION_SYSTEM_EN = (
     "You are a senior interviewer. Rewrite each question so that it is natural, concise "
     "and professional English for a real job interview. Keep the original intent, category "
-    "and industry terminology, do not add new questions, and keep the number of questions unchanged."
+    "and industry terminology, do not add new questions, and keep the number of questions unchanged. "
+    "Output only the plain question text: no category labels, numbering, quotes, Markdown, or reasoning."
 )
 _QUESTION_SCHEMA = '{"questions": [{"idx": 1, "text": "改写后的题目"}]}'
+
+_QUESTION_LABEL_PREFIX = re.compile(r"^\s*(?:【[^】]{1,32}】|\[[^\]]{1,32}\])\s*")
+_QUESTION_PROMPT_PREFIX = re.compile(
+    r"^\s*(?:题目|问题|追问|Question)\s*[0-9一二三四五六七八九十]*\s*[:：]\s*",
+    re.IGNORECASE,
+)
+_QUESTION_NUMBER_PREFIX = re.compile(r"^\s*[0-9]{1,2}\s*[.、)）]\s*(?=[^\d\s])")
+
+
+def clean_question_text(value: str) -> str:
+    """Strip model markdown/labels and invisible characters from a question.
+
+    题目正文应当只有一句可读的题面；分类字段另走 category，不把
+    【self_intro】 之类的内部标签带进页面。
+    """
+    if not isinstance(value, str):
+        return ""
+    text = unicodedata.normalize("NFC", value)
+    text = text.replace("\ufeff", "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").replace("\u2060", "")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if "```" in text:
+        text = re.sub(r"^```(?:json|text)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    if "</think>" in text:
+        text = text.split("</think>")[-1].strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.IGNORECASE | re.DOTALL).strip()
+    for _ in range(3):
+        before = text
+        text = _QUESTION_LABEL_PREFIX.sub("", text)
+        text = _QUESTION_PROMPT_PREFIX.sub("", text)
+        text = _QUESTION_NUMBER_PREFIX.sub("", text)
+        text = text.strip().strip("“”\"'").strip()
+        if text == before:
+            break
+    text = re.sub(r"[ \t]+", " ", text)
+    return text.strip()
+
+
+def question_text_key(value: str) -> str:
+    """Normalized key for duplicate detection (ignores punctuation/space)."""
+    text = clean_question_text(value).casefold()
+    return re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
+
+
+def question_text_is_valid(value: str, language: str = "zh") -> bool:
+    text = clean_question_text(value)
+    if not text or len(text) < 8 or len(text) > 600:
+        return False
+    if "\ufffd" in text or "```" in text or '"questions"' in text.lower():
+        return False
+    if "作为AI" in text or "作为人工智能" in text or "as an ai" in text.lower():
+        return False
+    if re.search(r"(.)\1{7,}", text):
+        return False
+    chinese = len(re.findall(r"[\u4e00-\u9fff]", text))
+    latin = len(re.findall(r"[A-Za-z]", text))
+    if _language_is_en(language):
+        return text[:1].isupper() and len(text.split()) >= 5 and latin >= 20
+    return chinese >= 5 and (chinese + latin) >= 8
+
+
+def _questions_are_too_similar(texts: list[str]) -> bool:
+    keys = [question_text_key(text) for text in texts]
+    if len(set(keys)) != len(keys):
+        return True
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            if not keys[i] or not keys[j]:
+                continue
+            if SequenceMatcher(None, keys[i], keys[j]).ratio() >= 0.96:
+                return True
+    return False
 
 _ANSWER_SYSTEM = (
     "你是严格但公正的面试评分官。请根据题目与回答，按相关性 30、深度 30、"
     "结构 20、证据 20 四个维度评分，并给出具体优点与改进建议。"
+    "若给出 follow_up_text，必须引用候选人回答里的具体细节（原词、数据或例子）继续追问，"
+    "不要只问泛泛的“还有呢”，也不要跳到无关话题。"
 )
 _ANSWER_SYSTEM_EN = (
     "You are a strict but fair interview evaluator. Score the answer on relevance (30), "
     "depth (30), structure (20) and evidence (20), then give concrete strengths and improvements. "
-    "Write all feedback in English."
+    "Write all feedback in English. If follow_up_text is provided, it must continue from a "
+    "specific detail in the candidate's answer (their wording, number, or example), not a generic prompt."
 )
 _ANSWER_SCHEMA = (
     '{"score": 0-100 的整数, "strengths": ["至少 1 条"], '
@@ -1054,6 +1134,10 @@ def _validate_llm_answer(
     follow_up_text = data.get("follow_up_text")
     if not isinstance(follow_up_text, str) or not follow_up_text.strip():
         follow_up_text = None
+    else:
+        follow_up_text = clean_question_text(follow_up_text)
+        if not follow_up_text or len(follow_up_text) < 6 or len(follow_up_text) > 600:
+            follow_up_text = None
     if score < 70:
         follow_up = (
             {"text": follow_up_text.strip(), "dimension": question.get("dimension")}
@@ -1202,11 +1286,16 @@ def rewrite_questions(
         items = data.get("questions") if isinstance(data, dict) else None
         if not isinstance(items, list) or len(items) != len(questions):
             raise llm.LLMFallback("invalid_questions")
-        rewritten = []
+        rewritten: list[str] = []
         for item in items:
             if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
                 raise llm.LLMFallback("invalid_questions")
-            rewritten.append(item["text"].strip())
+            cleaned = clean_question_text(item["text"])
+            if not question_text_is_valid(cleaned, language):
+                raise llm.LLMFallback("invalid_questions")
+            rewritten.append(cleaned)
+        if _questions_are_too_similar(rewritten):
+            raise llm.LLMFallback("duplicate_questions")
         for question, text in zip(questions, rewritten):
             question["text"] = text
         return questions, llm.engine_name()

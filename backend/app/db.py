@@ -618,6 +618,21 @@ def _has_index(conn: Connection, table: str, name: str) -> bool:
     )
 
 
+def ensure_guest_identity_schema(conn: Connection) -> None:
+    """游客配额持久化：记录匿名游客凭据摘要和创建时 IP 摘要（不存原 IP）。"""
+    columns = {
+        row["Field"] for row in conn.execute("SHOW COLUMNS FROM users").fetchall()
+    }
+    if "guest_device_hash" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN `guest_device_hash` VARCHAR(64) DEFAULT NULL")
+    if "guest_ip_hash" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN `guest_ip_hash` VARCHAR(64) DEFAULT NULL")
+    if not _has_index(conn, "users", "idx_users_guest_device"):
+        conn.execute("CREATE INDEX idx_users_guest_device ON users (guest_device_hash)")
+    if not _has_index(conn, "users", "idx_users_guest_ip"):
+        conn.execute("CREATE INDEX idx_users_guest_ip ON users (guest_ip_hash)")
+
+
 def ensure_query_indexes(conn: Connection) -> None:
     """补齐按用户查询的索引，并为训练计划加唯一约束。"""
     if not _has_index(conn, "resumes", "idx_resumes_user"):
@@ -672,6 +687,7 @@ def init_db() -> None:
         conn.executescript(SCHEMA_SQL)
         ensure_position_source_schema(conn)
         ensure_question_code_schema(conn)
+        ensure_guest_identity_schema(conn)
         ensure_query_indexes(conn)
         ensure_report_progress_schema(conn)
         _ensure_builtin_roles(conn)

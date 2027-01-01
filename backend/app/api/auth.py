@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -64,8 +65,30 @@ def _ip_limited(request: Request, scope: str, limit: int, window_seconds: int = 
     return None
 
 DEFAULT_GUEST_LIMIT = 2
+GUEST_COOKIE_NAME = "teae_guest_id"
+GUEST_COOKIE_MAX_AGE = 180 * 24 * 60 * 60
+GUEST_IP_DAILY_LIMIT_DEFAULT = 20
 PHONE_CODE_PURPOSES = ("login", "bind")
 CLAIM_TABLES = ("resumes", "interviews", "batches", "screenings", "training_plans")
+
+
+def _guest_device_hash(token: str) -> str:
+    """对浏览器里的随机游客凭据做不可逆摘要，不把原值写入数据库。"""
+    salt = get_env("GUEST_IDENTITY_SALT", "teae-guest-v1")
+    return hashlib.sha256(f"{salt}:device:{token}".encode("utf-8")).hexdigest()
+
+
+def _guest_ip_hash(request: Request) -> str:
+    """仅保存带盐摘要；本机反代通过 X-Forwarded-For 透传访客地址。"""
+    host = request.client.host if request.client else "unknown"
+    if host in ("127.0.0.1", "::1"):
+        forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if forwarded:
+            host = forwarded
+    salt = get_env("GUEST_IDENTITY_SALT", "teae-guest-v1")
+    return hashlib.sha256(f"{salt}:ip:{host}".encode("utf-8")).hexdigest()
+
+
 WECHAT_STATE_TTL_SECONDS = 300
 WECHAT_TICKET_TTL_SECONDS = 60
 # 面试功能授权：音视频采集 / AI 评估，无记录视为未授予，可独立撤回。
@@ -680,23 +703,59 @@ def login(payload: LoginRequest, request: Request):
 
 
 @router.post("/guest")
-def guest_login(request: Request, payload: GuestRequest | None = None):
+def guest_login(request: Request, response: Response, payload: GuestRequest | None = None):
     limited = _ip_limited(request, "guest", 10)
     if limited is not None:
         return limited
+    now = _now()
+    token = (request.cookies.get(GUEST_COOKIE_NAME) or "").strip()
+    if len(token) < 20 or len(token) > 128:
+        token = ""
     with db_session() as conn:
         if not as_bool(get_setting(conn, "allow_guest"), True):
             return error_response(
                 "GUEST_DISABLED", "管理员已暂停游客体验，请注册账号后使用", 403
             )
-        username = _unique_username(conn, "guest_", 8)
-        cursor = conn.execute(
-            "INSERT INTO users (username, password_hash, nickname, role, status, "
-            "is_guest, created_at, last_login_at) "
-            "VALUES (?, NULL, '游客', 'candidate', 'active', 1, ?, ?)",
-            (username, _now(), _now()),
-        )
-        user_id = int(cursor.lastrowid)
+        user = None
+        if token:
+            device_hash = _guest_device_hash(token)
+            user = conn.execute(
+                "SELECT * FROM users WHERE guest_device_hash = ? AND is_guest = 1 "
+                "AND status = 'active' ORDER BY id DESC LIMIT 1",
+                (device_hash,),
+            ).fetchone()
+        if user is None:
+            if not token:
+                token = secrets.token_urlsafe(32)
+            device_hash = _guest_device_hash(token)
+            ip_hash = _guest_ip_hash(request)
+            ip_limit = as_int(
+                get_setting(conn, "guest_ip_daily_limit"), GUEST_IP_DAILY_LIMIT_DEFAULT
+            )
+            if ip_limit > 0:
+                since = (datetime.now() - timedelta(hours=24)).isoformat(timespec="seconds")
+                recent = conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE is_guest = 1 AND guest_ip_hash = ? "
+                    "AND created_at >= ?",
+                    (ip_hash, since),
+                ).fetchone()[0]
+                if recent >= ip_limit:
+                    return error_response(
+                        "GUEST_IP_LIMIT_REACHED",
+                        "本网络今日游客体验次数已达上限，请登录账号继续练习",
+                        429,
+                    )
+            username = _unique_username(conn, "guest_", 8)
+            cursor = conn.execute(
+                "INSERT INTO users (username, password_hash, nickname, role, status, "
+                "is_guest, created_at, last_login_at, guest_device_hash, guest_ip_hash) "
+                "VALUES (?, NULL, '游客', 'candidate', 'active', 1, ?, ?, ?, ?)",
+                (username, now, now, device_hash, ip_hash),
+            )
+            user_id = int(cursor.lastrowid)
+        else:
+            user_id = int(user["id"])
+            conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, user_id))
         # 游客同样必须先同意协议，否则业务接口会被 403 TERMS_REQUIRED 拦截。
         legal = (
             _record_legal_consent(conn, user_id, request)
@@ -707,6 +766,15 @@ def guest_login(request: Request, payload: GuestRequest | None = None):
         user = conn.execute(
             "SELECT * FROM users WHERE id = ?", (user_id,)
         ).fetchone()
+    response.set_cookie(
+        GUEST_COOKIE_NAME,
+        token,
+        max_age=GUEST_COOKIE_MAX_AGE,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
     return {**session, "user": _user_dict(user), "legal": legal}
 
 

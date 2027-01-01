@@ -1,6 +1,6 @@
 <script setup>
 /**
- * 移动端底部主导航：只放四个一级入口，流程页（答题/报告/准备）不显示。
+ * 移动端底部主导航：只放三个一级入口，流程页（答题/报告/准备）不显示。
  * 桌面端由 AppHeader 承担导航，这里在 ≥1025px 隐藏。
  */
 import { computed } from "vue";
@@ -10,8 +10,7 @@ const route = useRoute();
 
 const ITEMS = [
   { key: "home", label: "首页", to: "/home", match: ["/home"] },
-  { key: "jobs", label: "岗位", to: "/jobs", match: ["/jobs"] },
-  { key: "growth", label: "成长", to: "/growth", match: ["/growth"] },
+  { key: "history", label: "练习档案", to: "/history", match: ["/history", "/growth"] },
   { key: "profile", label: "我的", to: "/profile", match: ["/profile"] },
 ];
 
@@ -51,23 +50,7 @@ const activeKey = computed(() => {
         <path d="M10 20v-5h4v5" />
       </svg>
       <svg
-        v-else-if="item.key === 'jobs'"
-        viewBox="0 0 24 24"
-        width="20"
-        height="20"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="3.5" y="7" width="17" height="13" rx="2.5" />
-        <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7" />
-        <path d="M3.5 12h17" />
-      </svg>
-      <svg
-        v-else-if="item.key === 'growth'"
+        v-else-if="item.key === 'history'"
         viewBox="0 0 24 24"
         width="20"
         height="20"

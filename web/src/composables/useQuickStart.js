@@ -80,7 +80,7 @@ export function useQuickStart() {
    * @param {{ source?: string, clientToken?: string, speechInput?: boolean }} options 埋点来源、幂等键与作答方式
    * @returns {Promise<object|null>} 成功返回创建结果，失败返回 null 并写入 error
    */
-  async function startQuick(jobTitle, { source = "quick", clientToken = "", speechInput = false } = {}) {
+  async function startQuick(jobTitle, { source = "quick", clientToken = "", speechInput = true } = {}) {
     if (busy.value) return null;
     busy.value = true;
     error.value = "";
@@ -148,7 +148,10 @@ export function useQuickStart() {
       track("quick_start", { source });
       return created;
     } catch (err) {
-      if (err && (err.code === "GUEST_REGISTER_REQUIRED" || err.code === "GUEST_LIMIT_REACHED")) {
+      if (
+        err &&
+        ["GUEST_REGISTER_REQUIRED", "GUEST_LIMIT_REACHED", "GUEST_IP_LIMIT_REACHED"].includes(err.code)
+      ) {
         needRegister.value = true;
         error.value = "游客体验次数已用完，注册后可继续练习并保留记录";
       } else {
