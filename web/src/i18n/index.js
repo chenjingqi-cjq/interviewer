@@ -55,6 +55,15 @@ const SKIP_SELECTOR =
 
 // 动态文案兜底：优先命中完整字典，命中不到时按这些规则翻译。
 const PATTERNS = [
+  [/^追问 (\d+) \/ (\d+)$/, "Follow-up $1 of $2"],
+  [/^本题 (\d+) 分$/, "Question score: $1"],
+  [/^已记录 (\d+) 字，再补充一点就可以提交。$/, "$1 characters recorded. Add a little more to submit."],
+  [/^已完成 (\d+) \/ (\d+) 题$/, "$1 of $2 questions completed"],
+  [/^(\d+) 分钟 \/ 题（含准备）$/, "$1 min per question (including prep)"],
+  [/^CPU (\d+) 核 · 内存 (.+)$/, "CPU $1 cores · $2 memory"],
+  [/^网络良好（约 (\d+)ms）$/, "Network good (~$1ms)"],
+  [/^网络一般（约 (\d+)ms）$/, "Network fair (~$1ms)"],
+  [/^网络较慢（约 (\d+)ms）$/, "Network slow (~$1ms)"],
   [/^(\d+) 道题$/, "$1 questions"],
   [/^(\d+) 题$/, "$1 questions"],
   [/^约 (\d+) 分钟$/, "about $1 minutes"],
