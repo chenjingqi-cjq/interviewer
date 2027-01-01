@@ -187,9 +187,6 @@ NOTICE_ITEMS = [
 
 # 自适应难度档位（升一档 / 降一档按此顺序）。
 DIFFICULTY_ORDER = ("basic", "mid", "hard")
-# 同岗位 24 小时创建次数上限（专项练习模式不计数也不受限）。
-INTERVIEW_RATE_LIMIT = 3
-RATE_LIMIT_WINDOW_HOURS = 24
 # 环境事件白名单：仅提示，不影响评分。
 ENV_EVENT_TYPES = {"back_switch", "face_missing", "multi_person"}
 ENV_EVENT_MAX_COUNT = 50
@@ -1513,23 +1510,6 @@ def _create_interview(
             ).fetchone()
             if existing:
                 return _duplicate_interview_response(conn, existing)
-
-        # 同岗位 24 小时创建限次：专项练习不计数也不受限。
-        if not skip_limits and config["mode"] != "practice":
-            cutoff = (
-                datetime.now() - timedelta(hours=RATE_LIMIT_WINDOW_HOURS)
-            ).isoformat(timespec="seconds")
-            recent = conn.execute(
-                "SELECT COUNT(*) AS c FROM interviews WHERE job_title = ? "
-                "AND created_at >= ? AND mode != 'practice' AND user_id = ?",
-                (payload.job_title, cutoff, user["id"]),
-            ).fetchone()["c"]
-            if recent >= INTERVIEW_RATE_LIMIT:
-                return error_response(
-                    "INTERVIEW_RATE_LIMITED",
-                    "同岗位 24 小时内最多创建 3 次，请次日再练或选择专项练习",
-                    409,
-                )
 
         resume_row = conn.execute(
             "SELECT * FROM resumes WHERE id = ? AND user_id = ?",

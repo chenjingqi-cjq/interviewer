@@ -27,7 +27,7 @@ import { clamp, formatDate } from "@/utils/format.js";
 import ProductLogo from "@/components/ProductLogo.vue";
 import { SAMPLE_REPORT } from "@/fixtures/sampleReport.js";
 import { SAMPLE_REPORT_EN } from "@/fixtures/sampleReportEn.js";
-import { localeState } from "@/i18n/index.js";
+import { localeState, t } from "@/i18n/index.js";
 import { track } from "@/utils/track.js";
 import { toSvg } from "@/vendor/qrcode.js";
 import { useUiStore } from "@/stores/ui.js";
@@ -1457,7 +1457,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                     <div v-else class="evidence-list">
                       <div v-for="(item, i) in improvementItemsOf(question.feedback)" :key="i" class="evidence-item">
                         <p class="evidence-text">{{ item.text }}</p>
-                        <blockquote v-if="item.evidence" class="evidence-quote" data-no-i18n>引用你的原话：{{ item.evidence }}</blockquote>
+                        <blockquote v-if="item.evidence" class="evidence-quote" data-no-i18n>{{ t("引用你的原话：", "Your words: ") }}{{ item.evidence }}</blockquote>
                         <button
                           v-if="item.time_ms !== null && item.time_ms !== undefined"
                           type="button"

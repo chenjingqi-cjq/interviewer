@@ -7,7 +7,6 @@ import {
   createTemplate,
   deleteTemplate,
   listInterviewJobTitles,
-  listInterviews,
   listCompanyPacks,
   listTemplates,
   previewInterview,
@@ -117,53 +116,10 @@ function ensureJobTitle() {
   return false;
 }
 function onJobTitleChange() {
-  scheduleQuota();
   if (hasResult.value) schedulePreview();
 }
 function onCustomJobInput() {
-  scheduleQuota();
   if (hasResult.value) schedulePreview();
-}
-
-/* 岗位 24h 剩余次数提示 */
-const quotaText = ref("");
-const quotaWarn = ref(false);
-let quotaTimer = null;
-function renderQuotaHint(used, interviewMode) {
-  if (!getJobTitle()) {
-    quotaText.value = "";
-    return;
-  }
-  if (interviewMode === "practice") {
-    quotaText.value = "专项练习不限次数";
-    quotaWarn.value = false;
-    return;
-  }
-  const remain = Math.max(0, 3 - used);
-  if (remain <= 0) {
-    quotaText.value = "今日次数已用完，明日再练或选择专项练习";
-    quotaWarn.value = true;
-  } else {
-    quotaText.value = `该岗位 24h 内剩余 ${remain} 次（已用 ${used}/3）`;
-    quotaWarn.value = false;
-  }
-}
-async function refreshQuota() {
-  const jobTitle = getJobTitle();
-  if (!jobTitle) {
-    quotaText.value = "";
-    return;
-  }
-  try {
-    const data = await listInterviews(1, 1, { jobTitle, days: 1 });
-    renderQuotaHint(Number(data.total) || 0, mode.value);
-  } catch (_error) {
-    quotaText.value = "";
-  }
-}
-function scheduleQuota() {
-  if (quotaTimer) clearTimeout(quotaTimer);
-  quotaTimer = setTimeout(refreshQuota, 300);
 }
 
 function pickFile(file) {
@@ -218,7 +174,6 @@ async function onUpload() {
       noticeItems.value = DEFAULT_NOTICE_ITEMS;
       previewReady.value = false;
       await loadBlueprint();
-      scheduleQuota();
       show("简历已解析，请核对下方信息。", "success");
     } catch (error) {
       showError(error);
@@ -269,7 +224,6 @@ function applyTemplate(template) {
     form.value.jobTitle = CUSTOM_JOB;
     form.value.jobTitleCustom = template.title;
   }
-  scheduleQuota();
   if (hasResult.value) schedulePreview();
   show(`已按模板「${template.title}」填充岗位与 JD`, "success");
 }
@@ -283,7 +237,6 @@ async function onJdFillSelect(item) {
       form.value.jobTitleCustom = "";
       selectedPosition.value = item.template ? null : item;
     }
-    scheduleQuota();
     if (hasResult.value) schedulePreview();
     show(`已填充「${title || item.title}」的岗位 JD`, "success");
   } catch (error) {
@@ -597,7 +550,6 @@ function buildPayload(confirmNotice) {
 }
 function onModeChange() {
   schedulePreview();
-  scheduleQuota();
 }
 
 /* ---------------- 蓝图预览 ---------------- */
@@ -726,11 +678,9 @@ onMounted(() => {
   }
   loadTemplates();
   loadJobTitleHistory();
-  scheduleQuota();
 });
 
 onBeforeUnmount(() => {
-  if (quotaTimer) clearTimeout(quotaTimer);
   if (previewTimer) clearTimeout(previewTimer);
   stopVoicePreview();
 });
@@ -801,7 +751,6 @@ onBeforeUnmount(() => {
                 <option v-for="title in jobTitleHistory" :key="title" :value="title"></option>
               </datalist>
             </p>
-            <p v-if="quotaText" class="field-hint quota-hint" :class="{ 'quota-warn': quotaWarn }">{{ quotaText }}</p>
             <p class="field-hint">题库按岗位方向分开：IT 和水生医学各用各的题。</p>
           </div>
         </div>
@@ -946,7 +895,7 @@ onBeforeUnmount(() => {
           <div class="field">
             <label class="label" for="interview-language">面试语言</label>
             <select id="interview-language" v-model="language" @change="onLanguageChange">
-              <option value="zh">中文</option>
+              <option value="zh">{{ localeState.locale === "en" ? "Chinese" : "中文" }}</option>
               <option value="en">English</option>
               <option value="bilingual">中英双语</option>
             </select>
