@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from hashlib import sha256
 from difflib import SequenceMatcher
 
 from ..db import db_session, loads
@@ -1134,7 +1135,7 @@ def _build_follow_up(
     template = _follow_up_template(question, mode, language)
     if _language_is_en(language):
         return {
-            "text": template,
+            "text": _vary_follow_up_text(template, question, answer, language),
             "dimension": question.get("dimension"),
             **gap_detail(gap, language),
         }
@@ -1142,7 +1143,7 @@ def _build_follow_up(
     if not terms:
         return None
     return {
-        "text": template.format(term=terms[0]),
+        "text": _vary_follow_up_text(template.format(term=terms[0]), question, answer, language),
         "dimension": question.get("dimension"),
         **gap_detail(gap, language),
     }
@@ -1150,11 +1151,42 @@ def _build_follow_up(
 
 SHORT_FOLLOW_UP_TEXT = "能具体讲讲你刚才提到的做法吗？比如当时的背景、你的具体动作和结果。"
 
+# 同一个缺口不必每次用同一种问法。按场次+作答指纹轮换追问角度。
+_FOLLOW_UP_ANGLES_ZH = (
+    "请同时说明你当时为什么这样判断。",
+    "请补充一个可验证的细节，说明这个做法确实有效。",
+    "如果重来一次，你会怎么调整，为什么？",
+)
+_FOLLOW_UP_ANGLES_EN = (
+    " Also explain why you made that choice.",
+    " Add a verifiable detail that shows it actually worked.",
+    " What would you do differently next time, and why?",
+)
+
+
+def _follow_up_variant_index(question: dict, answer: str, size: int) -> int:
+    seed = (
+        f"{question.get('interview_id') or ''}|{question.get('idx') or 0}|"
+        f"{question.get('text') or ''}|{(answer or '')[:180]}"
+    )
+    return int(sha256(seed.encode("utf-8")).hexdigest()[:8], 16) % max(1, size)
+
+
+def _vary_follow_up_text(text: str, question: dict, answer: str, language: str) -> str:
+    if _language_is_en(language):
+        return text + _FOLLOW_UP_ANGLES_EN[
+            _follow_up_variant_index(question, answer, len(_FOLLOW_UP_ANGLES_EN))
+        ]
+    return text + _FOLLOW_UP_ANGLES_ZH[
+        _follow_up_variant_index(question, answer, len(_FOLLOW_UP_ANGLES_ZH))
+    ]
+
 
 def build_short_follow_up(question: dict, answer: str = "", language: str = "zh") -> dict:
     """极速模式：回答过短但没有可追问术语时，用类别模板追问具体做法。"""
     gap = classify_gap(question, answer)
     text = EN_SHORT_FOLLOW_UP_TEXT if _language_is_en(language) else SHORT_FOLLOW_UP_TEXT
+    text = _vary_follow_up_text(text, question, answer, language)
     return {
         "text": text,
         "dimension": question.get("dimension"),
@@ -1170,7 +1202,9 @@ def build_second_follow_up(
         return None
     gap = classify_gap(question, follow_up_answer)
     if _language_is_en(language):
-        template = _EN_FOLLOW_UP2[int(question.get("idx") or 0) % len(_EN_FOLLOW_UP2)]
+        template = _EN_FOLLOW_UP2[
+            _follow_up_variant_index(question, follow_up_answer, len(_EN_FOLLOW_UP2))
+        ]
         return {
             "text": template,
             "dimension": question.get("dimension"),
@@ -1182,7 +1216,9 @@ def build_second_follow_up(
     templates = (
         _STRESS_FOLLOW_UP2_TEMPLATES if mode == "stress" else _STANDARD_FOLLOW_UP2_TEMPLATES
     )
-    template = templates[int(question.get("idx") or 0) % len(templates)]
+    template = templates[
+        _follow_up_variant_index(question, follow_up_answer, len(templates))
+    ]
     return {
         "text": template.format(term=terms[0]),
         "dimension": question.get("dimension"),

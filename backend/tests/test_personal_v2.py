@@ -53,6 +53,38 @@ class FollowUpGuardTests(unittest.TestCase):
             )
         )
 
+    def test_follow_up_wording_varies_by_interview_context(self):
+        base_question = {
+            "idx": 1,
+            "text": "请说明 Redis 缓存的设计与效果。",
+            "category": "technical",
+            "dimension": "technical_depth",
+            "domain": "it",
+        }
+        answer = "我负责了 Redis 缓存，缓存命中率提升了 30%。"
+        english_answer = "I led the Redis cache work and cut latency by 30%."
+        zh = {
+            interviewer._build_follow_up(
+                {**base_question, "interview_id": iid}, answer, 40, language="zh"
+            )["text"]
+            for iid in range(1, 16)
+        }
+        en = {
+            interviewer._build_follow_up(
+                {**base_question, "interview_id": iid}, english_answer, 40, language="en"
+            )["text"]
+            for iid in range(1, 16)
+        }
+        second = {
+            interviewer.build_second_follow_up(
+                {**base_question, "interview_id": iid}, answer
+            )["text"]
+            for iid in range(1, 16)
+        }
+        self.assertGreater(len(zh), 1)
+        self.assertGreater(len(en), 1)
+        self.assertGreater(len(second), 1)
+
     def test_rejects_generic_follow_up(self):
         self.assertFalse(
             interviewer.follow_up_anchors_answer(
