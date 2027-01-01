@@ -1,5 +1,6 @@
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { localeState } from "@/i18n/index.js";
 import { listAdminAiLogs } from "@/api/index.js";
 import { useNotice } from "@/composables/ui.js";
 import { useAdminList } from "@/composables/useAdminList.js";
@@ -8,6 +9,8 @@ import AdminPager from "@/components/ui/AdminPager.vue";
 
 const PAGE_SIZE = 20;
 const { showError } = useNotice();
+const english = computed(() => localeState.locale === "en");
+const SUMMARY_PLACEHOLDER = "Raw AI log hidden in English mode";
 
 function aiLogStatusBadge(status) {
   return status === "success" ? { label: "成功", cls: "status-active" } : { label: "失败", cls: "status-rejected" };
@@ -89,8 +92,8 @@ function durationOf(log) {
             <td class="muted">{{ durationOf(log) }}</td>
             <td class="muted">{{ log.tokens ?? "—" }}</td>
             <td><span :class="['badge', aiLogStatusBadge(log.status).cls]">{{ aiLogStatusBadge(log.status).label }}</span></td>
-            <td><span class="admin-cell-text" :title="log.input_summary || '—'">{{ log.input_summary || "—" }}</span></td>
-            <td><span class="admin-cell-text" :title="log.output_summary || '—'">{{ log.output_summary || "—" }}</span></td>
+            <td><span class="admin-cell-text" :title="english ? SUMMARY_PLACEHOLDER : (log.input_summary || '—')">{{ english ? SUMMARY_PLACEHOLDER : (log.input_summary || "—") }}</span></td>
+            <td><span class="admin-cell-text" :title="english ? SUMMARY_PLACEHOLDER : (log.output_summary || '—')">{{ english ? SUMMARY_PLACEHOLDER : (log.output_summary || "—") }}</span></td>
           </tr>
         </tbody>
       </table>

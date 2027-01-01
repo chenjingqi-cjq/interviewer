@@ -2048,7 +2048,7 @@ function difficultyClass(difficulty) {
                 <span class="msg-avatar" aria-hidden="true">{{ item.role === "ai" ? "AI" : "你" }}</span>
                 <div class="msg-body">
                   <span class="msg-name">{{ item.role === "ai" ? "AI 求职面试官" : "你 · 候选人" }}</span>
-                  <p class="msg-text" data-no-i18n>{{ item.text }}</p>
+              <p class="msg-text">{{ item.text }}</p>
                 </div>
               </article>
             </div>

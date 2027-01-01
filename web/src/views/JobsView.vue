@@ -226,8 +226,8 @@ onMounted(() => {
       <template v-else-if="detail">
         <div class="page-head">
           <div>
-            <h1 data-no-i18n>{{ detail.title || "岗位详情" }}</h1>
-            <p class="page-sub" data-no-i18n>{{ detailSub }}</p>
+            <h1>{{ detail.title || "岗位详情" }}</h1>
+            <p class="page-sub">{{ detailSub }}</p>
           </div>
           <div class="actions">
             <router-link class="btn btn-secondary" to="/jobs">返回岗位库</router-link>
@@ -262,7 +262,7 @@ onMounted(() => {
               <p class="muted">开始面试后，题目与报告都会围绕这份 JD 生成。</p>
             </div>
           </div>
-          <div class="jd-text" data-no-i18n>
+          <div class="jd-text">
             <template v-if="detailJdText">{{ detailJdText }}</template>
             <span v-else class="muted">该岗位暂未提供完整 JD。</span>
           </div>

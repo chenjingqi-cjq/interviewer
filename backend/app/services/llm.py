@@ -32,6 +32,7 @@ _STAGE_MAX_TOKENS = {
     "screening": 700,
     "blueprint": 700,
     "diagnosis": 700,
+    "ui_translation": 2600,
 }
 DEFAULT_MAX_TOKENS = 800
 # 失败重试：只针对网络抖动与偶发非 JSON，最多一次，且重试超时更短，避免拖住作答节奏。

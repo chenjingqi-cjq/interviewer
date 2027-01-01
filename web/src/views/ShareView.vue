@@ -231,7 +231,7 @@ onMounted(async () => {
                 <ul v-else class="feedback-list improvements">
                   <li v-for="(item, i) in improvementList(q.improvement_items)" :key="i">
                     <span>{{ item.text }}</span>
-                    <blockquote v-if="item.evidence" class="evidence-quote" data-no-i18n>依据：{{ item.evidence }}</blockquote>
+                    <blockquote v-if="item.evidence" class="evidence-quote">依据：{{ item.evidence }}</blockquote>
                     <p v-else class="evidence-missing">建议进一步确认</p>
                   </li>
                 </ul>

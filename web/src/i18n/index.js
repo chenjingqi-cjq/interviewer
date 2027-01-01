@@ -8,6 +8,7 @@
  * 需要显式控制文案的组件可以调用 t(zh, en) 或直接读 localeState。
  */
 import { reactive } from "vue";
+import { getToken } from "@/api/token.js";
 
 // 词典较大（dict 约 40KB、extra 约 78KB），只在英文模式按需加载：
 // 中文用户首屏不下载这两份文件，首次切英文时再动态 import。
@@ -313,6 +314,10 @@ const textOriginals = new Map(); // Text -> 原始中文
 const attrOriginals = new Map(); // Element -> { attr: 原始值 }
 let observer = null;
 let scheduled = false;
+const autoTranslations = new Map();
+const autoRequested = new Set();
+let autoTimer = null;
+let autoInFlight = false;
 
 function translateString(value) {
   const raw = String(value || "").trim();
@@ -330,6 +335,10 @@ function translateString(value) {
     if (pattern.test(raw)) {
       return raw.replace(pattern, replacement);
     }
+  }
+  const auto = autoTranslations.get(raw);
+  if (auto) {
+    return auto;
   }
   return null;
 }
@@ -447,6 +456,98 @@ function translateDocument() {
   }
   if (document.body) {
     translateSubtree(document.body);
+    if (localeState.locale === "en") {
+      scheduleAutoTranslation();
+    }
+  }
+}
+
+function collectAutoMissing() {
+  const missing = new Set();
+  const add = (value) => {
+    const raw = String(value || "").trim();
+    if (!raw || !HAS_CJK.test(raw) || autoTranslations.has(raw) || autoRequested.has(raw)) {
+      return;
+    }
+    missing.add(raw);
+  };
+  if (!document.body) {
+    return [];
+  }
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    if (!shouldSkip(node.parentElement)) {
+      add(node.nodeValue);
+    }
+    node = walker.nextNode();
+  }
+  for (const element of document.querySelectorAll("[placeholder],[title],[aria-label],[alt]")) {
+    if (element.closest("[data-no-i18n]")) {
+      continue;
+    }
+    for (const attr of TRANSLATE_ATTRS) {
+      if (element.hasAttribute(attr)) {
+        add(element.getAttribute(attr));
+      }
+    }
+  }
+  return [...missing];
+}
+
+function scheduleAutoTranslation() {
+  if (localeState.locale !== "en" || !DICT || autoTimer || autoInFlight) {
+    return;
+  }
+  autoTimer = setTimeout(async () => {
+    autoTimer = null;
+    await requestAutoTranslation();
+  }, 80);
+}
+
+async function requestAutoTranslation() {
+  if (localeState.locale !== "en" || autoInFlight) {
+    return;
+  }
+  const missing = collectAutoMissing();
+  if (!missing.length) {
+    return;
+  }
+  autoInFlight = true;
+  missing.forEach((text) => autoRequested.add(text));
+  try {
+    // 控制单次请求大小，长报告分多批翻译。
+    for (let offset = 0; offset < missing.length; offset += 80) {
+      const batch = missing.slice(offset, offset + 80);
+      const response = await fetch("/api/i18n/translate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken() || ""}`,
+        },
+        body: JSON.stringify({ texts: batch }),
+      });
+      if (!response.ok) {
+        throw new Error(`translate ${response.status}`);
+      }
+      const data = await response.json();
+      const values = Array.isArray(data && data.translations) ? data.translations : [];
+      if (values.length !== batch.length) {
+        throw new Error("translate length mismatch");
+      }
+      batch.forEach((source, index) => {
+        if (typeof values[index] === "string" && values[index].trim()) {
+          autoTranslations.set(source, values[index].trim());
+        }
+      });
+    }
+  } catch (_error) {
+    // 翻译服务不可用时保持原内容，等下次页面变化再尝试；不阻塞页面。
+  } finally {
+    autoInFlight = false;
+    if (localeState.locale === "en") {
+      translateDocument();
+    }
   }
 }
 

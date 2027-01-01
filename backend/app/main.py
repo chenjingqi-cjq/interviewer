@@ -37,6 +37,7 @@ from app.api import (
     coverage,
     feedback,
     interviews,
+    localize,
     metrics as admin_metrics,
     notifications,
     positions,
@@ -176,6 +177,7 @@ app.include_router(analytics.router)
 app.include_router(resumes.router)
 app.include_router(screenings.router)
 app.include_router(interviews.router)
+app.include_router(localize.router)
 app.include_router(agent_public.router)
 app.include_router(recordings.router)
 app.include_router(training.router)

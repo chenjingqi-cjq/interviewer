@@ -1305,7 +1305,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
           <article v-for="item in topEvidence" :key="`${item.idx}-${item.advice}`" class="evidence-top-card">
             <div class="evidence-top-index">第 {{ item.idx }} 题</div>
             <p class="evidence-top-advice">{{ item.advice }}</p>
-            <blockquote class="evidence-top-quote" data-no-i18n>{{ item.quote }}</blockquote>
+            <blockquote class="evidence-top-quote">{{ item.quote }}</blockquote>
             <button type="button" class="evidence-top-link" @click="jumpToEvidence(item.idx, item.timeMs)">
               {{ item.timeMs !== null && item.timeMs !== undefined ? `看视频 ${formatClock(item.timeMs)}` : "回到那一题" }} →
             </button>
@@ -1396,7 +1396,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
             >
               <summary>
                 <span class="q-no">Q{{ question.idx }}</span>
-                <span class="qa-summary-text" data-no-i18n>{{ question.text }}</span>
+                <span class="qa-summary-text">{{ question.text }}</span>
                 <span class="qa-summary-score" :class="{ 'is-low': isLowScore(question.answer_score) }">
                   <template v-if="question.skipped"><span class="badge badge-neutral">已跳过 · 0 分</span></template>
                   <template v-else-if="question.answer_score !== null && question.answer_score !== undefined">{{ question.answer_score }}<small>分</small></template>
@@ -1413,12 +1413,12 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
 
                 <div class="q-block">
                   <p class="mono-label">题目</p>
-                  <p class="q-text" data-no-i18n>{{ question.text }}</p>
+                  <p class="q-text">{{ question.text }}</p>
                 </div>
 
                 <div class="answer-block">
                   <p class="mono-label">你当时的回答</p>
-                  <p class="answer-text" data-no-i18n>{{ question.answer_text && String(question.answer_text).trim() ? question.answer_text : "未作答" }}</p>
+                  <p class="answer-text">{{ question.answer_text && String(question.answer_text).trim() ? question.answer_text : "未作答" }}</p>
                 </div>
 
                 <div v-if="retakeHistoryOf(question).length" class="retake-block">
@@ -1457,7 +1457,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
                     <div v-else class="evidence-list">
                       <div v-for="(item, i) in improvementItemsOf(question.feedback)" :key="i" class="evidence-item">
                         <p class="evidence-text">{{ item.text }}</p>
-                        <blockquote v-if="item.evidence" class="evidence-quote" data-no-i18n>{{ t("引用你的原话：", "Your words: ") }}{{ item.evidence }}</blockquote>
+                        <blockquote v-if="item.evidence" class="evidence-quote">{{ t("引用你的原话：", "Your words: ") }}{{ item.evidence }}</blockquote>
                         <button
                           v-if="item.time_ms !== null && item.time_ms !== undefined"
                           type="button"
@@ -1721,7 +1721,7 @@ const failedMessage = computed(() => (status.value && (status.value.message || s
               <span>{{ item.name }}</span>
               <span class="badge badge-neutral">{{ item.count }} 次</span>
             </div>
-            <p v-if="item.quote" class="field-hint" data-no-i18n>当时原话：「{{ item.quote }}」</p>
+            <p v-if="item.quote" class="field-hint">当时原话：「{{ item.quote }}」</p>
           </div>
         </div>
       </div>
