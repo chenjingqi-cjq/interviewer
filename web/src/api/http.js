@@ -28,6 +28,15 @@ function handleUnauthorized() {
   // 把用户重新弹回业务页，形成 401 循环。这里通知路由层同步清空内存状态。
   window.dispatchEvent(new CustomEvent("auth-unauthorized"));
   const current = window.location.hash || "#/home";
+  // 后台登录失败时留在后台登录页显示表单错误，不要弹到用户端。
+  if (current.startsWith("#/admin/login")) {
+    return;
+  }
+  // 后台会话失效时回后台登录页，不要弹到用户端。
+  if (current.startsWith("#/admin")) {
+    window.location.hash = `#/admin/login?next=${encodeURIComponent(current.slice(1))}`;
+    return;
+  }
   // 登录页与公开分享页不跳转，避免循环重定向。
   if (!current.startsWith("#/login") && !current.startsWith("#/share")) {
     window.location.hash = `#/login?next=${encodeURIComponent(current)}`;

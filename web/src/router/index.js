@@ -139,7 +139,8 @@ router.beforeEach(async (to) => {
       await auth.refreshMe().catch(() => {});
     }
     if (!auth.user || auth.user.role !== "admin") {
-      return { path: "/home" };
+      // 当前是普通用户会话时，去后台登录页换管理员账号，不要送回用户端。
+      return { path: "/admin/login", query: { next: to.fullPath } };
     }
     return true;
   }
