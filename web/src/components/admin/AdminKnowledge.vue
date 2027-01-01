@@ -8,6 +8,7 @@ import {
 } from "@/api/index.js";
 import { useNotice } from "@/composables/ui.js";
 import AdminModal from "@/components/admin/AdminModal.vue";
+import AdminPager from "@/components/ui/AdminPager.vue";
 import TagList from "@/components/ui/TagList.vue";
 
 const { show, showError } = useNotice();
@@ -16,6 +17,8 @@ const DOMAIN_NAMES = { it: "IT 类", aquatic: "水生医学类" };
 const loading = ref(true);
 const errorText = ref("");
 const flat = ref([]);
+const PAGE_SIZE = 50;
+const page = ref(1);
 const domainInput = ref("");
 const domainFilter = ref("");
 
@@ -33,6 +36,7 @@ async function load() {
   try {
     const roots = await listAdminKnowledge(domainFilter.value ? { domain: domainFilter.value } : {});
     flat.value = flatten(Array.isArray(roots) ? roots : []);
+    page.value = Math.min(page.value, Math.max(1, Math.ceil(flat.value.length / PAGE_SIZE)));
   } catch (error) {
     errorText.value = (error && error.message) || "加载失败";
     flat.value = [];
@@ -42,11 +46,16 @@ async function load() {
 }
 function doSearch() {
   domainFilter.value = domainInput.value.trim();
+  page.value = 1;
   load();
 }
 load();
 
 const total = computed(() => flat.value.length);
+const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
+const pagedFlat = computed(() =>
+  flat.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+);
 
 /* ---- 新增 / 编辑 ---- */
 const modalOpen = ref(false);
@@ -158,7 +167,7 @@ async function remove(node) {
     <div v-else-if="!flat.length" class="empty-state"><p class="empty-text">暂无知识点</p></div>
     <div v-else id="kn-tree">
       <div
-        v-for="(item, i) in flat"
+        v-for="(item, i) in pagedFlat"
         :key="item.node.id + '-' + i"
         class="admin-tree-row"
         :style="{ paddingLeft: item.depth * 24 + 8 + 'px' }"
@@ -173,6 +182,12 @@ async function remove(node) {
           <button type="button" class="btn btn-danger btn-small" @click="remove(item.node)">删除</button>
         </span>
       </div>
+      <AdminPager
+        v-if="pages > 1"
+        :page="page"
+        :total-pages="pages"
+        @update:page="page = $event"
+      />
     </div>
   </div>
 

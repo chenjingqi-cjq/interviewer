@@ -1798,9 +1798,10 @@ function handleGlobalKeydown(event) {
   else startSpeechInput();
 }
 // 文字作答时题目正文已在题目卡中，贴底字幕只会重复题面并压住操作区；
-// 语音作答保留学校版的底部字幕位置，不再在文字模式下渲染字幕。
+// 只有真正进入沉浸语音间时才渲染底部字幕。语音已选但未授权/不支持时
+// 会回退到标准作答卡，此时题面已在卡内，贴底字幕只会重复并压住按钮。
 const subtitleText = computed(() =>
-  voiceSelected.value && ui.display.subtitles && speechTarget.value ? speechTarget.value.text : "",
+  voiceRoomActive.value && ui.display.subtitles && speechTarget.value ? speechTarget.value.text : "",
 );
 
 /* ---------------- 前后台 / 断网 ---------------- */

@@ -43,7 +43,14 @@ export async function ensureConsents() {
     // 会让面试页在没授权的情况下请求摄像头。
     saveConsent({ media: consents.av_capture, ai_eval: consents.ai_eval });
   }
+  const askedForVoice = useConsentModalStore().preferMedia;
   if (consents && consents.privacy && consents.ai_eval) {
+    if (askedForVoice && !consents.av_capture) {
+      // 用户这次明确选了语音作答，但之前未授权/已撤回音视频采集：
+      // 重新走一遍授权确认，预勾选音视频采集；否则会被静默送进纯文本回退页，
+      // 看起来就像沉浸式语音面试间消失了。
+      return useConsentModalStore().open(consents);
+    }
     // 不需要弹窗时清掉创建面试时暂存的语音偏好，避免影响后续无关的授权弹窗。
     useConsentModalStore().preferMedia = false;
     return true;

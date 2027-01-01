@@ -12,29 +12,16 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
-const isCandidate = computed(() => route.meta.candidate === true);
 
-/* 主导航：用户端只保留练习入口；后台入口已独立到 /admin/login，不再出现在这里。 */
+/* 主导航：全站用户端统一保留练习入口；后台入口已独立到 /admin/login，不再出现在这里。 */
 const NAV_ITEMS = computed(() => {
-  if (isCandidate.value) {
-    const items = [
-      { key: "home", label: "首页", to: "/home" },
-    ];
-    // 练习记录需要登录；游客只保留首页和示例报告。
-    if (auth.isLoggedIn && !auth.isGuest) {
-      items.push({ key: "history", label: "练习档案", to: "/history" });
-    }
-    items.push({ key: "sample", label: "示例报告", to: "/report/sample" });
-    return items;
+  const items = [
+    { key: "home", label: "首页", to: "/home" },
+  ];
+  // 练习记录需要登录；游客只保留首页和示例报告。
+  if (auth.isLoggedIn && !auth.isGuest) {
+    items.push({ key: "history", label: "练习档案", to: "/history" });
   }
-  const items = [{ key: "new", label: "新建面试", to: "/upload" }];
-  if (auth.isLoggedIn) {
-    items.push({ key: "history", label: "历史记录", to: "/history" });
-    items.push({ key: "growth", label: "成长", to: "/growth" });
-    items.push({ key: "wrong", label: "错题本", to: "/wrong-book" });
-    items.push({ key: "weekly", label: "本周", to: "/weekly" });
-  }
-  items.push({ key: "jobs", label: "岗位库", to: "/jobs" });
   items.push({ key: "sample", label: "示例报告", to: "/report/sample" });
   return items;
 });
@@ -302,7 +289,7 @@ function acceptMode(event) {
             </svg>
           </button>
           <RouterLink v-if="!auth.isLoggedIn" class="header-login-link" to="/login">登录</RouterLink>
-          <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" :to="isCandidate ? '/home' : '/prepare?quick=1'">
+          <RouterLink v-if="!auth.isLoggedIn" class="btn btn-primary btn-header-cta" to="/home">
             免费练一场
           </RouterLink>
           <template v-else>

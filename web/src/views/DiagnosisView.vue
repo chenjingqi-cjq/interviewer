@@ -56,6 +56,11 @@ function dimensionRow(key) {
 
 async function load(force) {
   clear();
+  if (!resumeId.value) {
+    data.value = null;
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   loadingText.value = force ? "正在重新诊断…" : "正在加载诊断结果…";
   let result = null;
@@ -87,7 +92,7 @@ async function load(force) {
 
 onMounted(() => load(false));
 // 切换产品语言时按新语言重新取诊断文案。
-watch(language, () => load(false));
+watch([language, resumeId], () => load(false));
 </script>
 
 <template>

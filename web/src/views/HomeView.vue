@@ -22,7 +22,6 @@ import { detectServerAsr } from "@/composables/useServerAsr.js";
 import { useConsentModalStore } from "@/stores/consentModal.js";
 import { t } from "@/i18n/index.js";
 import AlertBox from "@/components/ui/AlertBox.vue";
-import OnboardingTour from "@/components/OnboardingTour.vue";
 import BottomSheet from "@/components/ui/BottomSheet.vue";
 
 const router = useRouter();
@@ -608,11 +607,6 @@ async function markDone(planId) {
       </div>
     </div>
 
-    <!-- 4. 新手 3 步清单（Hero 之后） -->
-    <div class="tour-slot wrap reveal">
-      <OnboardingTour />
-    </div>
-
     <div class="wrap home-more-row">
       <button type="button" class="btn btn-ghost btn-small home-more-toggle" @click="showMore = !showMore">
         {{ showMore ? "收起产品介绍" : "了解产品与报告样例" }}
@@ -635,7 +629,7 @@ async function markDone(planId) {
               class="btn btn-secondary btn-small"
               @click="entryAction('continue', ongoingItem.id)"
             >继续上次面试</button>
-            <button type="button" class="btn btn-primary btn-small" @click="entryAction('by-job')">新建一场</button>
+            <button type="button" class="btn btn-ghost btn-small" @click="openStartPicker">新建一场</button>
           </div>
         </div>
 
