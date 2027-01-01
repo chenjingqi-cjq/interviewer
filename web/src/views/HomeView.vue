@@ -109,15 +109,6 @@ function openStartPicker() {
   pickerOpen.value = true;
 }
 
-/** 已登录时主按钮直接开练；未登录游客先打开弹层以便同意协议。 */
-function handleHeroStart() {
-  if (auth.isLoggedIn) {
-    startFromHero();
-    return;
-  }
-  openStartPicker();
-}
-
 /** 岗位切换只更新本地选择，确认开始（startFromHero）时再上报，避免反复点击挤占事件配额。 */
 function selectQuickJob(job) {
   quickJob.value = job;
@@ -534,9 +525,9 @@ async function markDone(planId) {
                 type="button"
                 class="btn btn-signal btn-large"
                 :disabled="quickBusy"
-                @click="handleHeroStart"
+                @click="openStartPicker"
               >
-                {{ quickBusy ? "正在准备…" : "开始模拟面试" }}
+                {{ quickBusy ? "正在准备…" : "进入模拟面试" }}
                 <span class="btn-arrow" aria-hidden="true">→</span>
               </button>
               <router-link

@@ -80,7 +80,7 @@ export function useQuickStart() {
    * @param {{ source?: string, clientToken?: string, speechInput?: boolean }} options 埋点来源、幂等键与作答方式
    * @returns {Promise<object|null>} 成功返回创建结果，失败返回 null 并写入 error
    */
-  async function startQuick(jobTitle, { source = "quick", clientToken = "", speechInput = true } = {}) {
+  async function startQuick(jobTitle, { source = "quick", clientToken = "", speechInput = false } = {}) {
     if (busy.value) return null;
     busy.value = true;
     error.value = "";
