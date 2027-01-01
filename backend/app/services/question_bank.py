@@ -786,6 +786,43 @@ def _enrich_text(question: dict, project_name: str) -> str:
 # 题库充足时优先避开该用户同方向所有历史场次用过的题，题库耗尽才允许复用。
 # 保留上限避免被异常超长历史拖慢；正常使用下远达不到这个数量。
 RECENT_AVOID_INTERVIEWS = 500
+# 近似题比题号更难跨版本识别：额外比较最近 12 场的题干指纹。
+RECENT_SIMILAR_INTERVIEWS = 12
+NEAR_DUPLICATE_JACCARD = 0.60
+
+
+class _RecentUsage(set):
+    """已用题号，同时携带最近题干的近似指纹。"""
+
+    __slots__ = ("text_signatures",)
+
+    def __init__(self, ids=(), text_signatures=()):
+        super().__init__(ids)
+        self.text_signatures = tuple(text_signatures)
+
+
+def _question_signature(text: str) -> frozenset[str]:
+    """题干字符三元组。题号变化、同义改写但主干相同的题也能识破。"""
+    key = re.sub(r"[\W_]+", "", str(text or ""), flags=re.UNICODE).casefold()
+    if len(key) < 12:
+        return frozenset()
+    return frozenset(key[index:index + 3] for index in range(len(key) - 2))
+
+
+def _is_near_recent_question(text: str, recent: set[int] | None) -> bool:
+    signatures = getattr(recent, "text_signatures", ())
+    if not signatures:
+        return False
+    signature = _question_signature(text)
+    if not signature:
+        return False
+    for previous in signatures:
+        if abs(len(signature) - len(previous)) > max(8, int(len(signature) * 0.22)):
+            continue
+        union = len(signature | previous)
+        if union and len(signature & previous) / union >= NEAR_DUPLICATE_JACCARD:
+            return True
+    return False
 
 
 def _is_used(question_id: int, used_ids: set[int]) -> bool:
@@ -809,17 +846,20 @@ def _fresh_first(candidates: list[dict], recent_ids: set[int] | None) -> list[di
     current category still has fresh questions, use only those; otherwise fall
     back to the recently-used candidates in the same category.
     """
-    recent = recent_ids or set()
-    if not candidates or not recent:
+    recent = recent_ids if recent_ids is not None else set()
+    if not candidates or (not recent and not getattr(recent, "text_signatures", ())):
         return candidates
     fresh = [question for question in candidates if not _is_used(question["id"], recent)]
-    return fresh or candidates
+    if not fresh:
+        return candidates
+    not_near = [question for question in fresh if not _is_near_recent_question(question.get("text", ""), recent)]
+    return not_near or fresh
 
 
 def _recent_used_ids(user_id: int | None, domain: str) -> set[int]:
     """取该用户同方向最近几场已经问过的题目 id（抽题内部 id 口径）。"""
     if not user_id:
-        return set()
+        return _RecentUsage()
     try:
         with db_session() as conn:
             # MySQL 不支持在 IN (子查询) 中使用 LIMIT；先取最近几场，再查题目。
@@ -830,16 +870,33 @@ def _recent_used_ids(user_id: int | None, domain: str) -> set[int]:
             ).fetchall()
             session_ids = [int(row["id"]) for row in sessions]
             if not session_ids:
-                return set()
+                return _RecentUsage()
             placeholders = ",".join("?" for _ in session_ids)
             rows = conn.execute(
                 "SELECT bank_id FROM questions WHERE bank_id IS NOT NULL "
                 f"AND interview_id IN ({placeholders})",
                 session_ids,
             ).fetchall()
+            # 题号去重看不到“不同题号但同一题干/近乎改写”的重复，故额外
+            # 取最近几场的题干指纹。只算最近一小段，避免历史很长时拖慢抽题。
+            similar_sessions = session_ids[:RECENT_SIMILAR_INTERVIEWS]
+            similar_placeholders = ",".join("?" for _ in similar_sessions)
+            text_rows = conn.execute(
+                "SELECT text FROM questions WHERE text IS NOT NULL "
+                f"AND interview_id IN ({similar_placeholders})",
+                similar_sessions,
+            ).fetchall()
     except Exception:
-        return set()
-    return {int(row["bank_id"]) for row in rows}
+        return _RecentUsage()
+    signatures = [
+        _question_signature(row["text"])
+        for row in text_rows
+        if _question_signature(row["text"])
+    ]
+    return _RecentUsage(
+        {int(row["bank_id"]) for row in rows},
+        text_signatures=signatures,
+    )
 
 
 def _choose(
@@ -871,18 +928,20 @@ def _choose(
             candidates = filtered
     if not candidates:
         return None
-    recent = recent_ids or set()
+    recent = recent_ids if recent_ids is not None else set()
     fresh = [q for q in candidates if not _is_used(q["id"], recent)]
-    if fresh:
-        candidates = fresh
-    elif recent:
-        # 当前类别都碰过了：优先从整个题库里找新题，而不是直接重复旧题。
-        fresh_any = [
-            q for q in pool
-            if not _is_used(q["id"], used_ids) and not _is_used(q["id"], recent)
-        ]
-        if fresh_any:
-            candidates = fresh_any
+    if recent or getattr(recent, "text_signatures", ()):
+        not_near = [q for q in fresh if not _is_near_recent_question(q.get("text", ""), recent)]
+        if not_near:
+            candidates = not_near
+        else:
+            # 当前类别不是刚用过就是近似题：从整个题库找题号新且题干也新的题。
+            fresh_any = [
+                q for q in pool
+                if not _is_used(q["id"], used_ids) and not _is_used(q["id"], recent)
+            ]
+            not_near_any = [q for q in fresh_any if not _is_near_recent_question(q.get("text", ""), recent)]
+            candidates = not_near_any or fresh_any or fresh or candidates
     ranking = order or {}
     available = available_skills or set()
     covered = covered_skills or set()
@@ -1128,10 +1187,15 @@ def _repair_skill_coverage(
             q for q in candidates
             if not _is_used(q["id"], recent_ids or set())
         ]
-        if not fresh:
-            # 这个技能的题近几场都问过了；宁可这次少覆盖一个技能，也不重复旧题。
+        not_near = [
+            q for q in fresh
+            if not _is_near_recent_question(q.get("text", ""), recent_ids)
+        ]
+        if not fresh or not not_near:
+            # 这个技能的题近几场都问过或只是换了个题号的近似题；
+            # 宁可这次少覆盖一个技能，也不重复旧题。
             continue
-        candidates = fresh
+        candidates = not_near
         candidates.sort(
             key=lambda question: (
                 -len(tags_of(question) & (priority - covered)),
@@ -1343,8 +1407,12 @@ def pick_questions(
                 ]
                 # 焦点题如果全都在最近几场用过，就让位给常规抽题里的新题，
                 # 不要为了“补弱项”把同一道题反复端上来。
-                if fresh:
-                    candidates = fresh
+                not_near = [
+                    q for q in fresh
+                    if not _is_near_recent_question(q.get("text", ""), recent_ids)
+                ]
+                if not_near:
+                    candidates = not_near
                     candidates.sort(
                         key=lambda q: (
                             0 if q.get("bank_id") else 1,

@@ -9,7 +9,12 @@ from difflib import SequenceMatcher
 
 from ..db import db_session, loads
 from ..services import llm
-from ..services.question_bank import job_family_of, pick_questions
+from ..services.question_bank import (
+    NEAR_DUPLICATE_JACCARD,
+    _question_signature,
+    job_family_of,
+    pick_questions,
+)
 from ..services.resume_parser import match_skills
 
 # 报告六维评分：专业能力、逻辑思维、表达沟通、岗位匹配、应变追问、职业素养。
@@ -92,6 +97,12 @@ _ROLE_FALSE_POSITIVES = re.compile(r"认真负责|积极负责|高度负责|负�
 _QUANT_RE = re.compile(
     r"\d+(?:\.\d+)?\s*(?:%|％|万|倍|人天|人|QPS|qps|ms|毫秒|秒)"
 )
+_OUTCOME_RE = re.compile(
+    r"提升|提高|降低|下降|减少|缩短|节省|增长|增加|达到|达成|"
+    r"成功率|准确率|召回率|转化率|留存率|可用性|吞吐|故障率|响应时间|成本|效率|收益|"
+    r"从.{1,12}(?:到|至)"
+)
+_FILLER_RE = re.compile(r"差不多|大概吧|可能吧|随便|都行|不知道|说不清|就这样|嗯{2,}")
 _TECH_TERMS = [
     "缓存", "数据库", "接口", "并发", "性能", "微服务", "分布式", "索引",
     "消息队列", "容器", "网关", "事务", "锁", "熔断", "限流", "重试",
@@ -237,11 +248,16 @@ def _questions_are_too_similar(texts: list[str]) -> bool:
     keys = [question_text_key(text) for text in texts]
     if len(set(keys)) != len(keys):
         return True
+    signatures = [_question_signature(text) for text in texts]
     for i in range(len(keys)):
         for j in range(i + 1, len(keys)):
             if not keys[i] or not keys[j]:
                 continue
-            if SequenceMatcher(None, keys[i], keys[j]).ratio() >= 0.96:
+            if SequenceMatcher(None, keys[i], keys[j]).ratio() >= 0.94:
+                return True
+            left, right = signatures[i], signatures[j]
+            union = len(left | right)
+            if union and len(left & right) / union >= NEAR_DUPLICATE_JACCARD:
                 return True
     return False
 
@@ -477,6 +493,17 @@ _EN_QUANT_RE = re.compile(
     r"\d+(?:\.\d+)?\s*(?:%|percent|x|ms|s|sec|seconds|minutes|hours|users|requests|qps|kb|mb|gb|tb|days|weeks|months)",
     re.I,
 )
+_EN_OUTCOME_RE = re.compile(
+    r"\b(?:improved|improves|reduced|reduces|cut|increased|decreased|saved|boosted|"
+    r"accelerated|shortened|raised|dropped|achieved|resulted in|led to|"
+    r"success rate|accuracy|recall|conversion|retention|availability|latency|"
+    r"throughput|revenue|cost|efficiency)\b|from\s+\d[^.]{0,24}?\bto\b",
+    re.I,
+)
+_EN_FILLER_RE = re.compile(
+    r"\b(?:whatever|anything works|i guess|kind of|sort of|roughly|not sure|no idea)\b",
+    re.I,
+)
 _EN_STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "you", "your", "how", "what",
     "why", "would", "could", "have", "has", "are", "was", "were", "about", "from",
@@ -696,6 +723,17 @@ def _question_keywords(question: dict) -> list[str]:
     return _dedupe(keywords)
 
 
+def _answer_echoes_question(question_text: str, answer: str) -> bool:
+    """回答几乎只是复述题目时，不应拿题面重合度换高相关分。"""
+    question_key = question_text_key(question_text)
+    answer_key = question_text_key(answer)
+    if len(question_key) < 8 or len(answer_key) < max(16, int(len(question_key) * 0.55)):
+        return False
+    if len(answer_key) > len(question_key) + max(18, int(len(question_key) * 0.35)):
+        return False
+    return question_key in answer_key or SequenceMatcher(None, question_key, answer_key).ratio() >= 0.86
+
+
 def _score_rule(question: dict, answer: str) -> dict:
     text = answer.strip()
     length = len(text)
@@ -751,9 +789,40 @@ def _score_rule(question: dict, answer: str) -> dict:
 
     has_quant = bool(_QUANT_RE.search(text))
     has_role = any(word.lower() in claim_text for word in _ROLE_KEYWORDS)
-    evidence = 20 if (has_quant and has_role) else (14 if (has_quant or has_role) else 0)
+    has_outcome = bool(_OUTCOME_RE.search(text))
+    if has_role and has_quant and has_outcome:
+        evidence = 20
+    elif has_role and has_quant:
+        evidence = 18
+    elif has_role and has_outcome:
+        evidence = 15
+    elif has_role:
+        evidence = 11
+    elif has_quant and has_outcome:
+        evidence = 14
+    elif has_quant:
+        evidence = 10
+    else:
+        evidence = 0
 
-    score = max(0, min(100, relevance + depth + structure + evidence))
+    # 有背景、个人动作和结果变化，即使没有“首先/其次”也属于完整结构。
+    has_star = (
+        any(cue in text for cue in ("背景", "当时", "场景", "项目中", "有一次", "接手", "上线前"))
+        and has_role
+        and has_outcome
+    )
+    if has_star and structure < 20:
+        structure = 20
+    echo = _answer_echoes_question(question.get("text") or "", text)
+    filler_hits = len(_FILLER_RE.findall(text))
+    if filler_hits >= 2:
+        depth = max(8, depth - min(8, filler_hits * 2))
+    if echo:
+        relevance = min(relevance, 12)
+        depth = min(depth, 10)
+        score = min(relevance + depth + structure + evidence, 35)
+    else:
+        score = max(0, min(100, relevance + depth + structure + evidence))
 
     strengths = []
     if relevance >= 24:
@@ -768,8 +837,9 @@ def _score_rule(question: dict, answer: str) -> dict:
         strengths.append("表达结构清晰，层次分明")
     elif structure >= 12:
         strengths.append("表达有一定条理")
-    if evidence >= 20:
+    if evidence >= 18 and has_role and has_quant and has_outcome:
         strengths.append("有量化结果和明确职责")
+        strengths.append("说明了结果变化或收益")
     elif evidence >= 10:
         strengths.append("提到了具体角色或数据")
     strengths = _dedupe(strengths)[:3] or ["回答态度积极，内容完整"]
@@ -782,7 +852,14 @@ def _score_rule(question: dict, answer: str) -> dict:
     if structure < 20:
         improvements.append("建议用「首先/其次/最后」或分点组织回答，提升条理。")
     if evidence < 20:
-        improvements.append("缺少量化结果或明确角色，建议补充数据与你的具体贡献。")
+        if has_role and has_quant and not has_outcome:
+            improvements.append("已有数据和角色，但缺少结果变化；建议补充前后对比或带来的影响。")
+        else:
+            improvements.append("缺少量化结果或明确角色，建议补充数据与你的具体贡献。")
+    if echo:
+        improvements.insert(0, "回答几乎复述了题目，没有给出自己的判断和经历。")
+    if filler_hits >= 2 and not echo:
+        improvements.insert(0, "含糊或口头禅偏多，建议用具体事实替换「差不多」「都行」这类表达。")
     if length < 120:
         improvements.append("回答篇幅偏短，建议补充一个完整案例。")
     improvements = _dedupe(improvements)[:3] or ["整体表达尚可，可继续补充细节。"]
@@ -795,6 +872,13 @@ def _score_rule(question: dict, answer: str) -> dict:
         "depth": depth,
         "structure": structure,
         "evidence": evidence,
+        "signals": {
+            "quantified": has_quant,
+            "personal_role": has_role,
+            "outcome": has_outcome,
+            "star": has_star,
+            "echo": echo,
+        },
     }
 
 
@@ -848,9 +932,39 @@ def _score_rule_en(question: dict, answer: str) -> dict:
 
     has_quant = bool(_EN_QUANT_RE.search(text))
     has_role = any(phrase in lowered for phrase in _EN_ROLE_WORDS)
-    evidence = 20 if (has_quant and has_role) else (14 if (has_quant or has_role) else 0)
+    has_outcome = bool(_EN_OUTCOME_RE.search(text))
+    if has_role and has_quant and has_outcome:
+        evidence = 20
+    elif has_role and has_quant:
+        evidence = 18
+    elif has_role and has_outcome:
+        evidence = 15
+    elif has_role:
+        evidence = 11
+    elif has_quant and has_outcome:
+        evidence = 14
+    elif has_quant:
+        evidence = 10
+    else:
+        evidence = 0
 
-    score = max(0, min(100, relevance + depth + structure + evidence))
+    has_star = (
+        bool(re.search(r"\b(?:in my project|in a project|during|at the time|once|when i|last year)\b", lowered))
+        and has_role
+        and has_outcome
+    )
+    if has_star and structure < 20:
+        structure = 20
+    echo = _answer_echoes_question(question.get("text") or "", text)
+    filler_hits = len(_EN_FILLER_RE.findall(lowered))
+    if filler_hits >= 2:
+        depth = max(8, depth - min(8, filler_hits * 2))
+    if echo:
+        relevance = min(relevance, 12)
+        depth = min(depth, 10)
+        score = min(relevance + depth + structure + evidence, 35)
+    else:
+        score = max(0, min(100, relevance + depth + structure + evidence))
 
     strengths = []
     if relevance >= 24:
@@ -865,8 +979,9 @@ def _score_rule_en(question: dict, answer: str) -> dict:
         strengths.append("The answer is clearly structured and easy to follow.")
     elif structure >= 12:
         strengths.append("The answer has some logical order.")
-    if evidence >= 20:
+    if evidence >= 18 and has_role and has_quant and has_outcome:
         strengths.append("Quantified results and a clear personal role are included.")
+        strengths.append("The answer describes the resulting change or business impact.")
     elif evidence >= 10:
         strengths.append("A specific role or metric is mentioned.")
     strengths = _dedupe(strengths)[:3] or ["The answer is complete and engaged."]
@@ -879,7 +994,14 @@ def _score_rule_en(question: dict, answer: str) -> dict:
     if structure < 20:
         improvements.append("Use a clear structure such as first / second / finally.")
     if evidence < 20:
-        improvements.append("Add quantified results and make your own contribution explicit.")
+        if has_role and has_quant and not has_outcome:
+            improvements.append("You gave a metric and a role, but no outcome; add a before/after comparison or impact.")
+        else:
+            improvements.append("Add quantified results and make your own contribution explicit.")
+    if echo:
+        improvements.insert(0, "The answer mostly repeats the question; add your own judgment, actions and evidence.")
+    if filler_hits >= 2 and not echo:
+        improvements.insert(0, "Replace vague filler such as 'roughly' or 'whatever works' with concrete facts.")
     if word_count < 60:
         improvements.append("The answer is short; add one complete example.")
     improvements = _dedupe(improvements)[:3] or ["Overall expression is acceptable; keep adding detail."]
@@ -892,6 +1014,13 @@ def _score_rule_en(question: dict, answer: str) -> dict:
         "depth": depth,
         "structure": structure,
         "evidence": evidence,
+        "signals": {
+            "quantified": has_quant,
+            "personal_role": has_role,
+            "outcome": has_outcome,
+            "star": has_star,
+            "echo": echo,
+        },
     }
 
 
@@ -947,6 +1076,8 @@ _GAP_REASONS = {
 def classify_gap(question: dict, answer: str, rule: dict | None = None) -> str:
     """按评分四维的最短板识别追问缺口类型。"""
     scores = rule if isinstance(rule, dict) else _score_rule(question, answer)
+    if (scores.get("signals") or {}).get("echo"):
+        return "job_match"
     evidence = float(scores.get("evidence") or 0)
     structure = float(scores.get("structure") or 0)
     depth = float(scores.get("depth") or 0)

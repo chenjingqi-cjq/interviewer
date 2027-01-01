@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import unittest
 
-from app.services import interviewer
+from app.services import interviewer, question_bank
 
 
 class QuestionTextGuardTests(unittest.TestCase):
@@ -30,6 +30,16 @@ class QuestionTextGuardTests(unittest.TestCase):
         self.assertTrue(
             interviewer._questions_are_too_similar(
                 ["【technical】请说明 Redis 的缓存策略。", "请说明 Redis 的缓存策略"]
+            )
+        )
+
+    def test_near_rewrites_are_rejected_not_only_exact_duplicates(self):
+        self.assertTrue(
+            interviewer._questions_are_too_similar(
+                [
+                    "请说明你如何优化 MySQL 慢查询，并给出可验证的结果。",
+                    "请说明你如何优化 MySQL 慢查询，并说明可验证的结果？",
+                ]
             )
         )
 
@@ -82,6 +92,108 @@ class ScoringGuardTests(unittest.TestCase):
         self.assertEqual(neutral["evidence"], 0)
         self.assertEqual(bad["evidence"], 0)
         self.assertLess(neutral["score"], 60)
+
+
+class QuestionVarietyTests(unittest.TestCase):
+    def test_signature_spots_paraphrased_duplicate_but_not_unrelated(self):
+        original = "请说明你如何优化 MySQL 慢查询，并给出可验证的结果。"
+        paraphrase = "请说明你如何优化 MySQL 慢查询，并说明可验证的结果？"
+        unrelated = "请说明你在 Redis 缓存穿透防护上的方案与取舍。"
+        self.assertTrue(
+            question_bank._is_near_recent_question(
+                paraphrase,
+                question_bank._RecentUsage(
+                    text_signatures=[question_bank._question_signature(original)]
+                ),
+            )
+        )
+        self.assertFalse(
+            question_bank._is_near_recent_question(
+                unrelated,
+                question_bank._RecentUsage(
+                    text_signatures=[question_bank._question_signature(original)]
+                ),
+            )
+        )
+
+    def test_choice_avoids_a_different_id_with_a_near_duplicate_stem(self):
+        old_stem = "请说明你如何优化 MySQL 慢查询，并给出可验证的结果。"
+        recent = question_bank._RecentUsage(
+            text_signatures=[question_bank._question_signature(old_stem)]
+        )
+        pool = [
+            {
+                "id": 1,
+                "category": "technical",
+                "difficulty": "mid",
+                "text": old_stem.replace("给出", "说明"),
+                "skill_tags": [],
+            },
+            {
+                "id": 2,
+                "category": "technical",
+                "difficulty": "mid",
+                "text": "请说明 Redis 持久化 RDB 与 AOF 的取舍。",
+                "skill_tags": [],
+            },
+        ]
+        chosen = question_bank._choose(
+            "technical", "mid", set(), None, {}, pool, recent_ids=recent
+        )
+        self.assertEqual(chosen["id"], 2)
+
+
+class RuleEngineUpgradeTests(unittest.TestCase):
+    def test_strong_star_answer_gets_full_evidence_and_structure(self):
+        question = {
+            "text": "请介绍一个项目，说明你的角色、量化结果和结果变化。",
+            "category": "project",
+        }
+        answer = (
+            "在订单系统项目中，我负责性能治理，通过复合索引与缓存把接口耗时"
+            "从320ms降低到90ms，错误率下降80%。"
+        )
+        result = interviewer._score_rule(question, answer)
+        self.assertTrue(result["signals"]["star"])
+        self.assertTrue(result["signals"]["outcome"])
+        self.assertEqual(result["evidence"], 20)
+        self.assertEqual(result["structure"], 20)
+        self.assertGreater(result["score"], 75)
+
+    def test_role_and_metric_without_result_change_is_only_partial_evidence(self):
+        question = {"text": "请说明你负责的接口改造。", "category": "technical"}
+        result = interviewer._score_rule(question, "我负责了接口改造，当前延迟为500ms。")
+        self.assertFalse(result["signals"]["outcome"])
+        self.assertEqual(result["evidence"], 18)
+        self.assertTrue(any("结果变化" in item for item in result["improvements"]))
+
+    def test_question_echo_is_discounted_and_classified_as_job_mismatch(self):
+        question = {
+            "text": "请说明你如何优化 MySQL 慢查询，并给出可验证的结果。",
+            "category": "technical",
+        }
+        result = interviewer._score_rule(question, question["text"])
+        self.assertTrue(result["signals"]["echo"])
+        self.assertLessEqual(result["score"], 35)
+        self.assertTrue(any("复述" in item for item in result["improvements"]))
+        self.assertEqual(interviewer.classify_gap(question, question["text"], result), "job_match")
+
+    def test_english_rule_engine_has_symmetric_result_and_echo_guards(self):
+        question = {
+            "text": "How would you optimize slow MySQL queries and prove the result?",
+            "category": "technical",
+        }
+        strong = interviewer._score_rule_en(
+            question,
+            "In my project I led the query work. A composite index reduced latency from 320ms to 90ms and cut errors by 80%.",
+        )
+        self.assertTrue(strong["signals"]["star"])
+        self.assertTrue(strong["signals"]["outcome"])
+        self.assertEqual(strong["evidence"], 20)
+        echo = interviewer._score_rule_en(question, question["text"])
+        self.assertTrue(echo["signals"]["echo"])
+        self.assertLessEqual(echo["score"], 35)
+        self.assertTrue(any("repeats the question" in item for item in echo["improvements"]))
 
 
 if __name__ == "__main__":
