@@ -90,8 +90,11 @@ def _rewrite(interview_id: int) -> None:
             return
 
         rows = conn.execute(
-            "SELECT id, idx, text, category, answer_text FROM questions "
-            "WHERE interview_id = ? ORDER BY idx",
+            "SELECT q.id, q.idx, q.text, q.category, q.answer_text, "
+            "k.name AS knowledge_point FROM questions q "
+            "LEFT JOIN question_bank_items b ON b.id = q.bank_id "
+            "LEFT JOIN knowledge_points k ON k.id = b.knowledge_point_id "
+            "WHERE q.interview_id = ? ORDER BY q.idx",
             (interview_id,),
         ).fetchall()
         # 只改写还没作答的题：用户已经答过的内容不能被换掉。
@@ -107,7 +110,11 @@ def _rewrite(interview_id: int) -> None:
         blueprint = loads(row["blueprint_json"], {}) or {}
         rewritten, engine = interviewer.rewrite_questions(
             [
-                {"text": item["text"], "category": item["category"] or "technical"}
+                {
+                    "text": item["text"],
+                    "category": item["category"] or "technical",
+                    "knowledge_point": item["knowledge_point"] or "",
+                }
                 for item in targets
             ],
             parsed or {},

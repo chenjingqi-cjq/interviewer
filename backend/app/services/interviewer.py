@@ -88,6 +88,7 @@ _SOLUTION_KEYWORDS = [
     "因为", "权衡", "对比", "流程", "机制", "拆解", "分层",
 ]
 _ROLE_KEYWORDS = ["负责", "主导", "参与", "牵头", "设计", "实现", "推动", "owner", "Owner"]
+_ROLE_FALSE_POSITIVES = re.compile(r"认真负责|积极负责|高度负责|负责人|负责任")
 _QUANT_RE = re.compile(
     r"\d+(?:\.\d+)?\s*(?:%|％|万|倍|人天|人|QPS|qps|ms|毫秒|秒)"
 )
@@ -154,15 +155,19 @@ _GENERIC_SUGGESTIONS_EN = [
 ]
 
 _QUESTION_SYSTEM = (
-    "你是资深技术面试官，请把给定题目改写得更有针对性，保持原意与类别不变，"
+    "你是资深技术面试官，请对每道原题，结合候选人的经历与岗位场景，生成一道自然、具体的面试题。"
+    "如果题目标注了知识点，就以该知识点为考察目标；若标为无，则保持原题的考查目标。"
+    "可以重构场景，不要只做同义词替换；保持类别不变，"
     "并保持题目所属岗位方向（IT 类或水生医学类）的术语，不要引入其他行业词汇，"
     "不要新增题目，不要改变题号数量。每条只写可直接向候选人提出的纯题目正文："
     "不得带【self_intro】等类别标签、编号、引号、Markdown 或思考过程；"
     "一道题只问一个核心问题，表述自然、具体，避免几个候选问法只换措辞。"
 )
 _QUESTION_SYSTEM_EN = (
-    "You are a senior interviewer. Rewrite each question so that it is natural, concise "
-    "and professional English for a real job interview. Keep the original intent, category "
+    "You are a senior interviewer. For every input question, compose a natural, specific question "
+    "grounded in the candidate's experience and the role. If a knowledge point is provided, use it as the "
+    "assessment target; when it says none, keep the original assessment target. "
+    "You may rebuild the scenario instead of only swapping synonyms. Keep the category "
     "and industry terminology, do not add new questions, and keep the number of questions unchanged. "
     "Output only the plain question text: no category labels, numbering, quotes, Markdown, or reasoning."
 )
@@ -239,6 +244,21 @@ def _questions_are_too_similar(texts: list[str]) -> bool:
             if SequenceMatcher(None, keys[i], keys[j]).ratio() >= 0.96:
                 return True
     return False
+
+
+def grounded_knowledge_target(question: dict) -> str:
+    """Only use a mapped knowledge point when it is visibly tied to the text.
+
+    The first knowledge-point backfill came from noisy legacy skill tags; a tag
+    such as "Kotlin" on a generic stakeholder question must not drive a new
+    Kotlin quiz. Non-grounded tags are simply omitted from the prompt.
+    """
+    name = str(question.get("knowledge_point") or "").strip()
+    text = str(question.get("text") or "").casefold()
+    if name and name.casefold() in text:
+        return name
+    return ""
+
 
 _ANSWER_SYSTEM = (
     "你是严格但公正的面试评分官。请根据题目与回答，按相关性 30、深度 30、"
@@ -633,9 +653,12 @@ def _score_rule(question: dict, answer: str) -> dict:
     text = answer.strip()
     length = len(text)
     lowered = text.lower()
+    # "认真负责" is an attitude phrase and "技术负责人" is a job title;
+    # neither is evidence that the candidate personally owned an action.
+    claim_text = _ROLE_FALSE_POSITIVES.sub("", lowered)
 
     keywords = _question_keywords(question)
-    hits = sum(1 for keyword in keywords if keyword.lower() in lowered)
+    hits = sum(1 for keyword in keywords if keyword.lower() in claim_text)
     if length < 20:
         relevance = 15
     elif keywords:
@@ -680,7 +703,7 @@ def _score_rule(question: dict, answer: str) -> dict:
         structure = 5
 
     has_quant = bool(_QUANT_RE.search(text))
-    has_role = any(word in text for word in _ROLE_KEYWORDS)
+    has_role = any(word.lower() in claim_text for word in _ROLE_KEYWORDS)
     evidence = 20 if (has_quant and has_role) else (14 if (has_quant or has_role) else 0)
 
     score = max(0, min(100, relevance + depth + structure + evidence))
@@ -1002,6 +1025,30 @@ def _as_number(value) -> float | None:
     return None
 
 
+def follow_up_anchors_answer(text: str, answer: str) -> bool:
+    """Loose semantic guard: a follow-up must pick up a detail from the answer.
+
+    It is intentionally permissive (technical term, number, or shared phrase is
+    enough); it only rejects generic "tell me more" prompts that could have
+    been written before reading the answer.
+    """
+    if not text or not answer:
+        return False
+    folded_text = clean_question_text(text).casefold()
+    folded_answer = clean_question_text(answer).casefold()
+    for term in _extract_tech_terms({}, folded_answer):
+        if term.casefold() in folded_text:
+            return True
+    for token in re.findall(r"[a-z][a-z0-9+#._-]{2,}|\d+(?:\.\d+)?%?", folded_answer):
+        if len(token) >= 2 and token in folded_text:
+            return True
+    for chunk in re.findall(r"[\u4e00-\u9fff]{4,}", folded_answer):
+        for start in range(len(chunk) - 3):
+            if chunk[start : start + 4] in folded_text:
+                return True
+    return False
+
+
 def evaluate_code(question: dict, code: str, language: str = "zh") -> dict:
     """代码文本评估：只看结构与边界意识，不做在线判题。"""
     is_en = _language_is_en(language)
@@ -1136,7 +1183,12 @@ def _validate_llm_answer(
         follow_up_text = None
     else:
         follow_up_text = clean_question_text(follow_up_text)
-        if not follow_up_text or len(follow_up_text) < 6 or len(follow_up_text) > 600:
+        if (
+            not follow_up_text
+            or len(follow_up_text) < 6
+            or len(follow_up_text) > 600
+            or not follow_up_anchors_answer(follow_up_text, answer)
+        ):
             follow_up_text = None
     if score < 70:
         follow_up = (
@@ -1273,15 +1325,20 @@ def rewrite_questions(
         f"本场聚焦知识点：{focus_knowledge or '无'}\n"
         f"{pack_lines}"
         f"岗位 JD：{(jd_text or '')[:2000]}\n\n"
-        "原题目：\n"
+        "原题目（类别仅作分组，不会输出到题面；标注了知识点时以其为考察目标，否则保持原题目标）：\n"
         + "\n".join(
-            f"{index}. [{question['category']}] {question['text']}"
+            f"{index}. [类别：{question['category']}｜知识点：{grounded_knowledge_target(question) or '无'}] "
+            f"{question['text']}"
             for index, question in enumerate(questions, start=1)
         )
     )
     try:
+        schema_hint = (
+            f'{{"questions": [{{"idx": 1, "text": "改写后的题目"}}]}}'
+            f"（必须恰好返回 {len(questions)} 个对象，idx 从 1 到 {len(questions)}，不得合并或省略）"
+        )
         data = llm.complete_json(
-            question_system, user_prompt, _QUESTION_SCHEMA, stage="question_generation"
+            question_system, user_prompt, schema_hint, stage="question_generation"
         )
         items = data.get("questions") if isinstance(data, dict) else None
         if not isinstance(items, list) or len(items) != len(questions):

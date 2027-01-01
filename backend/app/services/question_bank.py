@@ -992,8 +992,12 @@ def _bank_questions(domain: str) -> list[dict]:
             # 状态词表历史上混用 approved / published，两边都认，
             # 否则管理端审核通过的题会被这里静默过滤掉。
             rows = conn.execute(
-                "SELECT * FROM question_bank_items "
-                "WHERE status IN ('approved', 'published') AND domain = ? ORDER BY id",
+                "SELECT q.*, k.name AS knowledge_point_name, "
+                "k.description AS knowledge_point_description "
+                "FROM question_bank_items q "
+                "LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id "
+                "WHERE q.status IN ('approved', 'published') AND q.domain = ? "
+                "ORDER BY q.id",
                 (domain,),
             ).fetchall()
     except Exception:
@@ -1028,6 +1032,13 @@ def _bank_questions(domain: str) -> list[dict]:
                 "domain": row["domain"] or domain,
                 "industry": (row["industry"] if "industry" in row.keys() else "") or "",
                 "job_family": (row["job_family"] if "job_family" in row.keys() else "") or "",
+                "knowledge_point_id": row["knowledge_point_id"],
+                "knowledge_point": (
+                    row["knowledge_point_name"] if "knowledge_point_name" in row.keys() else ""
+                ) or "",
+                "knowledge_point_description": (
+                    row["knowledge_point_description"] if "knowledge_point_description" in row.keys() else ""
+                ) or "",
             }
         )
     return questions
@@ -1119,6 +1130,9 @@ def _repair_skill_coverage(
             "domain": candidate.get("domain", "it"),
             "focus": False,
             "bank_id": candidate.get("bank_id"),
+            "knowledge_point_id": candidate.get("knowledge_point_id"),
+            "knowledge_point": candidate.get("knowledge_point") or "",
+            "knowledge_point_description": candidate.get("knowledge_point_description") or "",
         }
     return picked
 
@@ -1237,6 +1251,7 @@ def pick_questions(
         and (
             focus in question["text"].lower()
             or any(focus in str(tag).lower() for tag in question["skill_tags"])
+            or focus in str(question.get("knowledge_point") or "").lower()
         )
     ] if focus else []
 
@@ -1330,6 +1345,9 @@ def pick_questions(
                 "domain": question.get("domain", "it"),
                 "focus": focused,
                 "bank_id": question.get("bank_id"),
+                "knowledge_point_id": question.get("knowledge_point_id"),
+                "knowledge_point": question.get("knowledge_point") or "",
+                "knowledge_point_description": question.get("knowledge_point_description") or "",
             }
         )
     picked = _repair_skill_coverage(
