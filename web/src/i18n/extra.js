@@ -1254,4 +1254,5 @@ export const EXTRA_DICT = {
   "审计专员": "Audit Specialist",
   "财务分析师": "Financial Analyst",
   "采购专员": "Procurement Specialist",
+  "持久化": "Data persistence",
 };

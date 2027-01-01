@@ -618,6 +618,7 @@ _EN_SKILL_TAGS = {
     "需求分析": "Requirements analysis",
     "项目交付": "Project delivery",
     "领域建模": "Domain modeling",
+    "持久化": "Data persistence",
 }
 
 
