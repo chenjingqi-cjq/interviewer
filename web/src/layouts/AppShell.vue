@@ -105,7 +105,11 @@ watch(
 
     <BottomNav v-if="showBottomNav" />
     <ConsentModal />
-    <BackToTop v-if="!isExamMode && !isCandidate" />
+    <BackToTop
+      v-if="!isExamMode && !isAdminConsole && route.name !== 'login' && route.name !== 'adminLogin'"
+      :key="route.fullPath"
+      :above-bottom-nav="showBottomNav"
+    />
     <AppFooter v-if="!isExamMode && !auth.hasAdminAccess && !isCandidate" />
   </div>
 </template>

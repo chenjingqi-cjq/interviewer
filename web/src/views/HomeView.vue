@@ -45,6 +45,21 @@ const resumesTotal = ref(0);
 const lastDayTotal = ref(0);
 const weakItems = ref([]);
 const training = ref({ pending: 0, total: 0, completion_rate: 0, today: [] });
+const showAllTraining = ref(false);
+const collapsedTrainingLimit = ref(
+  typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches ? 4 : 8,
+);
+const trainingTasks = computed(() =>
+  Array.isArray(training.value.today) ? training.value.today : [],
+);
+const visibleTrainingTasks = computed(() =>
+  showAllTraining.value
+    ? trainingTasks.value
+    : trainingTasks.value.slice(0, collapsedTrainingLimit.value),
+);
+const hiddenTrainingCount = computed(() =>
+  Math.max(0, trainingTasks.value.length - collapsedTrainingLimit.value),
+);
 const dueWrong = ref({ count: 0 });
 
 /* ---------------- 站内公告（后台发布，首页可见） ---------------- */
@@ -324,6 +339,8 @@ function setupDeferred() {
 /* 滚动进入视口时轻量上浮，只做一次；减少动态偏好下直接显示。 */
 let revealHandler = null;
 let revealFrame = 0;
+let trainingMediaQuery = null;
+let onTrainingMediaChange = null;
 
 function revealVisible() {
   const limit = window.innerHeight + 60;
@@ -355,6 +372,12 @@ function setupReveal() {
 
 onMounted(() => {
   track("home_view", { logged_in: auth.isLoggedIn });
+  trainingMediaQuery = window.matchMedia("(max-width: 760px)");
+  onTrainingMediaChange = (event) => {
+    collapsedTrainingLimit.value = event.matches ? 4 : 8;
+  };
+  trainingMediaQuery.addEventListener("change", onTrainingMediaChange);
+  collapsedTrainingLimit.value = trainingMediaQuery.matches ? 4 : 8;
   detectServerAsr().then((ok) => {
     serverAsrReady.value = ok;
   });
@@ -368,6 +391,11 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (trainingMediaQuery && onTrainingMediaChange) {
+    trainingMediaQuery.removeEventListener("change", onTrainingMediaChange);
+    trainingMediaQuery = null;
+    onTrainingMediaChange = null;
+  }
   if (deferObserver) {
     deferObserver.disconnect();
     deferObserver = null;
@@ -636,7 +664,7 @@ async function markDone(planId) {
         <AlertBox :tone="notice.tone" :message="notice.message" />
 
         <div class="practice-grid">
-          <article class="p-card">
+          <article class="p-card p-card-recent">
             <a class="p-cover" href="#/history" aria-label="查看全部练习记录"></a>
             <div class="p-head">
               <h3 class="p-title">最近战绩</h3>
@@ -670,7 +698,7 @@ async function markDone(planId) {
             </template>
           </article>
 
-          <article class="p-card">
+          <article class="p-card p-card-training">
             <a class="p-cover" :href="practiceLink" aria-label="查看报告与训练计划"></a>
             <div class="p-head">
               <h3 class="p-title">今日训练</h3>
@@ -678,13 +706,13 @@ async function markDone(planId) {
             <div v-if="loading" class="p-muted">加载中…</div>
             <template v-else>
               <p class="p-mini">
-                今日 {{ (training.today || []).length }} 项 · 累计待完成 {{ Number(training.pending) || 0 }} / {{ Number(training.total) || 0 }} · 完成度 {{ Number(training.completion_rate) || 0 }}%
+                今日 {{ trainingTasks.length }} 项 · 累计待完成 {{ Number(training.pending) || 0 }} / {{ Number(training.total) || 0 }} · 完成度 {{ Number(training.completion_rate) || 0 }}%
               </p>
-              <p v-if="!(training.today || []).length" class="p-empty">
+              <p v-if="!trainingTasks.length" class="p-empty">
                 {{ Number(training.total) ? "今日任务已全部打卡，剩余任务会随后续几天解锁。" : "完成一场面试后，会按薄弱点生成 7 天训练计划。" }}
               </p>
-              <ul v-else class="p-tasks">
-                <li v-for="task in training.today" :key="task.id" class="p-task">
+              <ul v-else id="home-training-tasks" class="p-tasks">
+                <li v-for="task in visibleTrainingTasks" :key="task.id" class="p-task">
                   <div class="p-task-body">
                     <span class="p-task-tag mono">{{ task.knowledge_point }} · 第 {{ task.day_index }} 天</span>
                     <p>{{ task.task_text }}</p>
@@ -692,6 +720,16 @@ async function markDone(planId) {
                   <button type="button" class="btn btn-primary btn-small" @click="markDone(task.id)">打卡</button>
                 </li>
               </ul>
+              <button
+                v-if="hiddenTrainingCount > 0"
+                type="button"
+                class="p-task-toggle"
+                aria-controls="home-training-tasks"
+                :aria-expanded="showAllTraining"
+                @click="showAllTraining = !showAllTraining"
+              >
+                {{ showAllTraining ? "收起" : `展开剩余 ${hiddenTrainingCount} 项` }}
+              </button>
               <p v-if="dueWrong.count" class="p-mini">
                 另有 {{ dueWrong.count }} 道错题到期，先复习再练新题。
                 <a class="mono" href="#/wrong-book">去复习 →</a>
@@ -699,7 +737,7 @@ async function markDone(planId) {
             </template>
           </article>
 
-          <article class="p-card">
+          <article class="p-card p-card-weak">
             <a class="p-cover" :href="practiceLink" aria-label="查看薄弱知识点对应的报告"></a>
             <div class="p-head">
               <h3 class="p-title">薄弱知识点</h3>
@@ -1434,8 +1472,27 @@ async function markDone(planId) {
 /* ---------- 我的练习 ---------- */
 .practice-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.85fr);
+  grid-template-areas:
+    "training recent"
+    "training weak";
+  align-items: start;
   gap: 16px;
+}
+
+.p-card-training {
+  grid-area: training;
+  min-width: 0;
+}
+
+.p-card-recent {
+  grid-area: recent;
+  min-width: 0;
+}
+
+.p-card-weak {
+  grid-area: weak;
+  min-width: 0;
 }
 
 /* 同岗位成长概览：一条窄带，不新增一张大卡片。 */
@@ -1690,6 +1747,26 @@ async function markDone(planId) {
 
 .p-task .btn {
   flex-shrink: 0;
+}
+
+.p-task-toggle {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--signal);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.p-task-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .p-weak-top {
@@ -2390,6 +2467,9 @@ a.report-card:hover .report-go {
 
   .practice-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "training training"
+      "recent weak";
   }
 
   .report-grid {
@@ -2474,6 +2554,10 @@ a.report-card:hover .report-go {
 
   .practice-grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "training"
+      "recent"
+      "weak";
   }
 
   .hero-stage {

@@ -1,6 +1,10 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
+defineProps({
+  aboveBottomNav: { type: Boolean, default: false },
+});
+
 /* 页面滚动超过一屏后浮现，一键平滑回到顶部。 */
 const SHOW_AFTER = 480;
 
@@ -42,6 +46,7 @@ onBeforeUnmount(() => {
       v-if="visible"
       type="button"
       class="to-top"
+      :class="{ 'to-top--above-nav': aboveBottomNav }"
       aria-label="返回顶部"
       title="返回顶部"
       @click="backToTop"
@@ -112,13 +117,13 @@ onBeforeUnmount(() => {
   .to-top {
     right: 14px;
     bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 }
 
 /* 与 BottomNav 同屏时让到导航上方，避免被固定底栏盖住。 */
-:global(.has-bottom-nav) .to-top {
+.to-top--above-nav {
   bottom: calc(78px + env(safe-area-inset-bottom, 0px));
 }
 
